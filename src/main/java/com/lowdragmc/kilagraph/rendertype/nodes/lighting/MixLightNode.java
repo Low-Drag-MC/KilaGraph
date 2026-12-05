@@ -44,6 +44,9 @@ public class MixLightNode extends ShaderNode {
     @Override
     public void compile(ShaderCompileContext ctx) {
         ctx.useMinecraftUniform("Lighting", "minecraft:light.glsl");
+        // 1.21.1 has no Lighting block: the include only defines the function, the directions are plain uniforms.
+        ctx.useBuiltinUniform("Light0_Direction", GlslType.VEC3);
+        ctx.useBuiltinUniform("Light1_Direction", GlslType.VEC3);
         // Unconnected normal/color fall back to the Normal/Color attributes — via ctx.attribute so removing
         // those elements degrades to safe constants (up / white) instead of undefined-variable GLSL.
         ShaderExpr normal = ctx.isConnected("normal") ? ctx.input("normal")

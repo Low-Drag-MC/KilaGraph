@@ -99,18 +99,16 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
                 .paddingAll(4)
                 .gapAll(3)
                 .flexDirection(FlexDirection.COLUMN));
-        content.addChildren(
-                row("rendertypegraph.settings.preset", presetSelector),
-                formatGroup,
-                row("rendertypegraph.settings.primitive", vertexFormatMode),
-                row("rendertypegraph.settings.blend", blend),
-                row("rendertypegraph.settings.depth_test", depthTest),
-                row("rendertypegraph.settings.target", outputTarget),
-                row("rendertypegraph.settings.depth_write", depthWrite),
-                row("rendertypegraph.settings.cull", cull),
-                row("rendertypegraph.settings.outline", affectsOutline),
-                row("rendertypegraph.settings.sort_upload", sortOnUpload)
-        );
+        addRow(content, "preset", row("rendertypegraph.settings.preset", presetSelector));
+        addRow(content, "vertex_format", formatGroup);
+        addRow(content, "primitive", row("rendertypegraph.settings.primitive", vertexFormatMode));
+        addRow(content, "blend", row("rendertypegraph.settings.blend", blend));
+        addRow(content, "depth_test", row("rendertypegraph.settings.depth_test", depthTest));
+        addRow(content, "target", row("rendertypegraph.settings.target", outputTarget));
+        addRow(content, "depth_write", row("rendertypegraph.settings.depth_write", depthWrite));
+        addRow(content, "cull", row("rendertypegraph.settings.cull", cull));
+        addRow(content, "outline", row("rendertypegraph.settings.outline", affectsOutline));
+        addRow(content, "sort_upload", row("rendertypegraph.settings.sort_upload", sortOnUpload));
 
         // Scroller styled like Blackboard's: fill the panel, no viewport padding, empty background.
         var scrollerView = new ScrollerView();
@@ -203,6 +201,13 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
                 .baseTexture(Sprites.BORDER1_RT1_DARK)
                 .hoverTexture(Sprites.BORDER1_RT1));
         return toggle;
+    }
+
+    /** Adds a setting's row unless the view hides it ({@link RenderTypeGraphView#showsSetting}). */
+    private void addRow(UIElement content, String key, UIElement row) {
+        if (graphView.showsSetting(key)) {
+            content.addChild(row);
+        }
     }
 
     private UIElement row(String labelKey, UIElement control) {

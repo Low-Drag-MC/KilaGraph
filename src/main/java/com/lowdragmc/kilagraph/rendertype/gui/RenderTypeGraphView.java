@@ -73,6 +73,18 @@ public class RenderTypeGraphView extends KGGraphView {
         return true;
     }
 
+    /**
+     * Whether the render-settings panel shows the row for one setting, by its key — the suffix of its
+     * {@code rendertypegraph.settings.<key>} label: {@code preset}, {@code vertex_format}, {@code primitive},
+     * {@code blend}, {@code depth_test}, {@code target}, {@code depth_write}, {@code cull}, {@code outline},
+     * {@code sort_upload}. Subclasses whose graph type pins some settings hide those rows here. Called while the
+     * panel is built, from this view's constructor, so an override cannot read the subclass's own fields.
+     * Default: every row shown.
+     */
+    protected boolean showsSetting(String key) {
+        return true;
+    }
+
     private static void setPanelVisible(GraphPanel panel, boolean visible) {
         Style.importantPipeline(panel.getLayout(),
                 l -> l.display(visible ? TaffyDisplay.FLEX : TaffyDisplay.NONE));

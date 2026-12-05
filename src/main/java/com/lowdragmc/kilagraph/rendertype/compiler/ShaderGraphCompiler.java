@@ -242,11 +242,7 @@ public class ShaderGraphCompiler {
             }
         }
         if (position == null) {
-            // No explicit position block — fall back to the standard MVP transform (matching block.vsh,
-            // which transforms Position + ModelOffset).
-            useBuiltinUniform("ProjMat", GlslType.MAT4);
-            useBuiltinUniform("ModelViewMat", GlslType.MAT4);
-            position = new ShaderExpr("ProjMat * ModelViewMat * vec4(" + modelPosition().code() + ", 1.0)", GlslType.VEC4);
+            position = defaultClipPosition();
         }
         line("gl_Position = " + position.code() + ";");
 
@@ -539,6 +535,23 @@ public class ShaderGraphCompiler {
         if (displacedPosition != null) return new ShaderExpr(displacedPosition, GlslType.VEC3);
         useBuiltinUniform("ModelOffset", GlslType.VEC3);
         return new ShaderExpr("(" + attributeRef(KGVertexElements.POSITION) + " + ModelOffset)", GlslType.VEC3);
+    }
+
+    /** Whether a driven Position block replaced the mesh position (see {@link #modelPosition()}). */
+    protected boolean isPositionDisplaced() {
+        return displacedPosition != null;
+    }
+
+    /**
+     * {@code gl_Position} when no position block drives it: the standard MVP transform of {@link #modelPosition()}
+     * (matching block.vsh, which transforms Position + ModelOffset). A host whose own shaders draw the same geometry
+     * overrides this to emit the exact expression they use: a pass drawn over this one with an EQUAL depth test only
+     * lands when both programs compute gl_Position the same way, and GLSL only promises that for identical code.
+     */
+    protected ShaderExpr defaultClipPosition() {
+        useBuiltinUniform("ProjMat", GlslType.MAT4);
+        useBuiltinUniform("ModelViewMat", GlslType.MAT4);
+        return new ShaderExpr("ProjMat * ModelViewMat * vec4(" + modelPosition().code() + ", 1.0)", GlslType.VEC4);
     }
 
     /**
@@ -983,12 +996,14 @@ public class ShaderGraphCompiler {
     /** Vanilla overlay sampler ({@code Sampler1}); flags the pipeline to enable overlay binding. */
     ShaderExpr overlaySampler() {
         usesOverlay = true;
+        layout.addSampler("Sampler1");
         return new ShaderExpr("Sampler1", GlslType.SAMPLER2D);
     }
 
     /** Vanilla lightmap sampler ({@code Sampler2}); flags the pipeline to enable lightmap binding. */
     ShaderExpr lightmapSampler() {
         usesLightmap = true;
+        layout.addSampler("Sampler2");
         return new ShaderExpr("Sampler2", GlslType.SAMPLER2D);
     }
 

@@ -47,6 +47,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.input.fragment.PrimitiveIdNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceIdNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexAttributeInputNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexIdNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.AndNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.CompareNode;
@@ -960,9 +961,36 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "usesLightmap flagged", compiled.usesLightmap());
         assertTrue(helper, "samples Sampler1 (overlay)", compiled.fragmentSource().contains("texture(Sampler1"));
         assertTrue(helper, "samples Sampler2 (lightmap)", compiled.fragmentSource().contains("texture(Sampler2"));
+        // Sampling them is not enough: an undeclared sampler compiles here and only fails when the program links.
+        assertTrue(helper, "declares Sampler1",
+                compiled.fragmentSource().contains("uniform sampler2D Sampler1;")
+                        && compiled.layout().samplers().contains("Sampler1"));
+        assertTrue(helper, "declares Sampler2",
+                compiled.fragmentSource().contains("uniform sampler2D Sampler2;")
+                        && compiled.layout().samplers().contains("Sampler2"));
         // Vanilla owns Sampler1/Sampler2 — no baked default registered for them.
         assertFalse(helper, "no baked default for Sampler1", compiled.samplerDefaults().containsKey("Sampler1"));
         assertFalse(helper, "no baked default for Sampler2", compiled.samplerDefaults().containsKey("Sampler2"));
+        helper.succeed();
+    }
+
+    /** The Mix Light node declares the two light directions it reads (1.21.1 has no Lighting block to hold them). */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void mixLightNodeDeclaresLightDirections(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel varying = addBlock(graph, graph.getVertexStageModel(), VaryingCustomVec4Block.class);
+        NodeModel mixLight = addNode(graph, MixLightNode.class);
+        wire(graph, varying.getInputsById().get("value"), mixLight.getOutputsById().get("litColor"));
+        NodeModel baseColor = addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        wire(graph, baseColor.getInputsById().get("color"), varying.getOutputsById().get("value"));
+
+        CompiledShaderGraph compiled = compile(graph);
+        assertFalse(helper, "no stage errors", compiled.hasStageErrors());
+        String vsh = compiled.vertexSource();
+        assertTrue(helper, "mixes the light", vsh.contains("minecraft_mix_light(Light0_Direction, Light1_Direction, "));
+        assertTrue(helper, "declares Light0_Direction", vsh.contains("uniform vec3 Light0_Direction;"));
+        assertTrue(helper, "declares Light1_Direction", vsh.contains("uniform vec3 Light1_Direction;"));
         helper.succeed();
     }
 
