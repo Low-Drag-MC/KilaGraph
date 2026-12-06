@@ -19,9 +19,11 @@ import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.exec.ExecContext;
 import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
 import com.lowdragmc.kilagraph.test.gametest.KGGraphBuilder;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles.ExecutionFlow;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -32,8 +34,9 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
  * {@link GraphExecutor#retainExecOutputs}: what an exec node published from {@code execute()}
  * survives {@link GraphExecutor#clearCache()} while the switch is on — on both value lanes — reads
  * as the latest publication, does not shield a pure node's memo, is not brought back once
- * invalidated, and is released by the first clear with the switch off. The default is the
- * behaviour the executor always had, and the first test pins it.
+ * invalidated or once a later run or iteration published null, and is released by the first clear
+ * with the switch off. The default is the behaviour the executor always had, and the first test
+ * pins it.
  */
 public final class ExecOutputRetentionGameTest {
     private static final String CLEAR_DROPS_BY_DEFAULT = "exec_output_retention_clear_drops_by_default";
@@ -42,6 +45,8 @@ public final class ExecOutputRetentionGameTest {
     private static final String INVALIDATION_STICKS = "exec_output_retention_invalidation_sticks";
     private static final String UNPUBLISHED_READ_KEEPS_PUBLISHED = "exec_output_retention_unpublished_read_keeps_published";
     private static final String PUBLICATION_THROUGH_A_LOOP = "exec_output_retention_publication_through_a_loop";
+    private static final String NULL_DROPS_RETAINED = "exec_output_retention_null_drops_retained";
+    private static final String NULL_DROPS_LAST_ITERATION = "exec_output_retention_null_drops_last_iteration";
 
     public static void registerFunctions() {
         KGGameTests.registerFunction(CLEAR_DROPS_BY_DEFAULT, ExecOutputRetentionGameTest::byDefaultAClearDropsWhatAnExecNodePublished);
@@ -50,6 +55,8 @@ public final class ExecOutputRetentionGameTest {
         KGGameTests.registerFunction(INVALIDATION_STICKS, ExecOutputRetentionGameTest::anInvalidatedPublicationIsNotBroughtBackByRetention);
         KGGameTests.registerFunction(UNPUBLISHED_READ_KEEPS_PUBLISHED, ExecOutputRetentionGameTest::readingWhatAnExecNodeDidNotPublishLeavesWhatItDid);
         KGGameTests.registerFunction(PUBLICATION_THROUGH_A_LOOP, ExecOutputRetentionGameTest::aPublicationStaysReadableThroughALoop);
+        KGGameTests.registerFunction(NULL_DROPS_RETAINED, ExecOutputRetentionGameTest::aNullPublishedWhileRetainingDropsTheRetainedValue);
+        KGGameTests.registerFunction(NULL_DROPS_LAST_ITERATION, ExecOutputRetentionGameTest::aNullPublishedInALoopDropsTheLastIterationsValue);
     }
 
     public static void register(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition<?>> environment) {
@@ -60,6 +67,8 @@ public final class ExecOutputRetentionGameTest {
         KGGameTests.registerFunctionTest(event, INVALIDATION_STICKS, KGGameTests.functionKey(INVALIDATION_STICKS), data);
         KGGameTests.registerFunctionTest(event, UNPUBLISHED_READ_KEEPS_PUBLISHED, KGGameTests.functionKey(UNPUBLISHED_READ_KEEPS_PUBLISHED), data);
         KGGameTests.registerFunctionTest(event, PUBLICATION_THROUGH_A_LOOP, KGGameTests.functionKey(PUBLICATION_THROUGH_A_LOOP), data);
+        KGGameTests.registerFunctionTest(event, NULL_DROPS_RETAINED, KGGameTests.functionKey(NULL_DROPS_RETAINED), data);
+        KGGameTests.registerFunctionTest(event, NULL_DROPS_LAST_ITERATION, KGGameTests.functionKey(NULL_DROPS_LAST_ITERATION), data);
     }
 
     private ExecOutputRetentionGameTest() {}
@@ -111,6 +120,45 @@ public final class ExecOutputRetentionGameTest {
         public void evaluate(EvalContext ctx) {
             ctx.setOutput("number", -1.0f);
             ctx.setOutput("text", "fell-through");
+        }
+    }
+
+    /**
+     * Publishes {@code text} on its first run and an explicit null on every later one: a lookup that
+     * found something, then nothing. {@code evaluate()} publishes a marker, as {@link PublisherNode}'s does.
+     */
+    public static final class FirstRunPublisherNode extends AnnotatedNode {
+        @ExecInputPort public ExecutionFlow in;
+        @ExecOutputPort public ExecutionFlow next;
+        @OutputPort public String text;
+
+        @Override
+        public void execute(ExecContext ctx) {
+            boolean first = ctx.state().putIfAbsent("ran", Boolean.TRUE) == null;
+            ctx.setOutput("text", first ? "published" : null);
+            ctx.flow("next");
+        }
+
+        @Override
+        public void evaluate(EvalContext ctx) {
+            ctx.setOutput("text", "fell-through");
+        }
+    }
+
+    /** Appends what reaches {@code value} each time it runs, so a test sees every read in order. */
+    public static final class TrailNode extends AnnotatedNode {
+        @ExecInputPort public ExecutionFlow trigger;
+        @ExecOutputPort public ExecutionFlow next;
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            ctx.addInputPort("value", TypeHandles.UNKNOWN);
+        }
+
+        @Override
+        public void execute(ExecContext ctx) {
+            ctx.state().merge("trail", String.valueOf(ctx.getInputRaw("value")), (a, b) -> a + "/" + b);
+            ctx.flow("next");
         }
     }
 
@@ -270,6 +318,58 @@ public final class ExecOutputRetentionGameTest {
         if (!expect(helper, "three iterations each read the publication", "21",
                 acc instanceof Number n ? Integer.toString(Math.round(n.floatValue())) : String.valueOf(acc))) return;
         helper.succeed();
+    }
+
+    /**
+     * <pre>
+     * Entry → FirstRunPublisher → Trail(text)
+     * </pre>
+     * Retaining, the second run publishes null: its read falls through to {@code evaluate()} instead of
+     * taking the first run's publication, carried over by the clear, for this run's.
+     */
+    public static void aNullPublishedWhileRetainingDropsTheRetainedValue(GameTestHelper helper) {
+        var b = KGGraphBuilder.blueprint();
+        b.add("entry", EntryNode.class);
+        b.add("publisher", FirstRunPublisherNode.class);
+        b.add("trail", TrailNode.class).wire("trail.value", "publisher.text");
+        b.then("entry", "publisher", "trail");
+
+        var exec = new GraphExecutor(b.graph());
+        exec.retainExecOutputs(true);
+        exec.executeFrom(b.node("entry"));
+        exec.clearCache();
+        exec.executeFrom(b.node("entry"));
+        if (!expect(helper, "the first run read its publication, the second fell through", "published/fell-through",
+                trail(exec, b.node("trail")))) return;
+        helper.succeed();
+    }
+
+    /**
+     * <pre>
+     * Entry → For(2) body → FirstRunPublisher → Trail(text)
+     * </pre>
+     * Retention off: the second iteration publishes null, and its read falls through instead of taking
+     * the first iteration's publication.
+     */
+    public static void aNullPublishedInALoopDropsTheLastIterationsValue(GameTestHelper helper) {
+        var b = KGGraphBuilder.blueprint();
+        b.add("entry", EntryNode.class);
+        b.add("loop", ForNode.class).constant("loop.count", 2);
+        b.add("publisher", FirstRunPublisherNode.class);
+        b.add("trail", TrailNode.class).wire("trail.value", "publisher.text");
+        b.wire("loop.in", "entry");
+        b.wire("publisher.in", "loop.body");
+        b.then("publisher", "trail");
+
+        var exec = new GraphExecutor(b.graph());
+        exec.executeFrom(b.node("entry"));
+        if (!expect(helper, "the first iteration read its publication, the second fell through",
+                "published/fell-through", trail(exec, b.node("trail")))) return;
+        helper.succeed();
+    }
+
+    private static String trail(GraphExecutor exec, NodeModel trail) {
+        return String.valueOf(exec.nodeState(trail.getUid()).get("trail"));
     }
 
     public static void anInvalidatedPublicationIsNotBroughtBackByRetention(GameTestHelper helper) {

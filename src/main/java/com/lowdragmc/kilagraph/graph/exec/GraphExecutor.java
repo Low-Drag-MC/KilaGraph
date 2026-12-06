@@ -963,11 +963,14 @@ public final class GraphExecutor {
         if (target == null) return;
         PreparedGraph.Node n = resolve(target);
         if (n == null) return;
-        for (int slot : n.outputSlots) {
-            if (slot < stamps.length) {
-                stamps[slot] = 0;
-                slots[slot] = null;
-            }
+        for (int slot : n.outputSlots) invalidateSlot(slot);
+    }
+
+    /** One output's share of {@link #invalidateNodeOutputs}: the next pull of {@code slot} recomputes. */
+    void invalidateSlot(int slot) {
+        if (slot < stamps.length) {
+            stamps[slot] = 0;
+            slots[slot] = null;
         }
     }
 
@@ -985,12 +988,7 @@ public final class GraphExecutor {
         nodeState.remove(target.getUid());
         PreparedGraph.Node n = resolve(target);
         if (n == null) return;
-        for (int slot : n.outputSlots) {
-            if (slot < stamps.length) {
-                stamps[slot] = 0;
-                slots[slot] = null;
-            }
-        }
+        for (int slot : n.outputSlots) invalidateSlot(slot);
     }
 
     // ---- context pool ------------------------------------------------------------------------
