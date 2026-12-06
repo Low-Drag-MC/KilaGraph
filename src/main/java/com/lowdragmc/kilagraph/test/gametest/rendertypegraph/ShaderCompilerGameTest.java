@@ -47,6 +47,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.input.fragment.PrimitiveIdNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceIdNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexAttributeInputNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexIdNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.AndNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.CompareNode;
@@ -98,6 +99,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VaryingCustomVec4Block;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelNormalBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGLightingUniforms;
 import com.lowdragmc.kilagraph.test.gametest.KGGameTests;
 import com.lowdragmc.lowdraglib2.Platform;
 import com.lowdragmc.lowdraglib2.math.GradientColor;
@@ -117,6 +119,7 @@ import net.minecraft.gametest.framework.TestData;
 import net.minecraft.gametest.framework.TestEnvironmentDefinition;
 import net.minecraft.nbt.NbtOps;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2f;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
@@ -157,6 +160,8 @@ public final class ShaderCompilerGameTest {
     private static final String MISSING_SAMPLER_FALLBACK = "rendertype_compile_missing_sampler";
     private static final String TEXTURE_NODE = "rendertype_compile_texture_node";
     private static final String OVERLAY_LIGHTMAP = "rendertype_compile_overlay_lightmap";
+    private static final String MIX_LIGHT_NODE = "rendertype_compile_mix_light_node";
+    private static final String DEFAULT_CLIP_POSITION = "rendertype_compile_default_clip_position";
     private static final String SAMPLER_VALUE_CODEC = "rendertype_compile_sampler_value_codec";
     private static final String WIRE_PORTAL = "rendertype_compile_wire_portal";
     private static final String MATH_NODES = "rendertype_compile_math_nodes";
@@ -255,6 +260,8 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunction(MISSING_SAMPLER_FALLBACK, ShaderCompilerGameTest::unconnectedSamplerFallsBackToMissing);
         KGGameTests.registerFunction(TEXTURE_NODE, ShaderCompilerGameTest::textureNodeBecomesUniform);
         KGGameTests.registerFunction(OVERLAY_LIGHTMAP, ShaderCompilerGameTest::overlayLightmapNodesFlagPipeline);
+        KGGameTests.registerFunction(MIX_LIGHT_NODE, ShaderCompilerGameTest::mixLightNodeDeclaresLightDirections);
+        KGGameTests.registerFunction(DEFAULT_CLIP_POSITION, ShaderCompilerGameTest::defaultClipPositionIsAHostSeam);
         KGGameTests.registerFunction(SAMPLER_VALUE_CODEC, ShaderCompilerGameTest::sampler2DValueCodecRoundTrips);
         KGGameTests.registerFunction(WIRE_PORTAL, ShaderCompilerGameTest::wirePortalRoutesConnection);
         KGGameTests.registerFunction(MATH_NODES, ShaderCompilerGameTest::mathNodesEmitGlslCalls);
@@ -345,6 +352,8 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunctionTest(event, MISSING_SAMPLER_FALLBACK, KGGameTests.functionKey(MISSING_SAMPLER_FALLBACK), d);
         KGGameTests.registerFunctionTest(event, TEXTURE_NODE, KGGameTests.functionKey(TEXTURE_NODE), d);
         KGGameTests.registerFunctionTest(event, OVERLAY_LIGHTMAP, KGGameTests.functionKey(OVERLAY_LIGHTMAP), d);
+        KGGameTests.registerFunctionTest(event, MIX_LIGHT_NODE, KGGameTests.functionKey(MIX_LIGHT_NODE), d);
+        KGGameTests.registerFunctionTest(event, DEFAULT_CLIP_POSITION, KGGameTests.functionKey(DEFAULT_CLIP_POSITION), d);
         KGGameTests.registerFunctionTest(event, SAMPLER_VALUE_CODEC, KGGameTests.functionKey(SAMPLER_VALUE_CODEC), d);
         KGGameTests.registerFunctionTest(event, WIRE_PORTAL, KGGameTests.functionKey(WIRE_PORTAL), d);
         KGGameTests.registerFunctionTest(event, MATH_NODES, KGGameTests.functionKey(MATH_NODES), d);
@@ -1415,9 +1424,93 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "usesLightmap flagged", compiled.usesLightmap());
         assertTrue(helper, "samples Sampler1 (overlay)", compiled.fragmentSource().contains("texture(Sampler1"));
         assertTrue(helper, "samples Sampler2 (lightmap)", compiled.fragmentSource().contains("texture(Sampler2"));
+        // Sampling them is not enough: an undeclared sampler compiles here and only fails when the program links.
+        // The layout entry is also what makes the pipeline declare it (RenderTypeFactory's withSampler).
+        assertTrue(helper, "declares Sampler1",
+                compiled.fragmentSource().contains("uniform sampler2D Sampler1;")
+                        && compiled.layout().samplers().contains("Sampler1"));
+        assertTrue(helper, "declares Sampler2",
+                compiled.fragmentSource().contains("uniform sampler2D Sampler2;")
+                        && compiled.layout().samplers().contains("Sampler2"));
         // Vanilla owns Sampler1/Sampler2 — no baked default registered for them.
         assertFalse(helper, "no baked default for Sampler1", compiled.samplerDefaults().containsKey("Sampler1"));
         assertFalse(helper, "no baked default for Sampler2", compiled.samplerDefaults().containsKey("Sampler2"));
+        // A pack program binds neither: the injection snippet degrades both to the neutral white, never declaring them.
+        var snippet = compiled.injectionSnippet();
+        assertTrue(helper, "overlay/lightmap graph has a snippet", snippet != null);
+        String snippetGlsl = snippetText(snippet);
+        assertFalse(helper, "snippet never names Sampler1/Sampler2",
+                snippetGlsl.contains("Sampler1") || snippetGlsl.contains("Sampler2"));
+        assertTrue(helper, "snippet samples the neutral white instead",
+                snippetGlsl.contains("uniform sampler2D " + ShaderGraphCompiler.NEUTRAL_WHITE_SAMPLER + ";"));
+        helper.succeed();
+    }
+
+    /** The Mix Light node reads the light directions from the KG_Lighting block, and declares that block. */
+    public static void mixLightNodeDeclaresLightDirections(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel varying = addBlock(graph, graph.getVertexStageModel(), VaryingCustomVec4Block.class);
+        NodeModel mixLight = addNode(graph, MixLightNode.class);
+        wire(graph, varying.getInputsById().get("value"), mixLight.getOutputsById().get("litColor"));
+        NodeModel baseColor = addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        wire(graph, baseColor.getInputsById().get("color"), varying.getOutputsById().get("value"));
+
+        CompiledShaderGraph compiled = compile(graph);
+        assertFalse(helper, "no stage errors", compiled.hasStageErrors());
+        String vsh = compiled.vertexSource();
+        assertTrue(helper, "mixes the light", vsh.contains("minecraft_mix_light("
+                + KGLightingUniforms.accessor("Light0_Direction") + ", "
+                + KGLightingUniforms.accessor("Light1_Direction") + ", "));
+        assertTrue(helper, "declares the KG_Lighting block", vsh.contains(KGLightingUniforms.declareGlsl()));
+        assertTrue(helper, "registers the KG_Lighting block", usesUniformBlock(compiled, KGLightingUniforms.UBO_NAME));
+        helper.succeed();
+    }
+
+    /** A host compiler, as Photon's is, emitting its own gl_Position and recording what the seam reported. */
+    private static final class HostClipCompiler extends ShaderGraphCompiler {
+        @Nullable Boolean displaced;
+
+        HostClipCompiler(RenderTypeGraph graph) {
+            super(graph);
+        }
+
+        @Override
+        protected ShaderExpr defaultClipPosition() {
+            displaced = isPositionDisplaced();
+            return new ShaderExpr("HostClip * vec4(" + modelPosition().code() + ", 1.0)", GlslType.VEC4);
+        }
+    }
+
+    /**
+     * Without a glPosition block, gl_Position comes from {@code defaultClipPosition()}: vanilla's MVP over the
+     * Projection UBO by default, and whatever a host compiler emits once it overrides the seam — told by
+     * {@code isPositionDisplaced()} whether a Position block moved the mesh, which {@code modelPosition()} then returns.
+     */
+    public static void defaultClipPositionIsAHostSeam(GameTestHelper helper) {
+        RenderTypeGraph plain = new RenderTypeGraph();
+        addBlock(plain, plain.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        CompiledShaderGraph vanilla = compile(plain);
+        assertTrue(helper, "default is vanilla's MVP of Position + ModelOffset", vanilla.vertexSource()
+                .contains("gl_Position = ProjMat * ModelViewMat * vec4((Position + ModelOffset), 1.0);"));
+        assertTrue(helper, "default declares the Projection UBO", vanilla.builtinUniforms().contains("Projection")
+                && vanilla.vertexSource().contains("#moj_import <minecraft:projection.glsl>"));
+
+        HostClipCompiler host = new HostClipCompiler(plain);
+        String hostVsh = host.compile().vertexSource();
+        assertTrue(helper, "the host's gl_Position replaces vanilla's",
+                hostVsh.contains("gl_Position = HostClip * vec4((Position + ModelOffset), 1.0);")
+                        && !hostVsh.contains("ProjMat * ModelViewMat"));
+        assertTrue(helper, "no Position block: not displaced", Boolean.FALSE.equals(host.displaced));
+
+        RenderTypeGraph moved = new RenderTypeGraph();
+        NodeModel posBlock = addBlock(moved, moved.getVertexStageModel(), VertexModelPositionBlock.class);
+        NodeModel offset = addNode(moved, Vec3Node.class);
+        wire(moved, posBlock.getInputsById().get("position"), offset.getOutputsById().get("out"));
+        addBlock(moved, moved.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        HostClipCompiler movedHost = new HostClipCompiler(moved);
+        assertTrue(helper, "the host transforms the displaced position",
+                movedHost.compile().vertexSource().contains("gl_Position = HostClip * vec4(kg_vertexPos, 1.0);"));
+        assertTrue(helper, "a Position block: displaced", Boolean.TRUE.equals(movedHost.displaced));
         helper.succeed();
     }
 
