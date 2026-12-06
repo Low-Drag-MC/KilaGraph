@@ -68,6 +68,8 @@ import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.DistanceNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.DotNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.ScreenPositionNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.texture.LightMapTextureNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.texture.OverlayTextureNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.SamplerTexture2DNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.TextureNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.transform.CameraNode;
@@ -184,6 +186,7 @@ public class RenderTypePixelScenario implements UIScenario {
                 .step("a draw binds the values its render type was prepared with", RenderTypePixelScenario::preparedValuesPerDraw)
                 .step("uniforms after a vec3 read their own std140 slot, and ints their int bits", RenderTypePixelScenario::uniformPacking)
                 .step("textures sample the right texels, and can be swapped per material", RenderTypePixelScenario::textureSampling)
+                .step("overlay and lightmap nodes sample vanilla's textures", RenderTypePixelScenario::overlayAndLightmap)
                 .step("uv runs left-to-right and bottom-to-top", RenderTypePixelScenario::uvDirection)
                 .step("blend modes combine with what is already there", RenderTypePixelScenario::blending)
                 .step("order-independent transparency composites like blending", RenderTypePixelScenario::orderIndependentTransparency)
@@ -453,6 +456,49 @@ public class RenderTypePixelScenario implements UIScenario {
             textures.release(checker);
             textures.release(magenta);
         }
+    }
+
+    /** Sampler1/Sampler2 must be declared and bound to vanilla's overlay and lightmap, not a placeholder. */
+    private static void overlayAndLightmap(TestContext ctx) {
+        // Overlay: rows 0-7 red (hurt), rows 8-15 white; uv v = 0.25 lands at the image's lower quarter row.
+        RenderTypeGraphMaterial overlay = material(ctx, sampled(OverlayTextureNode.class));
+        try (NativeImage img = drawImage(ctx, overlay, new Matrix4f(), vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1))) {
+            int lo = Canvas.SIZE / 4, hi = Canvas.SIZE * 3 / 4;
+            expect(ctx, "overlay uv v = 0.25 samples the red rows", rgba(img, C, hi), 1, 0, 0);
+            expect(ctx, "overlay uv v = 0.75 samples the white rows", rgba(img, C, lo), 1, 1, 1);
+        } finally {
+            overlay.close();
+        }
+        // Lightmap: whatever the world rendered this frame, so compare with the same view bound by hand.
+        RenderTypeGraphMaterial lightmap = material(ctx, sampled(LightMapTextureNode.class));
+        RenderTypeGraphMaterial reference = material(ctx, sampled(TextureNode.class));
+        try {
+            ctx.check("the reference binds vanilla's lightmap view", reference.setTextureView(
+                    reference.managedSamplerNames().iterator().next(), Minecraft.getInstance().gameRenderer.lightmap(),
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)));
+            try (NativeImage got = drawImage(ctx, lightmap, new Matrix4f(), vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1));
+                 NativeImage want = drawImage(ctx, reference, new Matrix4f(), vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1))) {
+                for (int x = Canvas.SIZE / 8; x < Canvas.SIZE; x += Canvas.SIZE / 4) {
+                    for (int y = Canvas.SIZE / 8; y < Canvas.SIZE; y += Canvas.SIZE / 4) {
+                        float[] w = rgba(want, x, y);
+                        expect(ctx, "lightmap at (" + x + ", " + y + ") is vanilla's", rgba(got, x, y), w[0], w[1], w[2]);
+                    }
+                }
+            }
+        } finally {
+            lightmap.close();
+            reference.close();
+        }
+    }
+
+    /** A bare graph whose base colour samples {@code samplerNode}'s sampler at the mesh uv. */
+    private static Bare sampled(Class<? extends Node> samplerNode) {
+        Bare b = bare();
+        NodeModel source = addNode(b.graph(), samplerNode);
+        NodeModel sample = addNode(b.graph(), SamplerTexture2DNode.class);
+        wire(b.graph(), sample.getInputsById().get("sampler"), source.getOutputsById().get("sampler"));
+        wire(b.graph(), b.color(), sample.getOutputsById().get("color"));
+        return b;
     }
 
     private static void uvDirection(TestContext ctx) {
