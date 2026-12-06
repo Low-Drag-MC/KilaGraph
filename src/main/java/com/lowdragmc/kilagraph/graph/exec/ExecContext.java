@@ -86,8 +86,9 @@ public final class ExecContext {
     /**
      * Publish staged outputs. Unlike the data path, an exec node's <em>unset</em> outputs are left
      * alone rather than published as null — an exec node typically writes one data output and must
-     * not blank the rest. A value explicitly staged as null is also skipped, matching the old
-     * {@code if (v != null)} flush.
+     * not blank the rest. A value explicitly staged as null drops what the slot held, so a read
+     * falls through to {@code evaluate()} as on a fresh executor, instead of taking an earlier
+     * iteration's or a retained run's publication for this one's.
      *
      * <p>A node that staged nothing skips the loop entirely. That is the common case on the exec
      * path — {@code Branch}, {@code Gate}, {@code Noop} and {@code Sequence} write no data output at
@@ -106,6 +107,8 @@ public final class ExecContext {
                 } else if (staged[k] != null) {
                     executor.writeSlot(n.outputSlots[k], staged[k]);
                     executor.noteExecOutput(n.outputSlots[k]);
+                } else {
+                    executor.invalidateSlot(n.outputSlots[k]);
                 }
             }
             staged[k] = null;
