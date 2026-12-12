@@ -1302,6 +1302,17 @@ public class ShaderGraphCompiler {
         }
     }
 
+    /**
+     * How the generated code reads an EXPOSED variable, for a host that supplies some of them per draw by other means
+     * than the material block (a value per drawn object, say). Null, the default, makes it a {@code KG_Material} field
+     * like any other; a variable answered here gets no field, default or name-lookup entry. Asked once per variable
+     * node per stage, from either stage ({@link #isFragmentStage()}).
+     */
+    @Nullable
+    protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
+        return null;
+    }
+
     /** Emit GLSL for each output port of a variable node (see scope rules at the call site). */
     private void compileVariableNode(NodeModel nm, IVariableNode varNode) {
         IVariable variable = varNode.getVariable();
@@ -1332,6 +1343,11 @@ public class ShaderGraphCompiler {
                 variableSamplerNames.putIfAbsent(variable.getName(), name);
                 current.cache.put(outp, new ShaderExpr(name, decl));
             } else if (scope == VariableScope.EXPOSED) {
+                ShaderExpr hosted = exposedVariable(variable, decl);
+                if (hosted != null) {
+                    current.cache.put(outp, hoist(decl, convert(hosted, decl).code()));
+                    continue;
+                }
                 String name = variableUniformName(variable);
                 String accessor = layout.addField(name, decl);
                 uniformDefaults.putIfAbsent(name, GlslFormat.components(defaultValue, decl));
