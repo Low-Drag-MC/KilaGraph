@@ -117,6 +117,11 @@ dependencies {
     // LDLib2
     implementation("com.lowdragmc.ldlib2:ldlib2-neoforge-${minecraft_version}:${ldlib2_version}:all")
 
+    // Iris (and Sodium, which Iris's classes reference): compile-only. The pack-variant code and the
+    // kilagraph.iris.mixins.json mixins are only reached when Iris is installed.
+    compileOnly("maven.modrinth:iris:1.8.12+1.21.1-neoforge")
+    compileOnly("maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge")
+
     // JUnit 5 (src/test/java unit tests) — matches the 26.1 project.
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.0'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.0'

@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "com.lowdragmc.kilagraph.mixin.iris",
+  "plugin": "com.lowdragmc.kilagraph.mixin.iris.IrisMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "IrisRenderingPipelineAccessor",
+    "ShaderCreatorMixin"
+  ],
+  "mixins": [],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
