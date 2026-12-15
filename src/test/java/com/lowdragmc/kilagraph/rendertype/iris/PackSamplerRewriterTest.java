@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -262,6 +263,25 @@ class PackSamplerRewriterTest {
         String out = PackSamplerRewriter.inject(r.source(), PackSamplerRewriter.forwardDeclarations("kgv_albedo"),
                 "vec4 kgv_albedo(vec2 kgv_uv) { return texture(gtexture, kgv_uv); }\n");
         assertEquals(1, count(out, "texture(gtexture,"), "only the injected definition still reads gtexture");
+    }
+
+    @Test
+    void residualReadsCountWhatTheRewriteLeftButNotSizeQueriesOrDeclarations() {
+        String source = """
+                #version 330 core
+                uniform sampler2D tex;
+                uniform sampler2D normals;
+                // texelFetch(tex, ivec2(0), 0)
+                vec2 atlas = vec2(textureSize(tex, 0));
+                vec4 a = texture2D(tex, uv);
+                vec4 b = texelFetch(tex, ivec2(0), 0);
+                vec4 c = textureOffset(normals, uv, ivec2(1));
+                vec4 d = sampleTwice(uv, tex);
+                """;
+        Redirect r = PackSamplerRewriter.redirect(source, ALL);
+        assertEquals(Map.of("texelFetch(tex)", 1, "textureOffset(normals)", 1, "?(tex)", 1),
+                PackSamplerRewriter.residualReads(r.source(), ALL.keySet()));
+        assertEquals(Map.of(), PackSamplerRewriter.residualReads(r.source(), List.of(Role.SPECULAR)));
     }
 
     private static int count(String haystack, String needle) {

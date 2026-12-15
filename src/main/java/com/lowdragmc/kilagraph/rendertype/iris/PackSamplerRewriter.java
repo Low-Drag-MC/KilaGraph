@@ -1,11 +1,13 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -54,6 +56,9 @@ public final class PackSamplerRewriter {
     // texture, texture2D, textureLod, texture2DLod, textureGrad, texture2DGrad, textureGradARB, texture2DGradARB.
     // The lookbehind keeps foo_texture( and member calls out.
     private static final String SAMPLE_CALL = "(?<![\\w.])texture(?:2D)?(?:Lod|Grad(?:ARB)?)?\\s*\\(\\s*";
+    // what precedes a sampler's name in its declaration, and in a call it is the first argument of
+    private static final Pattern DECLARED = Pattern.compile("\\bsampler\\w*\\s+$");
+    private static final Pattern CALLED = Pattern.compile("(\\w+)\\s*\\(\\s*$");
 
     private PackSamplerRewriter() {}
 
@@ -93,6 +98,31 @@ public final class PackSamplerRewriter {
         if (out == null) return new Redirect(source, Collections.unmodifiableMap(sites));
         out.append(source, copied, source.length());
         return new Redirect(out.toString(), Collections.unmodifiableMap(sites));
+    }
+
+    /**
+     * Uses of the roles' samplers left in {@code source}, keyed {@code "function(sampler)"} by the call they are an
+     * argument of, {@code "?(sampler)"} when not directly inside one. What {@link #redirect} does not recognise shows
+     * here; size queries ({@code textureSize}) and declarations are not reads and are left out, so a sampler can stay
+     * an active uniform with nothing counted.
+     */
+    public static Map<String, Integer> residualReads(String source, Collection<Role> roles) {
+        Map<String, Integer> out = new TreeMap<>();
+        List<String> names = roles.stream().flatMap(role -> role.samplers().stream()).toList();
+        if (names.isEmpty()) return out;
+        Matcher m = Pattern.compile("(?<![\\w.])(" + String.join("|", names) + ")(?!\\w)").matcher(source);
+        BitSet comments = null;
+        while (m.find()) {
+            if (comments == null) comments = comments(source);
+            if (comments.get(m.start())) continue;
+            String before = source.substring(Math.max(0, m.start() - 64), m.start());
+            if (DECLARED.matcher(before).find()) continue;
+            Matcher call = CALLED.matcher(before);
+            String function = call.find() ? call.group(1) : "?";
+            if (function.equals("textureSize")) continue;
+            out.merge(function + "(" + m.group(1) + ")", 1, Integer::sum);
+        }
+        return out;
     }
 
     /**

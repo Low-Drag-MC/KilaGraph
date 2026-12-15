@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 
 /**
@@ -65,8 +66,10 @@ public final class PackVariantProbe {
             + PackSamplerRewriter.argumentOverloads(FUNCTIONS.get(Role.SPECULAR));
     private static final long HASH = PackVariantNames.hash64("kilagraph:pack_variant_probe\n" + DECLARATIONS + DEFINITIONS);
 
-    // Rewrite counts by variant name: the rewrite only runs when the variant is built, later probes hit the cache.
+    // Rewrite counts and what was left by variant name: the rewrite only runs when the variant is built, later probes
+    // hit the cache.
     private static final Map<String, Map<Role, Integer>> SITES = new HashMap<>();
+    private static final Map<String, Map<String, Integer>> RESIDUAL = new HashMap<>();
 
     private PackVariantProbe() {}
 
@@ -74,13 +77,17 @@ public final class PackVariantProbe {
      * @param pack                 the shader pack's name
      * @param variant              the program name; empty when unavailable
      * @param rewrittenSites       call sites redirected per sampler role
-     * @param liveSamplers         {@link #WATCHED_SAMPLERS} still active after link (empty unless linked)
+     * @param residualReads        reads of the roles' samplers the rewrite left, in either stage
+     *                             ({@link PackSamplerRewriter#residualReads})
+     * @param liveSamplers         {@link #WATCHED_SAMPLERS} still active after link (empty unless linked); a size
+     *                             query alone keeps one active
      * @param activeSamplerUnits   texture units the variant's active samplers take, -1 unless linked
      * @param maxTextureImageUnits {@code GL_MAX_TEXTURE_IMAGE_UNITS}
      * @param shader               the variant, to draw with; null unless linked
      */
     public record Result(ShaderKey key, String pack, PackVariant.Status status, String variant, @Nullable String error,
-                         Map<Role, Integer> rewrittenSites, List<String> liveSamplers, int activeSamplerUnits,
+                         Map<Role, Integer> rewrittenSites, Map<String, Integer> residualReads,
+                         List<String> liveSamplers, int activeSamplerUnits,
                          int maxTextureImageUnits, PackVariantTimings timings, @Nullable ShaderInstance shader) {
 
         public boolean linked() {
@@ -99,21 +106,31 @@ public final class PackVariantProbe {
                 sites.append(role.name().toLowerCase(Locale.ROOT)).append(':').append(sites(role));
             }
             return String.format(Locale.ROOT, "[KilaGraph][PackVariantProbe] pack=%s key=%s status=%s linked=%s "
-                            + "variant=%s sites=%s live=%s samplers=%d/%d patch_ms=%.3f rewrite_ms=%.3f "
+                            + "variant=%s sites=%s residual=%s live=%s samplers=%d/%d patch_ms=%.3f rewrite_ms=%.3f "
                             + "compile_ms=%.3f total_ms=%.3f error=%s",
                     quote(pack), key.getName(), status, linked(), variant.isEmpty() ? "-" : variant, sites,
-                    liveSamplers.isEmpty() ? "-" : String.join(",", liveSamplers), activeSamplerUnits,
+                    residual(), liveSamplers.isEmpty() ? "-" : String.join(",", liveSamplers), activeSamplerUnits,
                     maxTextureImageUnits, timings.patchNanos() / 1e6, timings.rewriteNanos() / 1e6,
                     timings.compileNanos() / 1e6, timings.totalNanos() / 1e6, quote(error == null ? "" : error));
+        }
+
+        /** {@link #residualReads} as {@code fn(sampler):n,…}, {@code -} when none. */
+        public String residual() {
+            if (residualReads.isEmpty()) return "-";
+            StringBuilder text = new StringBuilder();
+            residualReads.forEach((read, n) -> text.append(text.isEmpty() ? "" : ",").append(read).append(':').append(n));
+            return text.toString();
         }
     }
 
     /** Builds (or reuses) the probe variant of {@code key}, measures it and logs the result. */
     public static Result probe(ShaderKey key) {
         Map<Role, Integer> sites = new EnumMap<>(Role.class);
-        PackVariant variant = PackVariants.get(key, spec(key, sites));
+        Map<String, Integer> residual = new TreeMap<>();
+        PackVariant variant = PackVariants.get(key, spec(key, sites, residual));
         if (!sites.isEmpty() && !variant.name().isEmpty()) {
             SITES.put(variant.name(), Collections.unmodifiableMap(new EnumMap<>(sites)));
+            RESIDUAL.put(variant.name(), Collections.unmodifiableMap(new TreeMap<>(residual)));
         }
         List<String> live = List.of();
         int activeUnits = -1;
@@ -123,7 +140,8 @@ public final class PackVariantProbe {
             activeUnits = activeSamplerUnits(program);
         }
         Result result = new Result(key, String.valueOf(Iris.getCurrentPackName()), variant.status(), variant.name(),
-                variant.error(), SITES.getOrDefault(variant.name(), Map.of()), live, activeUnits,
+                variant.error(), SITES.getOrDefault(variant.name(), Map.of()),
+                RESIDUAL.getOrDefault(variant.name(), Map.of()), live, activeUnits,
                 GlStateManager._getInteger(GL20.GL_MAX_TEXTURE_IMAGE_UNITS), variant.timings(), variant.shader());
         LOGGER.info(result.logLine());
         return result;
@@ -139,13 +157,21 @@ public final class PackVariantProbe {
     /** The probe variant of {@code key} to draw with, built if needed; null if it cannot be built. Owned by Iris. */
     @Nullable
     public static ShaderInstance shader(ShaderKey key) {
-        return PackVariants.get(key, spec(key, new EnumMap<>(Role.class))).shader();
+        return PackVariants.get(key, spec(key, new EnumMap<>(Role.class), new TreeMap<>())).shader();
     }
 
-    private static PackVariantSpec spec(ShaderKey key, Map<Role, Integer> sitesOut) {
-        return new PackVariantSpec(HASH, key.isShadow(), UnaryOperator.identity(), source -> {
+    private static PackVariantSpec spec(ShaderKey key, Map<Role, Integer> sitesOut, Map<String, Integer> residualOut) {
+        // the vertex stage is left as the pack wrote it; what it reads is only counted
+        UnaryOperator<String> vertex = source -> {
+            PackSamplerRewriter.residualReads(source, FUNCTIONS.keySet())
+                    .forEach((read, n) -> residualOut.merge("vsh:" + read, n, Integer::sum));
+            return source;
+        };
+        return new PackVariantSpec(HASH, key.isShadow(), vertex, source -> {
             PackSamplerRewriter.Redirect redirect = PackSamplerRewriter.redirect(source, FUNCTIONS);
             sitesOut.putAll(redirect.sites());
+            PackSamplerRewriter.residualReads(redirect.source(), FUNCTIONS.keySet())
+                    .forEach((read, n) -> residualOut.merge("fsh:" + read, n, Integer::sum));
             return PackSamplerRewriter.inject(redirect.source(), DECLARATIONS, DEFINITIONS);
         });
     }
