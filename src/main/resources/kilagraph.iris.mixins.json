@@ -6,7 +6,8 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "IrisRenderingPipelineAccessor",
-    "ShaderCreatorMixin"
+    "ShaderCreatorMixin",
+    "ShaderInstanceMixin"
   ],
   "mixins": [],
   "injectors": {

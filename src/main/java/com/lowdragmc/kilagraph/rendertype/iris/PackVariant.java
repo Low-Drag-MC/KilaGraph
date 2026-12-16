@@ -4,7 +4,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * A pack variant, or why there is none.
+ * A pack variant, or why there is none yet.
  *
  * @param shader the variant, only when {@link Status#READY}. Owned by Iris: never close it.
  * @param name   the program name; empty when {@link Status#UNAVAILABLE}
@@ -14,6 +14,8 @@ public record PackVariant(Status status, @Nullable ShaderInstance shader, String
                           PackVariantTimings timings) {
 
     public enum Status {
+        /** The driver is compiling it; {@link PackVariants#pump} links it once that is done. Draw the old way. */
+        PENDING,
         /** Built and linked. */
         READY,
         /** Cannot be built for this pipeline. Cached: not retried until Iris replaces the pipeline. */

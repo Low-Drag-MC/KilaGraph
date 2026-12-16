@@ -1,17 +1,31 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
+import net.irisshaders.iris.pipeline.transform.PatchShaderType;
+
+import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /**
- * What a pack variant changes in the pack's program. Both rewrites receive the source after Iris's own patch
- * ({@code #version 330+ core}, Iris's names) and run on the render thread inside Iris's program build; throwing
- * fails the variant.
+ * What a pack variant changes in the pack's program. The rewrite receives a mutable copy of the sources after
+ * Iris's own patch ({@code #version 330+ core}, Iris's names), one entry per stage the program has, and returns the
+ * sources to build; throwing fails the variant. It runs on a background thread (on the render thread when a build is
+ * waited for, or when the sources Iris patches at link time are not the ones the variant was compiled from, which runs
+ * it a second time), so it must be pure and touch nothing but its argument and immutable state.
  *
- * @param hash     stable 64-bit hash of everything the rewrites depend on (see {@link PackVariantNames#hash64}).
- *                 It keys the cache and names the program: equal hashes must mean identical rewrites.
- * @param shadow   whether this spec is meant for a shadow key; must match the key it is built for
- * @param vertex   rewrite of the patched vertex source
- * @param fragment rewrite of the patched fragment source
+ * @param hash    stable 64-bit hash of everything the rewrite depends on (see {@link PackVariantNames#hash64}).
+ *                It keys the cache and names the program: equal hashes must mean identical rewrites.
+ * @param shadow  whether this spec is meant for a shadow key; must match the key it is built for
+ * @param rewrite the rewrite of the patched stages
  */
-public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<String> vertex, UnaryOperator<String> fragment) {
+public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite) {
+
+    /** A spec that rewrites the vertex and fragment stages, each on its own, and leaves any other stage alone. */
+    public static PackVariantSpec perStage(long hash, boolean shadow, UnaryOperator<String> vertex,
+                                           UnaryOperator<String> fragment) {
+        return new PackVariantSpec(hash, shadow, stages -> {
+            stages.computeIfPresent(PatchShaderType.VERTEX, (type, source) -> vertex.apply(source));
+            stages.computeIfPresent(PatchShaderType.FRAGMENT, (type, source) -> fragment.apply(source));
+            return stages;
+        });
+    }
 }

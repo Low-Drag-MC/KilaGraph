@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The pipeline's own program factories, used by {@code PackVariants} to build a variant of a pack program. The
@@ -29,4 +30,8 @@ public interface IrisRenderingPipelineAccessor {
     /** Not thread-safe (memoises into a plain map): render thread only. */
     @Accessor("resolver")
     ProgramFallbackResolver kilagraph$resolver();
+
+    /** What the pipeline closes when it is destroyed; a variant freed before that is taken out of it first. */
+    @Accessor("loadedShaders")
+    Set<ShaderInstance> kilagraph$loadedShaders();
 }

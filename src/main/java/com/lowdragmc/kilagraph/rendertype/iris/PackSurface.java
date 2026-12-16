@@ -1,0 +1,235 @@
+package com.lowdragmc.kilagraph.rendertype.iris;
+
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.logging.LogUtils;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.programs.ShaderKey;
+import net.irisshaders.iris.pipeline.transform.PatchShaderType;
+import net.irisshaders.iris.vertices.IrisVertexFormats;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * A {@link CompiledSurface} drawn through the shader pack's own programs: for each Iris {@link ShaderKey} a variant of
+ * the pack's program with the graph's vertex code at the top of its {@code main()} and its surface standing in for
+ * the textures the pack reads ({@link PackSurfaceInjector}), so the pack lights, shadows and post-processes it like
+ * its own geometry.
+ *
+ * <p>Make one per compiled surface and keep it with it. {@link #program} never waits: the first call starts the
+ * build and returns null until the variant is linked (draw the way you draw without a pack meanwhile); after that
+ * it is cached until Iris replaces its pipeline (a pack or option change), and a variant that cannot be built stays
+ * null for that pipeline, with the reason in {@link #status}. {@link #release} it when the surface is replaced (the
+ * graph was edited) or goes: the variants stay until the last surface with the same content is released, or until
+ * Iris replaces its pipeline.</p>
+ *
+ * <p>Render thread only. Links against Iris: only touch it when Iris is installed ({@code LDLib2.isIrisLoaded()}).</p>
+ */
+public final class PackSurface {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+    // bump when the injection changes, so no program built by an older one is reused under the same name
+    private static final String VERSION = "kilagraph:pack_surface/1";
+    // the vertex attributes Iris's patch renames to iris_<name>
+    private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
+
+    private static final PackVariantCache<ShaderKey, PackSurfaceProgram.Created> PROGRAMS = new PackVariantCache<>();
+    // unreleased surfaces by content hash: the variants of a hash are freed when the last one is released
+    private static final Map<Long, Integer> USERS = new HashMap<>();
+
+    private final CompiledSurface surface;
+    @Nullable
+    private final PackSurfaceInjector injector;
+    @Nullable
+    private final String unsupported;
+    private final long hash;
+    private final Map<ShaderKey, PackVariantSpec> specs = new EnumMap<>(ShaderKey.class);
+    private boolean released;
+
+    private PackSurface(CompiledSurface surface, @Nullable PackSurfaceInjector injector, @Nullable String unsupported,
+                        long hash) {
+        this.surface = surface;
+        this.injector = injector;
+        this.unsupported = unsupported;
+        this.hash = hash;
+        if (unsupported == null) USERS.merge(hash, 1, Integer::sum);
+    }
+
+    /** Reads the surface's {@code #moj_import}s from the resource manager. */
+    public static PackSurface of(CompiledSurface surface) {
+        return of(surface, PackSurface::readInclude);
+    }
+
+    /** @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none */
+    public static PackSurface of(CompiledSurface surface, Function<String, String> includes) {
+        RenderSystem.assertOnRenderThread();
+        String unsupported = PackSurfaceInjector.unsupportedReason(surface);
+        if (unsupported != null) return new PackSurface(surface, null, unsupported, 0);
+        StringBuilder content = new StringBuilder(VERSION).append('\n').append(surface.contentHash()).append('\n');
+        try {
+            var injector = new PackSurfaceInjector(surface, path -> {
+                String source = includes.apply(path);
+                content.append(path).append('\n').append(source).append('\0');
+                return source;
+            });
+            return new PackSurface(surface, injector, null, PackVariantNames.hash64(content));
+        } catch (RuntimeException e) {
+            return new PackSurface(surface, null, "cannot inline the graph's includes: " + e.getMessage(), 0);
+        }
+    }
+
+    /**
+     * Done with this surface: when no other surface with the same content is left, its variants are freed (outside
+     * any draw). Nothing can be asked of it after.
+     */
+    public void release() {
+        RenderSystem.assertOnRenderThread();
+        if (released) return;
+        released = true;
+        if (unsupported != null) return;
+        if (USERS.merge(hash, -1, Integer::sum) > 0) return;
+        USERS.remove(hash);
+        PROGRAMS.remove(hash, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
+        PackVariants.release(hash);
+    }
+
+    /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
+    static void validate() {
+        PROGRAMS.validate(Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
+    }
+
+    public CompiledSurface surface() {
+        return surface;
+    }
+
+    /** Why no pack can draw this surface at all, or null. */
+    @Nullable
+    public String unsupportedReason() {
+        return unsupported;
+    }
+
+    /**
+     * The program to draw this surface with under {@code key} in the current pipeline, or null while it is being
+     * built or when it cannot be (see {@link #status}). Starts the build. Render thread.
+     */
+    @Nullable
+    public PackSurfaceProgram program(ShaderKey key) {
+        if (unsupported != null) return null;
+        PackVariant variant = PackVariants.request(key, spec(key));
+        return variant.ready() ? created(variant, key).program() : null;
+    }
+
+    private void checkLive() {
+        if (released) throw new IllegalStateException("the pack surface was released");
+    }
+
+    /**
+     * {@link #program}, building the variant now if needed and waiting for the compiler. Render thread, never between
+     * a shader's {@code apply()} and {@code clear()}.
+     */
+    @Nullable
+    public PackSurfaceProgram await(ShaderKey key) {
+        if (unsupported != null) return null;
+        PackVariant variant = PackVariants.get(key, spec(key));
+        return variant.ready() ? created(variant, key).program() : null;
+    }
+
+    /** Where the variant for {@code key} is, and why it failed if it did. Starts the build. Render thread. */
+    public PackVariant status(ShaderKey key) {
+        if (unsupported != null) {
+            return new PackVariant(PackVariant.Status.FAILED, null, "", unsupported, PackVariantTimings.NONE);
+        }
+        PackVariant variant = PackVariants.request(key, spec(key));
+        if (!variant.ready()) return variant;
+        String error = created(variant, key).error();
+        return error == null ? variant
+                : new PackVariant(PackVariant.Status.FAILED, null, variant.name(), error, variant.timings());
+    }
+
+    private PackSurfaceProgram.Created created(PackVariant variant, ShaderKey key) {
+        var pipelines = Iris.getPipelineManager();
+        var table = PROGRAMS.table(Objects.requireNonNull(pipelines.getPipelineNullable()),
+                pipelines.getVersionCounterForSodiumShaderReload());
+        PackSurfaceProgram.Created created = table.get(hash, key);
+        if (created == null) {
+            created = PackSurfaceProgram.create(Objects.requireNonNull(variant.shader()), surface, key.isShadow());
+            if (created.error() != null) {
+                LOGGER.warn("[KilaGraph] pack variant {} cannot draw its surface: {}", variant.name(), created.error());
+            }
+            table.put(hash, key, created);
+        }
+        return created;
+    }
+
+    private PackVariantSpec spec(ShaderKey key) {
+        checkLive();
+        return specs.computeIfAbsent(key, k -> {
+            Set<String> attributes = attributes(k);
+            PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
+            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, stages, attributes));
+        });
+    }
+
+    private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector,
+                                                        Map<PatchShaderType, String> stages, Set<String> attributes) {
+        if (stages.get(PatchShaderType.TESS_CONTROL) != null || stages.get(PatchShaderType.TESS_EVAL) != null) {
+            throw new IllegalStateException("the pack's program has tessellation stages");
+        }
+        String geometry = stages.get(PatchShaderType.GEOMETRY);
+        stages.put(PatchShaderType.VERTEX,
+                injector.vertex(Objects.requireNonNull(stages.get(PatchShaderType.VERTEX)), attributes,
+                        geometry != null).source());
+        if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
+        var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)));
+        if (!fragment.residualReads().isEmpty()) {
+            LOGGER.debug("[KilaGraph] pack reads left on its own textures: {}", fragment.residualReads());
+        }
+        stages.put(PatchShaderType.FRAGMENT, fragment.source());
+        return stages;
+    }
+
+    /**
+     * The attributes the key's program is drawn with, as the patched source names them. Drawing the level with a pack,
+     * Iris draws three vanilla formats with extended ones ({@code MixinVertexFormat}): entity id, mid texture
+     * coordinate, tangent.
+     */
+    private static Set<String> attributes(ShaderKey key) {
+        VertexFormat format = key.getVertexFormat();
+        if (format == DefaultVertexFormat.NEW_ENTITY) format = IrisVertexFormats.ENTITY;
+        else if (format == DefaultVertexFormat.BLOCK) format = IrisVertexFormats.TERRAIN;
+        else if (format == DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP) format = IrisVertexFormats.GLYPH;
+        Set<String> out = new LinkedHashSet<>();
+        for (String name : format.getElementAttributeNames()) {
+            out.add(IRIS_RENAMED.contains(name) ? "iris_" + name : name);
+        }
+        return out;
+    }
+
+    private static String readInclude(String path) {
+        ResourceLocation location = ResourceLocation.parse(path);
+        ResourceLocation file = ResourceLocation.fromNamespaceAndPath(location.getNamespace(),
+                "shaders/include/" + location.getPath());
+        try (BufferedReader reader = Minecraft.getInstance().getResourceManager().getResourceOrThrow(file)
+                .openAsReader()) {
+            return reader.lines().collect(Collectors.joining("\n"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(file.toString(), e);
+        }
+    }
+}

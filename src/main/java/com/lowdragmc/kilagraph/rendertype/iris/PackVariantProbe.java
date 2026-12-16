@@ -8,14 +8,8 @@ import net.irisshaders.iris.pipeline.programs.ShaderKey;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL31;
-import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GL40;
-import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
 
-import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -107,11 +101,12 @@ public final class PackVariantProbe {
             }
             return String.format(Locale.ROOT, "[KilaGraph][PackVariantProbe] pack=%s key=%s status=%s linked=%s "
                             + "variant=%s sites=%s residual=%s live=%s samplers=%d/%d patch_ms=%.3f rewrite_ms=%.3f "
-                            + "compile_ms=%.3f total_ms=%.3f error=%s",
+                            + "submit_ms=%.3f wait_ms=%.3f link_ms=%.3f blocking_ms=%.3f error=%s",
                     quote(pack), key.getName(), status, linked(), variant.isEmpty() ? "-" : variant, sites,
                     residual(), liveSamplers.isEmpty() ? "-" : String.join(",", liveSamplers), activeSamplerUnits,
                     maxTextureImageUnits, timings.patchNanos() / 1e6, timings.rewriteNanos() / 1e6,
-                    timings.compileNanos() / 1e6, timings.totalNanos() / 1e6, quote(error == null ? "" : error));
+                    timings.submitNanos() / 1e6, timings.waitNanos() / 1e6, timings.linkNanos() / 1e6,
+                    timings.blockingNanos() / 1e6, quote(error == null ? "" : error));
         }
 
         /** {@link #residualReads} as {@code fn(sampler):n,…}, {@code -} when none. */
@@ -163,11 +158,13 @@ public final class PackVariantProbe {
     private static PackVariantSpec spec(ShaderKey key, Map<Role, Integer> sitesOut, Map<String, Integer> residualOut) {
         // the vertex stage is left as the pack wrote it; what it reads is only counted
         UnaryOperator<String> vertex = source -> {
+            // the rewrite runs again if Iris patches other sources at link time; count that run only
+            residualOut.clear();
             PackSamplerRewriter.residualReads(source, FUNCTIONS.keySet())
                     .forEach((read, n) -> residualOut.merge("vsh:" + read, n, Integer::sum));
             return source;
         };
-        return new PackVariantSpec(HASH, key.isShadow(), vertex, source -> {
+        return PackVariantSpec.perStage(HASH, key.isShadow(), vertex, source -> {
             PackSamplerRewriter.Redirect redirect = PackSamplerRewriter.redirect(source, FUNCTIONS);
             sitesOut.putAll(redirect.sites());
             PackSamplerRewriter.residualReads(redirect.source(), FUNCTIONS.keySet())
@@ -185,40 +182,7 @@ public final class PackVariantProbe {
     }
 
     private static int activeSamplerUnits(int program) {
-        int count = GlStateManager.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
-        int units = 0;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer size = stack.mallocInt(1);
-            IntBuffer type = stack.mallocInt(1);
-            for (int i = 0; i < count; i++) {
-                GL20.glGetActiveUniform(program, i, size, type);
-                if (isSampler(type.get(0))) units += size.get(0);
-            }
-        }
-        return units;
-    }
-
-    private static boolean isSampler(int type) {
-        return switch (type) {
-            case GL20.GL_SAMPLER_1D, GL20.GL_SAMPLER_2D, GL20.GL_SAMPLER_3D, GL20.GL_SAMPLER_CUBE,
-                 GL20.GL_SAMPLER_1D_SHADOW, GL20.GL_SAMPLER_2D_SHADOW,
-                 GL30.GL_SAMPLER_1D_ARRAY, GL30.GL_SAMPLER_2D_ARRAY, GL30.GL_SAMPLER_1D_ARRAY_SHADOW,
-                 GL30.GL_SAMPLER_2D_ARRAY_SHADOW, GL30.GL_SAMPLER_CUBE_SHADOW,
-                 GL30.GL_INT_SAMPLER_1D, GL30.GL_INT_SAMPLER_2D, GL30.GL_INT_SAMPLER_3D, GL30.GL_INT_SAMPLER_CUBE,
-                 GL30.GL_INT_SAMPLER_1D_ARRAY, GL30.GL_INT_SAMPLER_2D_ARRAY,
-                 GL30.GL_UNSIGNED_INT_SAMPLER_1D, GL30.GL_UNSIGNED_INT_SAMPLER_2D, GL30.GL_UNSIGNED_INT_SAMPLER_3D,
-                 GL30.GL_UNSIGNED_INT_SAMPLER_CUBE, GL30.GL_UNSIGNED_INT_SAMPLER_1D_ARRAY,
-                 GL30.GL_UNSIGNED_INT_SAMPLER_2D_ARRAY,
-                 GL31.GL_SAMPLER_2D_RECT, GL31.GL_SAMPLER_2D_RECT_SHADOW, GL31.GL_SAMPLER_BUFFER,
-                 GL31.GL_INT_SAMPLER_2D_RECT, GL31.GL_INT_SAMPLER_BUFFER, GL31.GL_UNSIGNED_INT_SAMPLER_2D_RECT,
-                 GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER,
-                 GL32.GL_SAMPLER_2D_MULTISAMPLE, GL32.GL_INT_SAMPLER_2D_MULTISAMPLE,
-                 GL32.GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE, GL32.GL_SAMPLER_2D_MULTISAMPLE_ARRAY,
-                 GL32.GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY, GL32.GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY,
-                 GL40.GL_SAMPLER_CUBE_MAP_ARRAY, GL40.GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW,
-                 GL40.GL_INT_SAMPLER_CUBE_MAP_ARRAY, GL40.GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY -> true;
-            default -> false;
-        };
+        return ActiveUniforms.samplers(program).values().stream().mapToInt(Integer::intValue).sum();
     }
 
     private static String quote(String text) {

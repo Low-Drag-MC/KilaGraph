@@ -2,6 +2,10 @@ package com.lowdragmc.kilagraph.rendertype.iris;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -76,6 +80,57 @@ class PackVariantCacheTest {
         assertNotEquals(first, afterReload, "the same pipeline object after a generation change is a new table");
         assertNotEquals(second, afterReload);
         assertNotEquals(afterReload, afterReloadBack);
+    }
+
+    @Test
+    void droppedEntriesAreHandedToTheListenerOnce() {
+        List<String> dropped = new ArrayList<>();
+        var listening = new PackVariantCache<String, String>(dropped::add);
+        listening.table(new Object(), 0).put(1, "a", "va");
+        listening.table(new Object(), 0).put(2, "b", "vb");
+        listening.validate(0);
+        assertEquals(List.of(), dropped, "same generation: nothing dropped");
+        listening.validate(1);
+        assertEquals(Set.of("va", "vb"), Set.copyOf(dropped));
+        assertEquals(0, listening.pipelines());
+        listening.validate(2);
+        assertEquals(2, dropped.size(), "an empty cache drops nothing more");
+    }
+
+    @Test
+    void validateAloneDropsWithoutMakingATable() {
+        Object pipeline = new Object();
+        cache.table(pipeline, 0).put(1, "k", "v");
+        cache.validate(1);
+        assertEquals(0, cache.pipelines());
+        assertNull(cache.table(pipeline, 1).get(1, "k"));
+    }
+
+    @Test
+    void removeTakesOneHashFromEveryPipelineWithoutTheListener() {
+        List<String> dropped = new ArrayList<>();
+        var listening = new PackVariantCache<String, String>(dropped::add);
+        Object overworld = new Object();
+        Object nether = new Object();
+        listening.table(overworld, 0).put(1, "solid", "o1s");
+        listening.table(overworld, 0).put(1, "shadow", "o1h");
+        listening.table(overworld, 0).put(2, "solid", "o2s");
+        listening.table(nether, 0).put(1, "solid", "n1s");
+        assertEquals(Set.of("o1s", "o1h", "n1s"), Set.copyOf(listening.remove(1, 0)));
+        assertEquals(List.of(), dropped, "removed entries are the caller's, not dropped");
+        assertNull(listening.table(overworld, 0).get(1, "solid"));
+        assertEquals("o2s", listening.table(overworld, 0).get(2, "solid"));
+        assertEquals(List.of(), listening.remove(1, 0), "nothing left for that hash");
+    }
+
+    @Test
+    void removeAfterAReloadDropsThePastTablesInsteadOfReturningThem() {
+        List<String> dropped = new ArrayList<>();
+        var listening = new PackVariantCache<String, String>(dropped::add);
+        listening.table(new Object(), 0).put(1, "solid", "old");
+        // the old pipeline's variants went with it: never handed back to be freed a second time
+        assertEquals(List.of(), listening.remove(1, 1));
+        assertEquals(List.of("old"), dropped);
     }
 
     @Test

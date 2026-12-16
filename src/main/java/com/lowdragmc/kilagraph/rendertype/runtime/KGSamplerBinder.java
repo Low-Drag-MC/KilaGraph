@@ -57,6 +57,11 @@ public final class KGSamplerBinder {
         boundUnits.clear();
     }
 
+    /** The shared GL sampler object with params {@code p} (render thread). Never delete it. */
+    public static int samplerObject(KGSamplerGl.GlSampler p) {
+        return GlSamplerObjects.getOrCreate(p);
+    }
+
     /**
      * Process-wide cache of GL sampler objects keyed by their params — at most a handful (2 filters × 2 wraps).
      * Created lazily on the render thread the first time a param combo is used; never freed (trivially small and

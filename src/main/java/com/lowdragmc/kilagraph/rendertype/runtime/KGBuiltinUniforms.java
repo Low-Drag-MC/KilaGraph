@@ -72,7 +72,7 @@ public final class KGBuiltinUniforms {
      *  the KG_Globals {@code Time} the 26.1 engine block provided. Adds the render partial-tick so the value
      *  advances smoothly per frame instead of stepping at 20 Hz (1.21.1: {@code Minecraft.getTimer()} is the
      *  {@link net.minecraft.client.DeltaTracker}; 26.1 spells the accessor {@code getDeltaTracker()}). */
-    private static float timeSeconds() {
+    public static float timeSeconds() {
         Minecraft mc = Minecraft.getInstance();
         long gameTime = mc.level != null ? mc.level.getGameTime() : 0L;
         float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);

@@ -130,6 +130,16 @@ class PackSamplerRewriterTest {
             "texture ( gtexture ,uv)                     | kgv_albedo(uv)",
             "texture(gtexture,uv).rgb                    | kgv_albedo(uv).rgb",
             "texture(tex, texcoord * 0.5 + vec2(f(a, b))) | kgv_albedo(texcoord * 0.5 + vec2(f(a, b)))",
+            "texelFetch(gtexture, ivec2(0), 0)           | kgv_albedo(ivec2(0), 0)",
+            "texelFetchOffset(tex, c, 0, ivec2(1))       | kgv_albedo(c, 0, ivec2(1))",
+            "textureOffset(gtexture, uv, ivec2(1))       | kgv_albedo(uv, ivec2(1))",
+            "textureLodOffset(normals, uv, 0.0, ivec2(1)) | kgv_normals(uv, 0.0, ivec2(1))",
+            "textureGradOffset(specular, uv, dx, dy, o)  | kgv_specular(uv, dx, dy, o)",
+            "textureProj(gtexture, uvw)                  | kgv_albedo(uvw)",
+            "textureProjLod(gtexture, uvw, 0.0)          | kgv_albedo(uvw, 0.0)",
+            "textureProjGradOffset(tex, p, dx, dy, o)    | kgv_albedo(p, dx, dy, o)",
+            "textureGather(gtexture, uv)                 | kgv_albedoGather(uv)",
+            "textureGatherOffset(tex, uv, o, 2)          | kgv_albedoGather(uv, o, 2)",
     })
     void everyCallForm(String read, String expected) {
         Redirect r = PackSamplerRewriter.redirect("c = " + read + ";", ALL);
@@ -145,12 +155,8 @@ class PackSamplerRewriterTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "texelFetch(gtexture, ivec2(0), 0)",
-            "textureOffset(gtexture, uv, ivec2(1))",
-            "textureLodOffset(gtexture, uv, 0.0, ivec2(1))",
-            "textureProj(gtexture, uvw)",
-            "textureGather(gtexture, uv)",
             "textureSize(gtexture, 0)",
+            "textureQueryLod(gtexture, uv)",
             "sampleIt(gtexture, uv)",
             "my_texture(gtexture, uv)",
             "mytexture(gtexture, uv)",
@@ -251,10 +257,190 @@ class PackSamplerRewriterTest {
         assertTrue(decls.contains("vec4 kgv_albedo(vec2 kgv_uv);"));
         assertTrue(decls.contains("vec4 kgv_albedo(vec2 kgv_uv, float kgv_lodOrBias);"));
         assertTrue(decls.contains("vec4 kgv_albedo(vec2 kgv_uv, vec2 kgv_dx, vec2 kgv_dy);"));
+        assertTrue(decls.contains("vec4 kgv_albedo(ivec2 kgv_texel, int kgv_lod);"));
+        assertTrue(decls.contains("vec4 kgv_albedo(vec4 kgv_p, float kgv_lod, ivec2 kgv_offset);"));
+        assertTrue(decls.contains("vec4 kgv_albedoGather(vec2 kgv_uv, ivec2 kgv_offset, int kgv_comp);"));
         String overloads = PackSamplerRewriter.argumentOverloads("kgv_albedo");
         assertTrue(overloads.contains("vec4 kgv_albedo(vec2 kgv_uv, float kgv_lodOrBias) { return kgv_albedo(kgv_uv); }"));
         assertTrue(overloads.contains("vec4 kgv_albedo(vec2 kgv_uv, vec2 kgv_dx, vec2 kgv_dy) { return kgv_albedo(kgv_uv); }"));
+        assertTrue(overloads.contains("vec4 kgv_albedo(vec3 kgv_p) { return kgv_albedo(kgv_p.xy / kgv_p.z); }"));
+        assertTrue(overloads.contains("vec4 kgv_albedoGather(vec2 kgv_uv, int kgv_comp) { return vec4(kgv_albedo(kgv_uv)[kgv_comp]); }"));
         assertFalse(overloads.contains("vec4 kgv_albedo(vec2 kgv_uv) {"), "the base form is the caller's");
+    }
+
+    @Test
+    void everyDeclaredFormIsDefinedAndNoFormTwice() {
+        List<String> declared = PackSamplerRewriter.forwardDeclarations("f").lines()
+                .map(line -> line.substring(0, line.length() - 1)).toList();
+        List<String> defined = PackSamplerRewriter.argumentOverloads("f").lines()
+                .map(line -> line.substring(0, line.indexOf(" {"))).toList();
+        // the parameter types alone decide a call, so they must differ from form to form
+        List<String> signatures = declared.stream()
+                .map(d -> d.substring(0, d.indexOf('(')) + d.substring(d.indexOf('(')).replaceAll(" kgv_\\w+", ""))
+                .toList();
+        assertEquals(signatures.size(), signatures.stream().distinct().count(), signatures.toString());
+        assertTrue(declared.contains("vec4 f(vec2 kgv_uv)"));
+        assertEquals(declared.size() - 1, defined.size(), "all but the base form are defined here");
+        for (String form : defined) assertTrue(declared.contains(form), form);
+    }
+
+    private static final String SAMPLER_ARGUMENT_FSH = """
+            #version 330 core
+            uniform sampler2D gtexture;
+            uniform sampler2D normals;
+            in vec2 uv;
+            vec4 pick(sampler2D sampler, vec2 coord, bool pom, float lod) {
+            \tif (pom) {
+            \t\treturn textureGrad(sampler, coord, vec2(0.0), vec2(0.0));
+            \t} else {
+            \t\treturn texture(sampler, coord, lod);
+            \t}
+            }
+            void main() {
+            \tvec4 albedo = pick(gtexture, uv, false, 0.0);
+            \tvec4 normal = pick(normals, uv * 2.0, true, 0.0);
+            }
+            """;
+
+    @Test
+    void samplerPassedToAPackFunctionReadsThroughACopy() {
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(SAMPLER_ARGUMENT_FSH, List.of(Role.ALBEDO, Role.NORMALS));
+        assertEquals(List.of("kgc_gtexture_0_pick <- pick", "kgc_normals_0_pick <- pick"), forwarded.clones());
+        String source = forwarded.source();
+        assertTrue(source.contains("vec4 albedo = kgc_gtexture_0_pick(uv, false, 0.0);"), source);
+        assertTrue(source.contains("vec4 normal = kgc_normals_0_pick(uv * 2.0, true, 0.0);"), source);
+        assertTrue(source.contains("vec4 kgc_gtexture_0_pick(vec2 coord, bool pom, float lod) {"), source);
+        assertTrue(source.contains("return texture(gtexture, coord, lod);"), source);
+        assertTrue(source.contains("return textureGrad(normals, coord, vec2(0.0), vec2(0.0));"), source);
+        // the original stays, unchanged, before its copies
+        assertTrue(source.indexOf("vec4 pick(sampler2D sampler") < source.indexOf("kgc_gtexture_0_pick(vec2"));
+        assertTrue(source.contains("return texture(sampler, coord, lod);"));
+
+        Redirect r = PackSamplerRewriter.redirect(source, ALL);
+        assertEquals(2, r.sites(Role.ALBEDO));
+        assertEquals(2, r.sites(Role.NORMALS));
+        assertTrue(PackSamplerRewriter.residualReads(r.source(), List.of(Role.ALBEDO, Role.NORMALS)).isEmpty());
+    }
+
+    @Test
+    void samplerHandedOnThroughSeveralFunctionsIsFollowed() {
+        String source = """
+                uniform sampler2D tex;
+                float inner(sampler2D s, vec2 c) { return texture(s, c).a; }
+                float outer(vec2 c, sampler2D t) { return inner(t, c) * 2.0; }
+                void main() { float a = outer(uv, tex); }
+                """;
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO));
+        assertEquals(List.of("kgc_tex_1_outer <- outer", "kgc_tex_0_inner <- inner"), forwarded.clones());
+        assertTrue(forwarded.source().contains("float a = kgc_tex_1_outer(uv);"), forwarded.source());
+        assertTrue(forwarded.source().contains("float kgc_tex_1_outer(vec2 c) { return kgc_tex_0_inner(c) * 2.0; }"),
+                forwarded.source());
+        assertTrue(forwarded.source().contains("float kgc_tex_0_inner(vec2 c) { return texture(tex, c).a; }"),
+                forwarded.source());
+    }
+
+    @Test
+    void callInsideAnotherCallsArgumentsIsForwardedToo() {
+        String source = """
+                uniform sampler2D tex;
+                vec4 f(sampler2D s, vec4 x) { return texture(s, x.xy) + x; }
+                void main() { vec4 a = f(tex, f(tex, vec4(0.0))); }
+                """;
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO));
+        assertTrue(forwarded.source().contains("vec4 a = kgc_tex_0_f(kgc_tex_0_f(vec4(0.0)));"), forwarded.source());
+        assertEquals(1, forwarded.clones().size());
+    }
+
+    @Test
+    void prototypeGetsTheCopysPrototype() {
+        String source = """
+                uniform sampler2D tex;
+                vec4 f(sampler2D s, vec2 c);
+                void main() { vec4 a = f(tex, uv); }
+                vec4 f(sampler2D s, vec2 c) { return texture(s, c); }
+                """;
+        String out = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO)).source();
+        assertTrue(out.indexOf("vec4 kgc_tex_0_f(vec2 c);") < out.indexOf("void main()"), out);
+        assertTrue(out.contains("vec4 kgc_tex_0_f(vec2 c) { return texture(tex, c); }"), out);
+    }
+
+    @Test
+    void overloadedFunctionsAndOtherSamplersAreLeftAlone() {
+        String source = """
+                uniform sampler2D tex;
+                uniform sampler2D colortex0;
+                vec4 f(sampler2D s, vec2 c) { return texture(s, c); }
+                vec4 f(sampler2D s, vec3 c) { return texture(s, c.xy); }
+                vec4 g(sampler2D s, vec2 c) { return texture(s, c); }
+                void main() { vec4 a = f(tex, uv) + g(colortex0, uv); }
+                """;
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO));
+        assertSame(source, forwarded.source());
+        assertTrue(forwarded.clones().isEmpty());
+        assertEquals(Map.of("f(tex)", 1), PackSamplerRewriter.residualReads(source, List.of(Role.ALBEDO)));
+    }
+
+    // shapes from real packs: a filter whose parameter is named like the albedo sampler and is called with other
+    // textures too, a helper handing that parameter on, and locals named like a sampler
+    private static final String SHADOWING_FSH = """
+            uniform sampler2D tex;
+            uniform sampler2D specular;
+            uniform sampler2D gaux2;
+            vec4 bicubic(in sampler2D tex, in vec2 coord) {
+            \tvec2 res = vec2(textureSize(tex, 0));
+            \treturn texture(tex, coord * res);
+            }
+            vec3 rain(sampler2D tex, vec2 uv) { return texture(tex, uv).rgb; }
+            vec3 rainTwice(sampler2D tex, vec2 uv) { return rain(tex, uv) + rain(tex, uv * 2.0); }
+            float ggx(float d) {
+            \tfloat specular = d * 2.0;
+            \tspecular = specular / (1.0 + specular);
+            \treturn specular;
+            }
+            void main() {
+            \tvec4 tex = texture(tex, uv);
+            \ttex.rgb *= 2.0;
+            \tvec4 a = bicubic(tex, uv);
+            \tvec4 b = bicubic(gaux2, uv);
+            \tvec3 n = rainTwice(gaux2, uv);
+            \tvec4 s = texture(specular, uv);
+            }
+            """;
+
+    @Test
+    void parametersAndLocalsNamedLikeASamplerAreNotIt() {
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(SHADOWING_FSH, List.of(Role.ALBEDO, Role.SPECULAR));
+        // bicubic(tex, uv) in main passes the local vec4 tex, not the sampler; rainTwice's rain(tex, ...) its parameter
+        assertTrue(forwarded.clones().isEmpty(), forwarded.clones().toString());
+
+        Redirect r = PackSamplerRewriter.redirect(forwarded.source(), ALL);
+        String out = r.source();
+        assertTrue(out.contains("\treturn texture(tex, coord * res);"), out);
+        assertTrue(out.contains("return texture(tex, uv).rgb;"), out);
+        // the initializer is before the local's scope, so its read is still the uniform's
+        assertTrue(out.contains("vec4 tex = kgv_albedo(uv);"), out);
+        assertTrue(out.contains("vec4 s = kgv_specular(uv);"), out);
+        assertEquals(1, r.sites(Role.ALBEDO));
+        assertEquals(1, r.sites(Role.SPECULAR));
+        assertEquals(Map.of(), PackSamplerRewriter.residualReads(out, List.of(Role.ALBEDO, Role.SPECULAR)));
+    }
+
+    @Test
+    void parameterNamedLikeTheSamplerIsCopiedWhenCalledWithIt() {
+        String source = """
+                uniform sampler2D tex;
+                uniform sampler2D gaux2;
+                vec4 bicubic(in sampler2D tex, in vec2 coord) { return texture(tex, coord); }
+                void main() { vec4 a = bicubic(tex, uv) + bicubic(gaux2, uv); }
+                """;
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO));
+        assertEquals(List.of("kgc_tex_0_bicubic <- bicubic"), forwarded.clones());
+        Redirect r = PackSamplerRewriter.redirect(forwarded.source(), ALL);
+        assertTrue(r.source().contains("vec4 bicubic(in sampler2D tex, in vec2 coord) { return texture(tex, coord); }"),
+                r.source());
+        assertTrue(r.source().contains("vec4 kgc_tex_0_bicubic(in vec2 coord) { return kgv_albedo(coord); }"),
+                r.source());
+        assertTrue(r.source().contains("vec4 a = kgc_tex_0_bicubic(uv) + bicubic(gaux2, uv);"), r.source());
     }
 
     @Test
@@ -277,9 +463,10 @@ class PackSamplerRewriterTest {
                 vec4 b = texelFetch(tex, ivec2(0), 0);
                 vec4 c = textureOffset(normals, uv, ivec2(1));
                 vec4 d = sampleTwice(uv, tex);
+                vec4 e = vec4(textureQueryLod(normals, uv), 0.0, 0.0);
                 """;
         Redirect r = PackSamplerRewriter.redirect(source, ALL);
-        assertEquals(Map.of("texelFetch(tex)", 1, "textureOffset(normals)", 1, "?(tex)", 1),
+        assertEquals(Map.of("textureQueryLod(normals)", 1, "?(tex)", 1),
                 PackSamplerRewriter.residualReads(r.source(), ALL.keySet()));
         assertEquals(Map.of(), PackSamplerRewriter.residualReads(r.source(), List.of(Role.SPECULAR)));
     }

@@ -30,15 +30,10 @@ public abstract class ShaderCreatorMixin {
             AlphaTest alpha, boolean isLines, boolean hasChunkOffset, ShaderAttributeInputs inputs,
             Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
             Operation<Map<PatchShaderType, String>> original) {
-        PackVariantRequest request = PackVariantRequest.claim(name);
-        if (request == null) {
-            return original.call(name, vertex, geometry, tessControl, tessEval, fragment, alpha, isLines,
-                    hasChunkOffset, inputs, textureMap);
-        }
-        long start = System.nanoTime();
         // Usually a TransformPatcher LRU hit: the sources are the pack program's own.
         Map<PatchShaderType, String> patched = original.call(name, vertex, geometry, tessControl, tessEval, fragment,
                 alpha, isLines, hasChunkOffset, inputs, textureMap);
-        return request.rewrite(patched, System.nanoTime() - start);
+        PackVariantRequest request = PackVariantRequest.claim(name);
+        return request == null ? patched : request.rewrite(patched);
     }
 }

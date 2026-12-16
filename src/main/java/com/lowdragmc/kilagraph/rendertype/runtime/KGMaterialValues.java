@@ -2,6 +2,7 @@ package com.lowdragmc.kilagraph.rendertype.runtime;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.CurveGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.GradientGlsl;
@@ -19,7 +20,9 @@ import org.joml.Matrix4fc;
 import org.joml.Vector2fc;
 import org.joml.Vector3fc;
 import org.joml.Vector4fc;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,12 +51,25 @@ public final class KGMaterialValues {
     /** sampler uniform name -> bound texture + GPU sampler params (filter/address/mipmap): the texture is
      *  resolved to an AbstractTexture and the params staged for a GL sampler object at {@link #apply}. */
     private final Map<String, SamplerDefault> samplerBindings = new HashMap<>();
+    private final Map<String, SamplerDefault> samplersView = Collections.unmodifiableMap(samplerBindings);
 
     public KGMaterialValues(CompiledShaderGraph compiled) {
-        this.materialFields = compiled.layout().fields();
-        this.uniformFields = new HashMap<>(compiled.uniformFields());
-        this.variableSamplers = new HashMap<>(compiled.variableSamplers());
+        this(compiled.layout(), compiled.uniformFields(), compiled.variableSamplers());
         bakeDefaults(compiled);
+    }
+
+    /** The values of a graph compiled for a shader pack's program to call. */
+    public KGMaterialValues(CompiledSurface surface) {
+        this(surface.layout(), surface.uniformFields(), surface.variableSamplers());
+        values.putAll(surface.uniformDefaults());
+        samplerBindings.putAll(surface.samplerDefaults());
+    }
+
+    private KGMaterialValues(MaterialUniformLayout layout, Map<String, MaterialUniformLayout.Field> uniformFields,
+                             Map<String, String> variableSamplers) {
+        this.materialFields = layout.fields();
+        this.uniformFields = new HashMap<>(uniformFields);
+        this.variableSamplers = new HashMap<>(variableSamplers);
     }
 
     /** (Re-)bake the EXPOSED-variable default values + default sampler textures/params (a value-only graph edit). */
@@ -146,6 +162,21 @@ public final class KGMaterialValues {
                 : new SamplerDefault(texture, RenderTypeGraphTypes.SamplerFilter.NEAREST,
                         RenderTypeGraphTypes.SamplerAddress.CLAMP, false));
         return true;
+    }
+
+    // ---- reading back --------------------------------------------------------------------------
+
+    /**
+     * The current components of uniform {@code uniformName} (a layout field name), or null if never set. The array
+     * itself, possibly shared with the compiled graph's defaults: never modify it.
+     */
+    public float @Nullable [] value(String uniformName) {
+        return values.get(uniformName);
+    }
+
+    /** Sampler uniform name -> its current texture + params (read-only view). */
+    public Map<String, SamplerDefault> samplers() {
+        return samplersView;
     }
 
     // ---- draw-time staging ---------------------------------------------------------------------

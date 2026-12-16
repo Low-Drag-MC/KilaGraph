@@ -8,8 +8,9 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * The variant {@link PackVariants} is building, handed to {@code ShaderCreatorMixin}. It is set only around
- * the one {@code createShader} call that builds it, so every other program Iris builds is left alone.
+ * The variant {@link PackVariants} is linking, handed to {@code ShaderCreatorMixin} (the sources) and
+ * {@code ShaderInstanceMixin} (the program linked in the background). It is set only around the one
+ * {@code createShader} call that builds it, so every other program Iris builds is left alone.
  */
 @ApiStatus.Internal
 public final class PackVariantRequest {
@@ -20,13 +21,28 @@ public final class PackVariantRequest {
 
     private final String name;
     private final PackVariantSpec spec;
+    private final Map<PatchShaderType, String> compiledFrom;
+    private final Map<PatchShaderType, String> compiled;
+    private final Runnable dropPrecompiled;
     private boolean hookRan;
-    private long patchNanos;
-    private long rewriteNanos;
+    private boolean mismatched;
+    /** A program linked in the background from the precompiled stages, for Iris to take instead of its own; or 0. */
+    private int linked;
+    private boolean adopted;
 
-    PackVariantRequest(String name, PackVariantSpec spec) {
+    /**
+     * @param compiledFrom     the patched sources the precompiled stages were rewritten from
+     * @param compiled         their rewrite, which the precompiled stages were compiled from
+     * @param dropPrecompiled  takes the precompiled stages out of vanilla's stage cache, so the ones Iris compiles
+     *                         from the returned sources are used instead
+     */
+    PackVariantRequest(String name, PackVariantSpec spec, Map<PatchShaderType, String> compiledFrom,
+                       Map<PatchShaderType, String> compiled, Runnable dropPrecompiled) {
         this.name = name;
         this.spec = spec;
+        this.compiledFrom = compiledFrom;
+        this.compiled = compiled;
+        this.dropPrecompiled = dropPrecompiled;
     }
 
     static void begin(PackVariantRequest request) {
@@ -38,6 +54,11 @@ public final class PackVariantRequest {
         current = null;
     }
 
+    /** Whether a variant is being built: everything else asked of a {@code ShaderInstance} can wait for this. */
+    public static boolean active() {
+        return current != null;
+    }
+
     /** The request for the program Iris is building under {@code programName}, if it is ours. */
     @Nullable
     public static PackVariantRequest claim(String programName) {
@@ -45,32 +66,62 @@ public final class PackVariantRequest {
         return request != null && request.name.equals(programName) ? request : null;
     }
 
-    /** Applies the spec to a copy of Iris's patched sources. */
-    public Map<PatchShaderType, String> rewrite(Map<PatchShaderType, String> patched, long patchNanos) {
+    /**
+     * The sources to build instead of Iris's patched ones: the precompiled rewrite when Iris patched the same
+     * sources it was made from, else a fresh rewrite (and the precompiled stages are dropped).
+     */
+    public Map<PatchShaderType, String> rewrite(Map<PatchShaderType, String> patched) {
         hookRan = true;
-        this.patchNanos = patchNanos;
         if (patched == null) return null;
-        long start = System.nanoTime();
+        if (patched.equals(compiledFrom)) return compiled;
+        mismatched = true;
+        dropPrecompiled.run();
+        return rewrite(spec, patched);
+    }
+
+    /** Applies {@code spec} to a copy of {@code patched}. */
+    static Map<PatchShaderType, String> rewrite(PackVariantSpec spec, Map<PatchShaderType, String> patched) {
         // Never write into the patched map: it is TransformPatcher's cache entry, shared with the pack's own program.
-        Map<PatchShaderType, String> out = new EnumMap<>(PatchShaderType.class);
-        out.putAll(patched);
-        String vertex = patched.get(PatchShaderType.VERTEX);
-        if (vertex != null) out.put(PatchShaderType.VERTEX, spec.vertex().apply(vertex));
-        String fragment = patched.get(PatchShaderType.FRAGMENT);
-        if (fragment != null) out.put(PatchShaderType.FRAGMENT, spec.fragment().apply(fragment));
-        rewriteNanos = System.nanoTime() - start;
-        return out;
+        Map<PatchShaderType, String> copy = new EnumMap<>(PatchShaderType.class);
+        copy.putAll(patched);
+        return spec.rewrite().apply(copy);
+    }
+
+    /** Offers Iris a program linked from the precompiled stages, with the attribute bindings Iris gives its own. */
+    void offer(int program) {
+        linked = program;
+    }
+
+    /**
+     * The program the {@code ShaderInstance} being built under {@code programName} takes instead of creating one, or 0:
+     * the one {@link #offer offered}, once, and only while the precompiled stages are the ones being built (Iris's
+     * sources went through {@link #rewrite} and no {@linkplain #mismatched() mismatch} compiled others).
+     */
+    public static int adopt(String programName) {
+        PackVariantRequest request = claim(programName);
+        if (request == null || request.linked == 0 || request.adopted || !request.hookRan || request.mismatched) {
+            return 0;
+        }
+        request.adopted = true;
+        return request.linked;
+    }
+
+    /** Whether {@code program}, being built under {@code programName}, is the one {@link #adopt adopted}: linked already. */
+    public static boolean adopted(String programName, int program) {
+        PackVariantRequest request = claim(programName);
+        return request != null && request.adopted && request.linked == program;
+    }
+
+    boolean adopted() {
+        return adopted;
     }
 
     boolean hookRan() {
         return hookRan;
     }
 
-    long patchNanos() {
-        return patchNanos;
-    }
-
-    long rewriteNanos() {
-        return rewriteNanos;
+    /** Whether Iris patched other sources than the ones the stages were precompiled from. */
+    boolean mismatched() {
+        return mismatched;
     }
 }
