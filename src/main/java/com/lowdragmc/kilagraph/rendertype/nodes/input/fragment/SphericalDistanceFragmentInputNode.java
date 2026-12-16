@@ -24,8 +24,10 @@ public class SphericalDistanceFragmentInputNode extends FragmentInputNode {
 
     @Override
     protected ShaderExpr vshDefault(ShaderCompileContext ctx) {
+        // 1.21.1's fog.glsl has only fog_distance(pos, shape); the same expression the compiler's own
+        // sphericalVertexDistance() writes, so whichever defines the shared varying first gives the same value
         ctx.include("minecraft:fog.glsl");
-        return new ShaderExpr("fog_spherical_distance(Position)", GlslType.FLOAT);
+        return new ShaderExpr("fog_distance(" + ctx.modelPosition().code() + ", 0)", GlslType.FLOAT);
     }
 
     @Override

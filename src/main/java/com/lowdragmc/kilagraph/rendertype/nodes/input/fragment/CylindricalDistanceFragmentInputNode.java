@@ -24,8 +24,9 @@ public class CylindricalDistanceFragmentInputNode extends FragmentInputNode {
 
     @Override
     protected ShaderExpr vshDefault(ShaderCompileContext ctx) {
+        // see SphericalDistanceFragmentInputNode: shape 1 is cylindrical
         ctx.include("minecraft:fog.glsl");
-        return new ShaderExpr("fog_cylindrical_distance(Position)", GlslType.FLOAT);
+        return new ShaderExpr("fog_distance(" + ctx.modelPosition().code() + ", 1)", GlslType.FLOAT);
     }
 
     @Override

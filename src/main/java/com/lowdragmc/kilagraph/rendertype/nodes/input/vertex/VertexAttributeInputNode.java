@@ -100,7 +100,7 @@ public class VertexAttributeInputNode extends ShaderNode implements IVertexForma
             ctx.output("out", zeroExpr(element.glslType()));
             return;
         }
-        ctx.output("out", attributeExpr(element));
+        ctx.output("out", attributeExpr(element, ctx.attributeRef(element)));
     }
 
     @Override
@@ -146,14 +146,14 @@ public class VertexAttributeInputNode extends ShaderNode implements IVertexForma
         };
     }
 
-    /** The output GLSL expression for an element (ivec2 attributes are cast to vec2 to be wire-usable). */
-    private static ShaderExpr attributeExpr(KGVertexElement element) {
+    /** The output GLSL expression for an element read as {@code ref} (ivec2 is cast to vec2 to be wire-usable). */
+    private static ShaderExpr attributeExpr(KGVertexElement element, String ref) {
         return switch (element.glslType()) {
-            case "float" -> new ShaderExpr(element.attribName(), GlslType.FLOAT);
-            case "vec2" -> new ShaderExpr(element.attribName(), GlslType.VEC2);
-            case "ivec2" -> new ShaderExpr("vec2(" + element.attribName() + ")", GlslType.VEC2);
-            case "vec3" -> new ShaderExpr(element.attribName(), GlslType.VEC3);
-            default -> new ShaderExpr(element.attribName(), GlslType.VEC4);
+            case "float" -> new ShaderExpr(ref, GlslType.FLOAT);
+            case "vec2" -> new ShaderExpr(ref, GlslType.VEC2);
+            case "ivec2" -> new ShaderExpr("vec2(" + ref + ")", GlslType.VEC2);
+            case "vec3" -> new ShaderExpr(ref, GlslType.VEC3);
+            default -> new ShaderExpr(ref, GlslType.VEC4);
         };
     }
 }

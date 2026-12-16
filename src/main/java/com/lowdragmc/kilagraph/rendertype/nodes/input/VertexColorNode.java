@@ -23,6 +23,8 @@ import java.util.List;
  * the raw vertex attributes in the vertex shader, or read as an interpolated varying in the fragment shader.
  * The {@code mode} dropdown picks how the colour is lit:
  * <ul>
+ *   <li>{@code auto} (default) — {@code mix_light} in an unlit graph, the raw colour in a lit one: a lit graph
+ *       is lit after its outputs, so lighting the colour here would light it twice.</li>
  *   <li>{@code mix_light} — vanilla per-vertex diffuse ({@code minecraft_mix_light}); needs
  *       {@code Light0/1_Direction}, {@code Normal}, {@code Color} (the entity default).</li>
  *   <li>{@code color} — the raw, unlit {@code Color} attribute.</li>
@@ -38,15 +40,17 @@ public class VertexColorNode extends ShaderNode {
     }
 
 
+    public static final String MODE_AUTO = "auto";
     public static final String MODE_MIX_LIGHT = "mix_light";
     public static final String MODE_COLOR = "color";
     public static final String MODE_BLOCK = "block";
-    private static final List<String> MODES = List.of(MODE_MIX_LIGHT, MODE_COLOR, MODE_BLOCK);
+    private static final List<String> MODES = List.of(MODE_AUTO, MODE_MIX_LIGHT, MODE_COLOR, MODE_BLOCK);
 
     @Override
     public void onDefineOptions(IOptionDefinitionContext context) {
-        context.addOption("mode", TypeHandles.STRING).withDefaultValue(MODE_MIX_LIGHT)
+        context.addOption("mode", TypeHandles.STRING).withDefaultValue(MODE_AUTO)
                 .withTooltips(Tooltips.of(
+                        "kg.node.rt_vertex_color.option.mode.tooltip.auto",
                         "kg.node.rt_vertex_color.option.mode.tooltip.mix_light",
                         "kg.node.rt_vertex_color.option.mode.tooltip.color",
                         "kg.node.rt_vertex_color.option.mode.tooltip.block"))
@@ -60,7 +64,13 @@ public class VertexColorNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
-        ctx.output("out", switch (mode()) {
+        String mode = mode();
+        if (MODE_AUTO.equals(mode)) {
+            ctx.output("out", ctx.isLit() ? ctx.meshColor() : ctx.litVertexColor());
+            return;
+        }
+        if (!MODE_COLOR.equals(mode)) ctx.lightsItself();
+        ctx.output("out", switch (mode) {
             case MODE_COLOR -> ctx.meshColor();
             case MODE_BLOCK -> ctx.blockVertexColor();
             default -> ctx.litVertexColor();
@@ -80,6 +90,7 @@ public class VertexColorNode extends ShaderNode {
     @Override
     public String glslExample() {
         return """
+                // auto: mix_light when unlit, color when lit
                 // color
                 out = Color;
                 // block
@@ -92,6 +103,7 @@ public class VertexColorNode extends ShaderNode {
 
     private static String label(String mode) {
         return switch (mode) {
+            case MODE_AUTO -> "Auto";
             case MODE_COLOR -> "Color";
             case MODE_BLOCK -> "Block";
             default -> "Mix Light";
@@ -101,6 +113,6 @@ public class VertexColorNode extends ShaderNode {
     private String mode() {
         INodeOption opt = getNodeOptionById("mode");
         Object raw = opt == null ? null : opt.tryGetValue(Object.class).result().orElse(null);
-        return raw instanceof String s && MODES.contains(s) ? s : MODE_MIX_LIGHT;
+        return raw instanceof String s && MODES.contains(s) ? s : MODE_AUTO;
     }
 }

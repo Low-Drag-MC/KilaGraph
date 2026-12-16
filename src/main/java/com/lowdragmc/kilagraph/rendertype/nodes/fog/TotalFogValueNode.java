@@ -32,6 +32,7 @@ public class TotalFogValueNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
+        ctx.lightsItself();
         ctx.include("minecraft:fog.glsl");
         // 1.21.1: single linear fog band; total fog value = 1 - fade(dist, FogStart, FogEnd). The 1.21.5
         // cylindrical/renderDistance inputs stay as ports for graph compat; the single band uses environmental.

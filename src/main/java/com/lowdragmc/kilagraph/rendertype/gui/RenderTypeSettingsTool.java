@@ -39,6 +39,7 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
     private final Selector<RenderTypeGraph.Settings.BlendMode> blend;
     private final Selector<RenderTypeGraph.Settings.DepthTest> depthTest;
     private final Selector<RenderTypeGraph.Settings.OutputTarget> outputTarget;
+    private final Selector<RenderTypeGraph.Settings.ShadingModel> shadingModel;
     private final Toggle depthWrite;
     private final Toggle cull;
     private final Toggle affectsOutline;
@@ -87,6 +88,7 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
         blend = enumSelector(RenderTypeGraph.Settings.BlendMode.class);
         depthTest = enumSelector(RenderTypeGraph.Settings.DepthTest.class);
         outputTarget = enumSelector(RenderTypeGraph.Settings.OutputTarget.class);
+        shadingModel = enumSelector(RenderTypeGraph.Settings.ShadingModel.class);
         depthWrite = toggle();
         cull = toggle();
         affectsOutline = toggle();
@@ -99,6 +101,7 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
                 .paddingAll(4)
                 .gapAll(3)
                 .flexDirection(FlexDirection.COLUMN));
+        addRow(content, "shading_model", row("rendertypegraph.settings.shading_model", shadingModel));
         addRow(content, "preset", row("rendertypegraph.settings.preset", presetSelector));
         addRow(content, "vertex_format", formatGroup);
         addRow(content, "primitive", row("rendertypegraph.settings.primitive", vertexFormatMode));
@@ -136,6 +139,7 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
         blend.setSelected(settings.blend(), false);
         depthTest.setSelected(settings.depthTest(), false);
         outputTarget.setSelected(settings.outputTarget(), false);
+        shadingModel.setSelected(settings.shadingModel(), false);
         depthWrite.setOn(settings.depthWrite(), false);
         cull.setOn(settings.cull(), false);
         affectsOutline.setOn(settings.affectsOutline(), false);
@@ -169,7 +173,8 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
                 cull.isOn(),
                 valueOr(outputTarget, defaults.outputTarget()),
                 affectsOutline.isOn(),
-                sortOnUpload.isOn()
+                sortOnUpload.isOn(),
+                valueOr(shadingModel, defaults.shadingModel())
         ));
         // Settings edits don't route through the model changeset, so re-run the editor's diagnostic hook
         // (validateVertexFormat) to refresh the footer — e.g. warn when removing an element a default uses.
@@ -222,6 +227,7 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
 
         var title = new Label();
         title.setValue(Component.translatable(labelKey));
+        title.getStyle().tooltips(Component.translatable(labelKey + ".tooltip"));
         Style.defaultPipeline(title.getLayout(), l -> l.width(62).heightPercent(100));
         row.addChildren(title, control);
         return row;
@@ -243,6 +249,8 @@ public class RenderTypeSettingsTool extends UIElement implements IGraphTool {
             group = "depth_test";
         } else if (enumClass == RenderTypeGraph.Settings.OutputTarget.class) {
             group = "output_target";
+        } else if (enumClass == RenderTypeGraph.Settings.ShadingModel.class) {
+            group = "shading_model";
         } else {
             group = enumClass.getSimpleName().toLowerCase(Locale.ROOT);
         }

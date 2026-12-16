@@ -129,6 +129,12 @@ public class ShaderGraphCompiler {
      *  defaults (see {@link #screenUv()}) map the whole capture onto the preview geometry rather than the
      *  panel's screen sub-rect, so the preview shows the entire scene. In-world rendering is unaffected. */
     private boolean editorPreview;
+    /** What {@link #compile()} or {@link #compileSurface()} is building; see {@link #isSurfaceTarget()}. */
+    private CompileTarget target = CompileTarget.PROGRAM;
+    /** Vertex inputs a surface compile read through the default {@link #attributeRef}: attribute name -> GLSL type. */
+    private final Map<String, String> surfaceVertexInputs = new LinkedHashMap<>();
+    /** Nodes reached that light or fog the colour themselves ({@link ShaderCompileContext#lightsItself()}). */
+    private final Set<UUID> selfLightingNodes = new LinkedHashSet<>();
     /** GLSL name of the vertex stage's displaced model position ({@code kg_vertexPos}) when a driven
      *  Position block replaced the mesh position — {@link #modelPosition()} then returns it, so gl_Position,
      *  the fog distances, {@code kg_modelPos} and the view direction all follow. Null = identity (the block
@@ -183,10 +189,126 @@ public class ShaderGraphCompiler {
         return editorPreview;
     }
 
+    /** What a compile produces. */
+    public enum CompileTarget {
+        /** A whole program of KilaGraph's own (or its host's), lit and fogged by the vanilla rules. */
+        PROGRAM,
+        /** Functions a shader pack's program calls, the pack lighting and fogging what they return. */
+        SURFACE
+    }
+
+    /**
+     * Whether this compile builds a {@link CompiledSurface} for a shader pack's program rather than a program of
+     * its own: what the graph reads comes from that program ({@link #attributeRef} defaults to {@code kg_in_*}
+     * globals the program sets), its varyings are {@code kg_v_*}, and nothing lights or fogs, the pack does.
+     */
+    protected boolean isSurfaceTarget() {
+        return target == CompileTarget.SURFACE;
+    }
+
+    /** Whether the graph is {@linkplain RenderTypeGraph.Settings.ShadingModel#LIT lit}. */
+    protected boolean isLit() {
+        return graph.getSettings().isLit();
+    }
+
+    /** Record that a node lit or fogged the colour itself, which a lit graph's renderer does too. */
+    void noteSelfLighting(UUID node) {
+        selfLightingNodes.add(node);
+    }
+
+    /**
+     * The nodes the last compile reached that light or fog the colour themselves: in a {@linkplain #isLit() lit}
+     * graph the colour gets lit twice, which the editor warns about. Empty for an unlit graph.
+     */
+    public Set<UUID> selfLightingNodes() {
+        return isLit() ? Collections.unmodifiableSet(selfLightingNodes) : Set.of();
+    }
+
     public CompiledShaderGraph compile() {
         ContextNodeModel vertexStage = asContext(graph.getVertexStageModel(), "vertex");
         ContextNodeModel fragmentStage = asContext(graph.getFragmentStageModel(), "fragment");
+        compileVertexOutputs(vertexStage);
 
+        // 1) Fragment stage: pull from each fragment semantic block. This lazily builds the
+        //    varyings it depends on in the vertex scope.
+        current = fragment;
+        FragmentOutputs out = compileFragmentOutputs(fragmentStage);
+        ShaderExpr litColor = isLit() ? vanillaLighting(out) : null;
+        String epilogue = fragmentEpilogue();
+
+        // 2) Vertex position (gl_Position).
+        current = vertex;
+        ShaderExpr position = null;
+        for (BlockNodeModel block : vertexStage.getBlocks()) {
+            Node node = nodeOf(block);
+            if (node instanceof IVertexPositionBlock pb) {
+                var ctx = new ShaderCompileContext(this, block);
+                position = convert(pb.compilePosition(ctx), GlslType.VEC4);
+                break;
+            }
+        }
+        if (position == null) {
+            position = defaultClipPosition();
+        }
+        line("gl_Position = " + position.code() + ";");
+
+        String vsh = assembleVertex();
+        String fsh = assembleFragment(out, litColor, epilogue);
+        return new CompiledShaderGraph(vsh, fsh, layout, allBuiltinUniforms(),
+                new ArrayList<>(stageErrors.values()), graph.getSettings(),
+                new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
+                new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
+                usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, new ArrayList<>(missingAttributes),
+                tangentBasisDegraded);
+    }
+
+    /**
+     * The graph as functions a shader pack's program calls, rather than a program of its own: {@code
+     * void kg_vertex()} at the top of the program's vertex {@code main()}, after it set the {@code kg_in_*} inputs
+     * from its own attributes, and {@code kg_Surface kg_surface()} at the top of its fragment {@code main()}. The
+     * pack lights and fogs what they return; see {@link CompiledSurface}.
+     *
+     * <p>The clip-space Position block has nothing to drive here (the pack's program places the vertex): a graph with
+     * one lists it in {@link CompiledSurface#unsupportedBlocks()}, and a host draws such a graph its own way.</p>
+     */
+    public CompiledSurface compileSurface() {
+        target = CompileTarget.SURFACE;
+        ContextNodeModel vertexStage = asContext(graph.getVertexStageModel(), "vertex");
+        ContextNodeModel fragmentStage = asContext(graph.getFragmentStageModel(), "fragment");
+        List<UUID> unsupported = new ArrayList<>();
+        for (BlockNodeModel block : vertexStage.getBlocks()) {
+            if (nodeOf(block) instanceof IVertexPositionBlock) {
+                unsupported.add(block.getUid());
+            }
+        }
+        compileVertexOutputs(vertexStage);
+
+        current = fragment;
+        FragmentOutputs out = compileFragmentOutputs(fragmentStage);
+        String surface = surfaceFill(out, fragmentEpilogue());
+
+        current = vertex;
+        line(CompiledSurface.OUT_POSITION + " = " + convert(modelPosition(), GlslType.VEC3).code() + ";");
+        line(CompiledSurface.OUT_NORMAL + " = " + convert(modelNormal(), GlslType.VEC3).code() + ";");
+
+        return new CompiledSurface(
+                assembleSurfaceVertex(),
+                assembleSurfaceFragment(surface),
+                List.copyOf(vertex.includes), List.copyOf(fragment.includes),
+                ordered(vertex.builtinUniforms), ordered(fragment.builtinUniforms),
+                ordered(surfaceVertexInputs), surfaceVaryings(),
+                layout, new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
+                new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
+                graph.getSettings(), new ArrayList<>(stageErrors.values()), List.copyOf(unsupported),
+                new ArrayList<>(missingAttributes), usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
+                displacedPosition != null, displacedNormal != null, tangentBasisDegraded);
+    }
+
+    /**
+     * Step 0 of both compiles: the vertex model outputs (the Unity-like Position / Normal blocks), into the vertex
+     * scope.
+     */
+    private void compileVertexOutputs(ContextNodeModel vertexStage) {
         // 0) Vertex model outputs (the Unity-like Position/Normal blocks) — MUST run before the fragment
         //    pass: it sets displacedPosition/displacedNormal, and the fragment pass lazily emits varying
         //    assignments (kg_modelPos, kg_worldViewDir, fog distances, kg_objectNormal/kg_worldNormal)
@@ -217,10 +339,10 @@ public class ShaderGraphCompiler {
             LOGGER.warn("[KilaGraph] graph has both the advanced glPosition block and the "
                     + "model-space Position/Normal blocks — glPosition wins; Position/Normal are ignored.");
         }
+    }
 
-        // 1) Fragment stage: pull from each fragment semantic block. This lazily builds the
-        //    varyings it depends on in the vertex scope.
-        current = fragment;
+    /** Step 1 of both compiles: each fragment block's outputs, into the fragment scope (the current one). */
+    private FragmentOutputs compileFragmentOutputs(ContextNodeModel fragmentStage) {
         FragmentOutputs out = new FragmentOutputs();
         for (BlockNodeModel block : fragmentStage.getBlocks()) {
             Node node = nodeOf(block);
@@ -229,31 +351,167 @@ public class ShaderGraphCompiler {
                 fb.emitFragment(ctx, out);
             }
         }
+        return out;
+    }
 
-        // 2) Vertex position (gl_Position).
-        current = vertex;
-        ShaderExpr position = null;
-        for (BlockNodeModel block : vertexStage.getBlocks()) {
-            Node node = nodeOf(block);
-            if (node instanceof IVertexPositionBlock pb) {
-                var ctx = new ShaderCompileContext(this, block);
-                position = convert(pb.compilePosition(ctx), GlslType.VEC4);
-                break;
-            }
-        }
-        if (position == null) {
-            position = defaultClipPosition();
-        }
-        line("gl_Position = " + position.code() + ";");
+    /**
+     * A lit graph's colour without a shader pack (rgb, fogged): its base colour lit as vanilla lights an entity — the
+     * level's light at the vertex (the lightmap), times the two directional lights ({@code minecraft_mix_light}
+     * written out: each light's facing, times 0.6, plus 0.4 ambient, at most 1) on the surface's world normal — then
+     * vanilla's fog. Emission is added after, as in an unlit graph.
+     *
+     * <p>Vertex colour is not in it: a lit graph reads vertex colour as data (the Vertex Color node's Auto mode gives
+     * it raw) and multiplies it in where it wants it, and a shader pack does not multiply it in either.</p>
+     *
+     * <p>Each step its own temp, in the order and form the same chain built from nodes takes (Dot, Saturate, Add,
+     * Multiply, Apply Fog), so a graph that wrote this lighting out by hand looks the same as lit.</p>
+     */
+    protected ShaderExpr vanillaLighting(FragmentOutputs out) {
+        ShaderExpr base = out.baseColor != null ? convert(out.baseColor, GlslType.VEC3)
+                : new ShaderExpr("vec3(1.0)", GlslType.VEC3);
+        ShaderExpr normal = hoist(GlslType.VEC3, surfaceNormal(out, FragmentOutputs.NORMAL_WORLD).code());
+        String light0 = useBuiltinUniform("Light0_Direction", GlslType.VEC3);
+        String light1 = useBuiltinUniform("Light1_Direction", GlslType.VEC3);
+        ShaderExpr facing0 = hoist(GlslType.FLOAT, "dot(" + light0 + ", " + normal.code() + ")");
+        ShaderExpr facing1 = hoist(GlslType.FLOAT, "dot(" + light1 + ", " + normal.code() + ")");
+        ShaderExpr lit0 = hoist(GlslType.FLOAT, "clamp(" + facing0.code() + ", 0.0, 1.0)");
+        ShaderExpr lit1 = hoist(GlslType.FLOAT, "clamp(" + facing1.code() + ", 0.0, 1.0)");
+        ShaderExpr both = hoist(GlslType.FLOAT, "(" + lit0.code() + " + " + lit1.code() + ")");
+        ShaderExpr power = hoist(GlslType.FLOAT, "(" + both.code() + " * 0.6)");
+        ShaderExpr ambient = hoist(GlslType.FLOAT, "(" + power.code() + " + 0.4)");
+        ShaderExpr directional = hoist(GlslType.FLOAT, "clamp(" + ambient.code() + ", 0.0, 1.0)");
+        ShaderExpr level = hoist(GlslType.VEC4, lightmapColor().code());
+        ShaderExpr light = hoist(GlslType.VEC4, "(" + level.code() + " * " + directional.code() + ")");
+        ShaderExpr lit = hoist(GlslType.VEC3, "(" + base.code() + " * (" + light.code() + ").xyz)");
+        addInclude("minecraft:fog.glsl");
+        ShaderExpr fogged = hoist(GlslType.VEC4, "linear_fog(vec4(" + lit.code() + ", 1.0), "
+                + sphericalVertexDistance().code() + ", "
+                + fogField("FogStart", GlslType.FLOAT).code() + ", "
+                + fogField("FogEnd", GlslType.FLOAT).code() + ", "
+                + fogField("FogColor", GlslType.VEC4).code() + ")");
+        return new ShaderExpr("(" + fogged.code() + ").xyz", GlslType.VEC3);
+    }
 
-        String vsh = assembleVertex();
-        String fsh = assembleFragment(out);
-        return new CompiledShaderGraph(vsh, fsh, layout, allBuiltinUniforms(),
-                new ArrayList<>(stageErrors.values()), graph.getSettings(),
-                new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
-                new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
-                usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, new ArrayList<>(missingAttributes),
-                tangentBasisDegraded);
+    /**
+     * The level's light at the vertex, interpolated: {@code minecraft_sample_lightmap(Sampler2, UV2)} through the
+     * {@code kg_lightmapColor} varying, as vanilla {@code block.vsh} samples it but without the vertex colour. White
+     * without UV2.
+     */
+    protected ShaderExpr lightmapColor() {
+        return varyingInput("kg_lightmapColor", GlslType.VEC4,
+                () -> {
+                    if (!hasAttribute(KGVertexElements.UV2)) {
+                        markMissingAttribute(KGVertexElements.UV2.attribName());
+                        return new ShaderExpr("vec4(1.0)", GlslType.VEC4);
+                    }
+                    addInclude("minecraft:light.glsl");
+                    layout.addSampler("Sampler2");
+                    usesLightmap = true;
+                    return new ShaderExpr("minecraft_sample_lightmap(Sampler2, "
+                            + attributeRef(KGVertexElements.UV2) + ")", GlslType.VEC4);
+                },
+                new ShaderExpr("vec4(1.0)", GlslType.VEC4));
+    }
+
+    /**
+     * The surface's normal in {@code space} ({@code tangent}, {@code object} or {@code world}), unit length: the
+     * Normal block's, turned into that space, or the mesh's own without one.
+     */
+    protected ShaderExpr surfaceNormal(FragmentOutputs out, String space) {
+        if (out.normal == null) {
+            return switch (space) {
+                case FragmentOutputs.NORMAL_TANGENT -> new ShaderExpr("vec3(0.0, 0.0, 1.0)", GlslType.VEC3);
+                case FragmentOutputs.NORMAL_OBJECT -> objectSpaceNormal();
+                default -> worldSpaceNormal();
+            };
+        }
+        ShaderExpr n = convert(out.normal, GlslType.VEC3);
+        if (space.equals(out.normalSpace)) {
+            return new ShaderExpr("normalize(" + n.code() + ")", GlslType.VEC3);
+        }
+        if (FragmentOutputs.NORMAL_TANGENT.equals(out.normalSpace)) {
+            return new ShaderExpr("normalize(" + tangentToSpace(space, n).code() + ")", GlslType.VEC3);
+        }
+        if (FragmentOutputs.NORMAL_TANGENT.equals(space)) {
+            return new ShaderExpr("normalize(" + spaceToTangent(out.normalSpace, n).code() + ")", GlslType.VEC3);
+        }
+        // object <-> world, through view space and the host's object seams (normals turn with the rotation)
+        String turned = FragmentOutputs.NORMAL_WORLD.equals(space)
+                ? "mat3(" + transformField("IViewMat", GlslType.MAT4).code() + ") * mat3("
+                        + objectToViewMatrix().code() + ") * " + n.code()
+                : "mat3(" + viewToObjectMatrix().code() + ") * mat3("
+                        + transformField("ViewMat", GlslType.MAT4).code() + ") * " + n.code();
+        return new ShaderExpr("normalize(" + turned + ")", GlslType.VEC3);
+    }
+
+    /**
+     * The statements filling a surface compile's {@code kg_Surface kg_s} from the graph's outputs, in the fragment
+     * scope. An unlit graph's colour is final: its emission goes into the albedo, and it hands no glow on. The
+     * host's {@code epilogue} runs where it does in a program, before the colour is handed on.
+     */
+    private String surfaceFill(FragmentOutputs out, String epilogue) {
+        boolean lit = isLit();
+        ShaderExpr normal = lit ? surfaceNormal(out, FragmentOutputs.NORMAL_TANGENT) : null;
+        StringBuilder sb = new StringBuilder();
+        String baseColor = out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
+        String alpha = out.alpha != null ? out.alpha.code() : "1.0";
+        sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
+        sb.append("    float kg_alpha = ").append(alpha).append(";\n");
+        if (!lit && out.emission != null) {
+            sb.append("    kg_baseColor += ").append(out.emission.code()).append(";\n");
+        }
+        if (out.alphaDiscardCutoff != null) {
+            sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
+        }
+        sb.append(epilogue);
+        sb.append("    kg_Surface kg_s;\n");
+        sb.append("    kg_s.albedo = kg_baseColor;\n");
+        sb.append("    kg_s.alpha = kg_alpha;\n");
+        sb.append("    kg_s.normal = ").append(normal != null ? normal.code() : "vec3(0.0, 0.0, 1.0)").append(";\n");
+        sb.append("    kg_s.smoothness = ").append(lit ? orDefault(out.smoothness, "0.0") : "0.0").append(";\n");
+        sb.append("    kg_s.metallic = ").append(lit ? orDefault(out.metallic, "0.0") : "0.0").append(";\n");
+        sb.append("    kg_s.ao = ").append(lit ? orDefault(out.ao, "1.0") : "1.0").append(";\n");
+        sb.append("    kg_s.height = ").append(lit ? orDefault(out.height, "1.0") : "1.0").append(";\n");
+        sb.append("    kg_s.porosity = ").append(lit ? orDefault(out.porosity, "0.0") : "0.0").append(";\n");
+        sb.append("    kg_s.sss = ").append(lit ? orDefault(out.sss, "0.0") : "0.0").append(";\n");
+        String emissionColor = lit && out.emission != null ? out.emission.code() : "vec3(0.0)";
+        sb.append("    kg_s.emissionColor = ").append(emissionColor).append(";\n");
+        String emission = !lit ? "0.0"
+                : out.emissiveness != null ? out.emissiveness.code()
+                : "max(kg_s.emissionColor.r, max(kg_s.emissionColor.g, kg_s.emissionColor.b))";
+        sb.append("    kg_s.emission = ").append(emission).append(";\n");
+        return sb.toString();
+    }
+
+    private static String orDefault(@Nullable ShaderExpr value, String fallback) {
+        return value != null ? value.code() : fallback;
+    }
+
+    /**
+     * Statements a host adds at the end of the fragment stage, before the colour is written (or the surface
+     * returned), where {@code kg_baseColor} and {@code kg_alpha} hold the graph's colour: a discard below a cutoff
+     * of the host's own, say. Called in the fragment scope after every block compiled, so uniforms it reads can be
+     * declared with {@link #useBuiltinUniform}. Default: none.
+     */
+    protected String fragmentEpilogue() {
+        return "";
+    }
+
+    /**
+     * Declarations a host adds to a stage that the graph's own cannot express (an include laying out the host's
+     * per-draw data, buffer samplers, arrays, {@code #define}s), emitted after the graph's uniforms and varyings and
+     * before its helper functions, in both the program and the surface compile. Default: none.
+     */
+    protected String hostPrelude(ShaderStage stage) {
+        return "";
+    }
+
+    /**
+     * Whether the fragment faces the camera (bool): {@code gl_FrontFacing}. A host that draws a back face as front
+     * (to light it as the side seen) overrides this with what it knows.
+     */
+    protected ShaderExpr frontFacing() {
+        return new ShaderExpr("gl_FrontFacing", GlslType.BOOL);
     }
 
     /**
@@ -534,6 +792,10 @@ public class ShaderGraphCompiler {
         // A driven Position block replaces the mesh position for the WHOLE vsh — gl_Position, the fog
         // distances, kg_modelPos and the view direction all read this single seam.
         if (displacedPosition != null) return new ShaderExpr(displacedPosition, GlslType.VEC3);
+        if (isSurfaceTarget()) {
+            // the host program's position is where it draws the vertex; a chunk offset is vanilla terrain's own
+            return new ShaderExpr(attributeRef(KGVertexElements.POSITION), GlslType.VEC3);
+        }
         useBuiltinUniform("ModelOffset", GlslType.VEC3);
         return new ShaderExpr("(" + attributeRef(KGVertexElements.POSITION) + " + ModelOffset)", GlslType.VEC3);
     }
@@ -686,6 +948,13 @@ public class ShaderGraphCompiler {
     private TangentBasis buildObjectTangentBasis() {
         ShaderExpr n = hoist(GlslType.VEC3, objectSpaceNormal().code());
 
+        // Tier 0: the host program's own tangent. A shader pack decodes the normal it is handed with it, so a normal
+        // turned into tangent space has to be turned with the same frame.
+        TangentBasis host = hostTangentBasis(n);
+        if (host != null) {
+            return host;
+        }
+
         // Tier 1: a real per-vertex tangent. Nothing registers one by default (see KGVertexElements#tangent);
         // this is the seam a mod supplying its own geometry hooks into by registering the element.
         KGVertexElement element = KGVertexElements.tangent();
@@ -728,6 +997,27 @@ public class ShaderGraphCompiler {
         tangentBasisDegraded = true;
         if (!hasAttribute(KGVertexElements.UV0)) markMissingAttribute(KGVertexElements.UV0.attribName());
         line(TangentGlsl.FROM_NORMAL_NAME + "(" + n.code() + ", " + t.code() + ", " + b.code() + ");");
+        return new TangentBasis(t, b, n);
+    }
+
+    /**
+     * The tangent frame of the program the graph runs in, around the object-space normal {@code n}, or null to derive
+     * one. In a surface compile: the host's {@code kg_in_Tangent} (xyz, handedness in w, in the vertex input's
+     * space), the bitangent {@code cross(T, N) * w} as shader packs build theirs from Iris's {@code at_tangent}.
+     */
+    @Nullable
+    protected TangentBasis hostTangentBasis(ShaderExpr n) {
+        if (!isSurfaceTarget()) {
+            return null;
+        }
+        String name = CompiledSurface.INPUT_PREFIX + KGVertexElements.TANGENT_ATTRIB_NAME;
+        surfaceVertexInputs.putIfAbsent(name, "vec4");
+        ShaderExpr raw = varyingInput("kg_objectTangent", GlslType.VEC4,
+                () -> new ShaderExpr(name, GlslType.VEC4),
+                new ShaderExpr("vec4(1.0, 0.0, 0.0, 1.0)", GlslType.VEC4));
+        ShaderExpr t = hoist(GlslType.VEC3, "normalize(" + raw.code() + ".xyz - " + n.code() + " * dot("
+                + n.code() + ", " + raw.code() + ".xyz))");
+        ShaderExpr b = hoist(GlslType.VEC3, "(cross(" + t.code() + ", " + n.code() + ") * sign(" + raw.code() + ".w))");
         return new TangentBasis(t, b, n);
     }
 
@@ -870,6 +1160,12 @@ public class ShaderGraphCompiler {
      * attribute read through its own source.
      */
     protected String attributeRef(KGVertexElement element) {
+        if (isSurfaceTarget()) {
+            // set by the host program from its own attributes before kg_vertex(); see CompiledSurface#vertexInputs
+            String name = CompiledSurface.INPUT_PREFIX + element.attribName();
+            surfaceVertexInputs.putIfAbsent(name, element.glslType());
+            return name;
+        }
         return element.attribName();
     }
 
@@ -905,7 +1201,15 @@ public class ShaderGraphCompiler {
         if (preview) return previewDefault;
         if (current == vertex) return convert(vshDefault.get(), type);
         ensureVaryingWithDefault(name, type, vshDefault);
-        return new ShaderExpr(name, type);
+        return new ShaderExpr(varyingIdentifier(name), type);
+    }
+
+    /**
+     * The GLSL identifier of the varying named {@code name}: the name itself, or in a surface compile {@code
+     * kg_v_<name>}, which a shader pack's program does not declare.
+     */
+    protected String varyingIdentifier(String name) {
+        return isSurfaceTarget() ? "kg_v_" + name : name;
     }
 
     private void ensureVaryingWithDefault(String name, GlslType type,
@@ -916,7 +1220,7 @@ public class ShaderGraphCompiler {
         current = vertex;
         try {
             ShaderExpr value = convert(vshDefault.get(), type);
-            line(name + " = " + value.code() + ";");
+            line(varyingIdentifier(name) + " = " + value.code() + ";");
         } finally {
             current = saved;
         }
@@ -1196,7 +1500,7 @@ public class ShaderGraphCompiler {
                 return convert(previewValueOf(outputPort), target);
             }
             ensureVaryingBuilt(outputPort, vb);
-            ShaderExpr ref = new ShaderExpr(vb.varyingName(), vb.varyingType());
+            ShaderExpr ref = new ShaderExpr(varyingIdentifier(vb.varyingName()), vb.varyingType());
             return convert(ref, target);
         }
 
@@ -1225,7 +1529,7 @@ public class ShaderGraphCompiler {
         if (current == fragment && ownerNode instanceof IVaryingBlock vb) {
             if (preview) return normaliseToFloat(previewValueOf(outputPort));
             ensureVaryingBuilt(outputPort, vb);
-            return new ShaderExpr(vb.varyingName(), vb.varyingType());
+            return new ShaderExpr(varyingIdentifier(vb.varyingName()), vb.varyingType());
         }
         ShaderExpr value = evaluateOutput(outputPort);
         if (value == null) return new ShaderExpr("0.0", GlslType.FLOAT);
@@ -1542,7 +1846,7 @@ public class ShaderGraphCompiler {
         try {
             var ctx = new ShaderCompileContext(this, nm);
             ShaderExpr value = convert(vb.compileVarying(ctx), vb.varyingType());
-            line(name + " = " + value.code() + ";");
+            line(varyingIdentifier(name) + " = " + value.code() + ";");
         } finally {
             current = saved;
         }
@@ -1715,9 +2019,10 @@ public class ShaderGraphCompiler {
             sb.append('\n');
             for (var e : varyings.entrySet()) {
                 if (e.getValue().requiresFlat()) sb.append("flat ");
-                sb.append("out ").append(e.getValue().glsl()).append(' ').append(e.getKey()).append(";\n");
+                sb.append("out ").append(e.getValue().glsl()).append(' ').append(varyingIdentifier(e.getKey())).append(";\n");
             }
         }
+        sb.append(hostPrelude(ShaderStage.VERTEX));
         appendFunctions(sb, vertex);
         sb.append("\nvoid main() {\n");
         sb.append(vertexPrologue());
@@ -1772,7 +2077,12 @@ public class ShaderGraphCompiler {
         return sb.toString();
     }
 
-    private String assembleFragment(FragmentOutputs out) {
+    /**
+     * @param litColor a lit graph's base colour after the lighting added without a shader pack (see {@link
+     *                 #vanillaLighting}), or null for an unlit graph
+     * @param epilogue {@link #fragmentEpilogue()}
+     */
+    private String assembleFragment(FragmentOutputs out, @Nullable ShaderExpr litColor, String epilogue) {
         StringBuilder sb = new StringBuilder();
         sb.append(GLSL_VERSION).append("\n\n");
         emitIncludes(sb, fragment);
@@ -1783,13 +2093,15 @@ public class ShaderGraphCompiler {
         if (!varyings.isEmpty()) {
             for (var e : varyings.entrySet()) {
                 if (e.getValue().requiresFlat()) sb.append("flat ");
-                sb.append("in ").append(e.getValue().glsl()).append(' ').append(e.getKey()).append(";\n");
+                sb.append("in ").append(e.getValue().glsl()).append(' ').append(varyingIdentifier(e.getKey())).append(";\n");
             }
         }
+        sb.append(hostPrelude(ShaderStage.FRAGMENT));
         sb.append("\nout vec4 fragColor;\n");
         appendFunctions(sb, fragment);
         sb.append("\nvoid main() {\n").append(fragment.body);
-        String baseColor = out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
+        String baseColor = litColor != null ? litColor.code()
+                : out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
         String alpha = out.alpha != null ? out.alpha.code() : "1.0";
         sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
         sb.append("    float kg_alpha = ").append(alpha).append(";\n");
@@ -1799,9 +2111,61 @@ public class ShaderGraphCompiler {
         if (out.alphaDiscardCutoff != null) {
             sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
         }
+        sb.append(epilogue);
         sb.append("    fragColor = vec4(kg_baseColor, kg_alpha);\n");
         sb.append("}\n");
         return sb.toString();
+    }
+
+    /**
+     * A surface compile's vertex source: the graph's structs, material uniforms, the {@code kg_in_*} inputs and
+     * {@code kg_out*} results as plain globals, the host's prelude, the helper functions and {@code kg_vertex()}.
+     * The program it goes into adds the includes, built-in uniforms and varyings ({@link CompiledSurface}).
+     */
+    private String assembleSurfaceVertex() {
+        StringBuilder sb = new StringBuilder();
+        appendStructDecls(sb, vertex);
+        String uniforms = layout.declareGlsl();
+        if (!uniforms.isEmpty()) sb.append(uniforms);
+        for (var input : surfaceVertexInputs.entrySet()) {
+            sb.append(input.getValue()).append(' ').append(input.getKey()).append(";\n");
+        }
+        sb.append("vec3 ").append(CompiledSurface.OUT_POSITION).append(";\n");
+        sb.append("vec3 ").append(CompiledSurface.OUT_NORMAL).append(";\n");
+        sb.append(hostPrelude(ShaderStage.VERTEX));
+        appendFunctions(sb, vertex);
+        sb.append("\nvoid ").append(CompiledSurface.VERTEX_FUNCTION).append("() {\n");
+        sb.append(vertexPrologue());
+        sb.append(vertex.body).append("}\n");
+        return sb.toString();
+    }
+
+    /** A surface compile's fragment source: as {@link #assembleSurfaceVertex()}, ending in {@code kg_surface()}. */
+    private String assembleSurfaceFragment(String surface) {
+        StringBuilder sb = new StringBuilder();
+        appendStructDecls(sb, fragment);
+        String uniforms = layout.declareGlsl();
+        if (!uniforms.isEmpty()) sb.append(uniforms);
+        sb.append('\n').append(CompiledSurface.STRUCT).append('\n');
+        sb.append(hostPrelude(ShaderStage.FRAGMENT));
+        appendFunctions(sb, fragment);
+        sb.append('\n').append(CompiledSurface.STRUCT_NAME).append(' ').append(CompiledSurface.SURFACE_FUNCTION)
+                .append("() {\n");
+        sb.append(fragment.body).append(surface);
+        sb.append("    return kg_s;\n}\n");
+        return sb.toString();
+    }
+
+    /** An unmodifiable copy keeping {@code map}'s order, so what is built from it (and its hash) is stable. */
+    private static <K, V> Map<K, V> ordered(Map<K, V> map) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+    }
+
+    /** A surface compile's varyings in declaration order: GLSL identifier -> type. */
+    private Map<String, GlslType> surfaceVaryings() {
+        Map<String, GlslType> all = new LinkedHashMap<>();
+        varyings.forEach((name, type) -> all.put(varyingIdentifier(name), type));
+        return Collections.unmodifiableMap(all);
     }
 
     /**

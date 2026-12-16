@@ -74,6 +74,35 @@ public final class ShaderCompileContext {
         return compiler.isPreview();
     }
 
+    /**
+     * Whether the graph is {@linkplain com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel#LIT
+     * lit}: whatever renders it lights and fogs the surface it describes.
+     */
+    public boolean isLit() {
+        return compiler.isLit();
+    }
+
+    /**
+     * Whether this compile runs in a shader pack's program ({@link ShaderGraphCompiler#compileSurface()}) rather than
+     * in a program of its own: the pack lights and fogs, and the render environment is the pack's.
+     */
+    public boolean isShaderPackEnvironment() {
+        return compiler.isSurfaceTarget();
+    }
+
+    /**
+     * Marks this node as lighting or fogging the colour itself. In a lit graph whatever renders it does that too, so
+     * the editor warns on it.
+     */
+    public void lightsItself() {
+        compiler.noteSelfLighting(node.getUid());
+    }
+
+    /** Whether the fragment faces the camera (bool); see {@link ShaderGraphCompiler#frontFacing()}. */
+    public ShaderExpr frontFacing() {
+        return compiler.frontFacing();
+    }
+
     // ---- vertex attributes -------------------------------------------------------------------
 
     /**
@@ -85,6 +114,14 @@ public final class ShaderCompileContext {
     public ShaderExpr attribute(KGVertexElement element,
                                 GlslType type, ShaderExpr fallback) {
         return compiler.attribute(element, type, fallback);
+    }
+
+    /**
+     * The GLSL that reads {@code element} where the program provides it: its attribute name, or what the host or
+     * the compile target maps it to. For a node that builds the read itself; check {@link #hasAttribute} first.
+     */
+    public String attributeRef(KGVertexElement element) {
+        return compiler.attributeRef(element);
     }
 
     /** Whether the given vertex element is declared in the active vertex format. */

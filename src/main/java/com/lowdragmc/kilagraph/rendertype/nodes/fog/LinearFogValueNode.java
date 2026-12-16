@@ -28,6 +28,7 @@ public class LinearFogValueNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
+        ctx.lightsItself();
         ctx.include("minecraft:fog.glsl");
         String code = "linear_fog_value(" + ctx.input("vertexDistance").code() + ", "
                 + ctx.input("fogStart").code() + ", " + ctx.input("fogEnd").code() + ")";

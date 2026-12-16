@@ -28,6 +28,7 @@ public class LightMapTextureNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
+        ctx.lightsItself();
         ctx.output("sampler", ctx.lightmapSampler());
     }
 

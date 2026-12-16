@@ -1,0 +1,480 @@
+package com.lowdragmc.kilagraph.test.gametest.rendertypegraph;
+
+import com.lowdragmc.kilagraph.Kilagraph;
+import com.lowdragmc.kilagraph.editor.RenderTypeGraphResource;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
+import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
+import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.nodes.fog.ApplyFogNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissionBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissivenessBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentMetallicBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentNormalBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentSmoothnessBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.VertexColorNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.basic.Vec3Node;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.fragment.FrontFacingNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.fragment.SphericalDistanceFragmentInputNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexAttributeInputNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VaryingCustomVec4Block;
+import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.logic.RenderEnvironmentSwitchNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphLogger;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.List;
+
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertEq;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertFalse;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertTrue;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
+
+/**
+ * The shading model and the shader-pack build of a graph: a lit graph's own program lights and fogs its outputs
+ * the vanilla way, {@link ShaderGraphCompiler#compileSurface()} turns the graph into functions a pack's program
+ * calls, and the nodes that depend on the environment follow the compile they are in. Pins the generated source;
+ * whether it links inside a pack's program is checked in game.
+ */
+@GameTestHolder(Kilagraph.MODID)
+public final class SurfaceCompilerGameTest {
+
+    private SurfaceCompilerGameTest() {}
+
+    private static RenderTypeGraph lit(RenderTypeGraph graph) {
+        graph.setSettings(graph.getSettings().withShadingModel(ShadingModel.LIT));
+        return graph;
+    }
+
+    private static CompiledShaderGraph compile(RenderTypeGraph graph) {
+        return new ShaderGraphCompiler(graph).compile();
+    }
+
+    private static CompiledSurface surface(RenderTypeGraph graph) {
+        return new ShaderGraphCompiler(graph).compileSurface();
+    }
+
+    private static NodeModel emissionFrom(RenderTypeGraph graph, NodeModel source, String port) {
+        NodeModel emission = addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class);
+        wire(graph, emission.getInputsById().get("color"), source.getOutputsById().get(port));
+        return emission;
+    }
+
+    private static NodeModel vec3(RenderTypeGraph graph, float x, float y, float z) {
+        NodeModel node = addNode(graph, Vec3Node.class);
+        setInputConstant(node, "x", x);
+        setInputConstant(node, "y", y);
+        setInputConstant(node, "z", z);
+        return node;
+    }
+
+    // ---- settings ---------------------------------------------------------------------------
+
+    /** Every graph that existed before the choice was unlit, whether built in code, by the old constructor or
+     *  loaded from a save without the key; a lit graph saves and loads as lit. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void shadingModelDefaultsToUnlitAndSaves(GameTestHelper helper) {
+        var defaults = RenderTypeGraph.Settings.defaults();
+        assertEq(helper, "defaults are unlit", ShadingModel.UNLIT, defaults.shadingModel());
+        var old = new RenderTypeGraph.Settings(defaults.vertexFormatElements(), defaults.vertexFormatMode(),
+                defaults.blend(), defaults.depthTest(), defaults.depthWrite(), defaults.cull(),
+                defaults.outputTarget(), defaults.affectsOutline(), defaults.sortOnUpload());
+        assertEq(helper, "the pre-shading-model constructor is unlit", ShadingModel.UNLIT, old.shadingModel());
+        assertTrue(helper, "withShadingModel(LIT) is lit", defaults.withShadingModel(ShadingModel.LIT).isLit());
+        assertEq(helper, "withShadingModel keeps the rest", defaults.blend(),
+                defaults.withShadingModel(ShadingModel.LIT).blend());
+
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        CompoundTag tag = RenderTypeGraphResource.INSTANCE.serializeGraph(graph);
+        RenderTypeGraph restored = RenderTypeGraphResource.INSTANCE.deserializeGraph(tag);
+        assertEq(helper, "a lit graph loads lit", ShadingModel.LIT, restored.getSettings().shadingModel());
+
+        CompoundTag settings = tag.getCompound("settings");
+        assertTrue(helper, "the settings tag carries the shading model", settings.contains("shadingModel"));
+        settings.remove("shadingModel");
+        RenderTypeGraph legacy = RenderTypeGraphResource.INSTANCE.deserializeGraph(tag);
+        assertEq(helper, "a save without the key loads unlit", ShadingModel.UNLIT,
+                legacy.getSettings().shadingModel());
+        helper.succeed();
+    }
+
+    // ---- the lit program (no shader pack) ---------------------------------------------------
+
+    /** Unlit is the compile it always was: no lighting after the outputs, and Vertex Color's Auto is Mix Light. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void unlitGraphIsNotLitAfterItsOutputs(GameTestHelper helper) {
+        RenderTypeGraph auto = new RenderTypeGraph();
+        CompiledShaderGraph compiled = compile(auto);
+        assertFalse(helper, "no lightmap varying of the lit model", compiled.fragmentSource().contains("kg_lightmapColor"));
+        assertTrue(helper, "the default graph lights its vertex colour itself (in the vsh)",
+                compiled.vertexSource().contains("minecraft_mix_light("));
+
+        RenderTypeGraph explicit = new RenderTypeGraph();
+        NodeModel vc = addNode(explicit, VertexColorNode.class);
+        setOption(vc, "mode", VertexColorNode.MODE_MIX_LIGHT);
+        emissionFrom(explicit, vc, "out");
+        RenderTypeGraph viaAuto = new RenderTypeGraph();
+        emissionFrom(viaAuto, addNode(viaAuto, VertexColorNode.class), "out");
+        CompiledShaderGraph a = compile(explicit);
+        CompiledShaderGraph b = compile(viaAuto);
+        assertEq(helper, "Auto compiles as Mix Light in an unlit graph (vsh)",
+                withoutNodeIds(a.vertexSource()), withoutNodeIds(b.vertexSource()));
+        assertEq(helper, "Auto compiles as Mix Light in an unlit graph (fsh)",
+                withoutNodeIds(a.fragmentSource()), withoutNodeIds(b.fragmentSource()));
+        helper.succeed();
+    }
+
+    /** Texture uniforms are named after their node's random id, so two builds of one graph differ only there. */
+    private static String withoutNodeIds(String source) {
+        return source.replaceAll("kg_tex_[0-9a-f_]{36}", "kg_tex_ID");
+    }
+
+    /**
+     * A lit graph is lit like a vanilla entity after its outputs: the lightmap at the vertex times the two
+     * directional lights (0.6 each, 0.4 ambient) on the surface normal, then fogged; emission is added after.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void litGraphIsLitAndFoggedAfterItsOutputs(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        emissionFrom(graph, vec3(graph, 0.25f, 0.5f, 0.75f), "out");
+        CompiledShaderGraph compiled = compile(graph);
+        String vsh = compiled.vertexSource();
+        String fsh = compiled.fragmentSource();
+        assertTrue(helper, "the vsh samples the lightmap into a varying",
+                vsh.contains("kg_lightmapColor = minecraft_sample_lightmap(Sampler2, UV2)"));
+        assertTrue(helper, "the fsh reads it", fsh.contains("in vec4 kg_lightmapColor;"));
+        assertTrue(helper, "both directional lights", fsh.contains("dot(Light0_Direction, ")
+                && fsh.contains("dot(Light1_Direction, "));
+        assertTrue(helper, "0.6 per light, 0.4 ambient", fsh.contains(" * 0.6)") && fsh.contains(" + 0.4)"));
+        assertTrue(helper, "then vanilla fog", fsh.contains("linear_fog(vec4("));
+        assertTrue(helper, "the lightmap is bound", compiled.usesLightmap());
+        int fog = fsh.lastIndexOf("linear_fog(vec4(");
+        int emission = fsh.indexOf("kg_baseColor += ");
+        assertTrue(helper, "emission is added after the lighting and fog", emission > fog && fog >= 0);
+        helper.succeed();
+    }
+
+    /** The Normal block is what the lit program lights with, turned into world space from the space it names. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void litProgramLightsWithTheNormalBlock(GameTestHelper helper) {
+        for (String space : List.of("tangent", "object", "world")) {
+            RenderTypeGraph graph = lit(new RenderTypeGraph());
+            NodeModel normal = addBlock(graph, graph.getFragmentStageModel(), FragmentNormalBlock.class);
+            setOption(normal, "space", space);
+            wire(graph, normal.getInputsById().get("normal"), vec3(graph, 0.0f, 0.5f, 0.75f).getOutputsById().get("out"));
+            String fsh = compile(graph).fragmentSource();
+            assertTrue(helper, space + ": the block's value reaches the lighting", fsh.contains("vec3(0.0, 0.5, 0.75)"));
+            switch (space) {
+                case "tangent" -> assertTrue(helper, "tangent is turned through the uv frame",
+                        fsh.contains("kg_tangentFrameFromUv"));
+                case "object" -> assertTrue(helper, "object is turned into world through the view",
+                        fsh.contains("kg_IViewMat") && !fsh.contains("kg_tangentFrameFromUv"));
+                default -> assertFalse(helper, "world needs no frame", fsh.contains("kg_tangentFrameFromUv"));
+            }
+        }
+        helper.succeed();
+    }
+
+    // ---- what depends on the shading model --------------------------------------------------
+
+    /** In a lit graph Vertex Color's Auto is the raw colour; picking a lighting mode there is reported. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void vertexColorFollowsTheShadingModel(GameTestHelper helper) {
+        RenderTypeGraph auto = lit(new RenderTypeGraph());
+        NodeModel autoNode = addNode(auto, VertexColorNode.class);
+        emissionFrom(auto, autoNode, "out");
+        var autoCompiler = new ShaderGraphCompiler(auto);
+        CompiledShaderGraph autoCompiled = autoCompiler.compile();
+        // the default network's own Vertex Color is Auto too, so no mix_light anywhere
+        assertFalse(helper, "Auto is not lit in a lit graph", autoCompiled.vertexSource().contains("minecraft_mix_light(")
+                || autoCompiled.fragmentSource().contains("minecraft_mix_light("));
+        assertFalse(helper, "Auto is not reported", autoCompiler.selfLightingNodes().contains(autoNode.getUid()));
+
+        RenderTypeGraph mix = lit(new RenderTypeGraph());
+        NodeModel mixNode = addNode(mix, VertexColorNode.class);
+        setOption(mixNode, "mode", VertexColorNode.MODE_MIX_LIGHT);
+        emissionFrom(mix, mixNode, "out");
+        var mixCompiler = new ShaderGraphCompiler(mix);
+        assertTrue(helper, "Mix Light is still Mix Light (in the vsh)", mixCompiler.compile().vertexSource()
+                .contains("minecraft_mix_light("));
+        assertTrue(helper, "and reported as lighting twice", mixCompiler.selfLightingNodes().contains(mixNode.getUid()));
+
+        RenderTypeGraph unlit = new RenderTypeGraph();
+        NodeModel unlitNode = addNode(unlit, MixLightNode.class);
+        emissionFrom(unlit, unlitNode, "litColor");
+        var unlitCompiler = new ShaderGraphCompiler(unlit);
+        unlitCompiler.compile();
+        assertTrue(helper, "nothing is reported in an unlit graph", unlitCompiler.selfLightingNodes().isEmpty());
+        helper.succeed();
+    }
+
+    /** The editor's checks: lighting twice in a lit graph, surface blocks in an unlit one, the clip-space block. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void graphChecksReportShadingModelMistakes(GameTestHelper helper) {
+        RenderTypeGraph litGraph = lit(new RenderTypeGraph());
+        NodeModel fog = addRegisteredNode(litGraph, ApplyFogNode.class);
+        emissionFrom(litGraph, fog, "out");
+        var litLog = new GraphLogger();
+        litGraph.onGraphChanged(litLog);
+        assertTrue(helper, "Apply Fog in a lit graph is reported on the node",
+                hasEntry(litLog, "rendertypegraph.warn.lights_twice", fog));
+
+        RenderTypeGraph unlitGraph = new RenderTypeGraph();
+        NodeModel smoothness = addBlock(unlitGraph, unlitGraph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+        NodeModel position = addBlock(unlitGraph, unlitGraph.getVertexStageModel(), VertexPositionBlock.class);
+        var unlitLog = new GraphLogger();
+        unlitGraph.onGraphChanged(unlitLog);
+        assertTrue(helper, "a surface block in an unlit graph is reported",
+                hasEntry(unlitLog, "rendertypegraph.warn.surface_block_unlit", smoothness));
+        assertTrue(helper, "the clip-space position block is reported as ignored with a pack",
+                hasEntry(unlitLog, "rendertypegraph.warn.shader_pack_unsupported", position));
+        assertFalse(helper, "nothing lights twice in an unlit graph",
+                hasEntry(unlitLog, "rendertypegraph.warn.lights_twice", null));
+
+        RenderTypeGraph clean = lit(new RenderTypeGraph());
+        addBlock(clean, clean.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+        var cleanLog = new GraphLogger();
+        clean.onGraphChanged(cleanLog);
+        assertFalse(helper, "a surface block in a lit graph is fine",
+                hasEntry(cleanLog, "rendertypegraph.warn.surface_block_unlit", null));
+        // The default graph set lit: its Vertex Color is Auto (fine), its fog sits in a subgraph node.
+        long twice = cleanLog.getEntries().stream().filter(e -> isKey(e, "rendertypegraph.warn.lights_twice")).count();
+        assertEq(helper, "only the default graph's fog lights twice", 1, (int) twice);
+        assertTrue(helper, "reported on the subgraph node the user sees", cleanLog.getEntries().stream()
+                .anyMatch(e -> isKey(e, "rendertypegraph.warn.lights_twice") && e.context() instanceof SubgraphNodeModel));
+        helper.succeed();
+    }
+
+    private static boolean isKey(GraphLogger.Entry entry, String key) {
+        return entry.message().getContents() instanceof TranslatableContents t && t.getKey().equals(key);
+    }
+
+    /** Whether {@code log} has an entry with the translation {@code key} (on {@code context}, when not null). */
+    private static boolean hasEntry(GraphLogger log, String key, NodeModel context) {
+        for (var entry : log.getEntries()) {
+            if (isKey(entry, key) && (context == null || entry.context() == context)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---- the surface (shader pack) ----------------------------------------------------------
+
+    /**
+     * The surface is two functions and the globals they share, not a program: the pack's program sets the
+     * {@code kg_in_*} inputs, calls {@code kg_vertex()} and {@code kg_surface()}, and lights what comes back.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void surfaceIsFunctionsForAPacksProgram(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel smoothness = addBlock(graph, graph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+        setInputConstant(smoothness, "smoothness", 0.625f);
+        addBlock(graph, graph.getFragmentStageModel(), FragmentMetallicBlock.class);
+        CompiledSurface surface = surface(graph);
+        String vsh = surface.vertexSource();
+        String fsh = surface.fragmentSource();
+
+        assertFalse(helper, "no version line, the program has its own", vsh.contains("#version") || fsh.contains("#version"));
+        assertFalse(helper, "no main()", vsh.contains("void main(") || fsh.contains("void main("));
+        assertTrue(helper, "vertex function", vsh.contains("void kg_vertex() {"));
+        assertTrue(helper, "it hands back position and normal",
+                vsh.contains("kg_outPosition = ") && vsh.contains("kg_outNormal = "));
+        assertFalse(helper, "it does not place the vertex itself", vsh.contains("gl_Position"));
+        assertFalse(helper, "no chunk offset (vanilla terrain's own)", vsh.contains("ModelOffset"));
+        assertTrue(helper, "it reads the program's position", surface.vertexInputs().containsKey("kg_in_Position"));
+        assertEq(helper, "as a vec3", "vec3", surface.vertexInputs().get("kg_in_Position"));
+        assertTrue(helper, "inputs are plain globals the program sets", vsh.contains("vec3 kg_in_Position;"));
+        assertFalse(helper, "no attribute declarations", vsh.contains("in vec3 Position;"));
+
+        assertTrue(helper, "surface function", fsh.contains("kg_Surface kg_surface() {") && fsh.contains("return kg_s;"));
+        assertTrue(helper, "the struct is declared", fsh.contains("struct kg_Surface {"));
+        assertFalse(helper, "nothing written to the screen", fsh.contains("fragColor"));
+        assertFalse(helper, "no vanilla lighting", fsh.contains("Light0_Direction") || fsh.contains("kg_lightmapColor"));
+        assertTrue(helper, "the smoothness block's value", fsh.contains("kg_s.smoothness = 0.625;"));
+        assertTrue(helper, "an absent block's default", fsh.contains("kg_s.ao = 1.0;"));
+        for (String varying : surface.varyings().keySet()) {
+            assertTrue(helper, "varying " + varying + " is the graph's own", varying.startsWith("kg_v_"));
+        }
+        assertTrue(helper, "the default network's uv crosses as a varying", !surface.varyings().isEmpty());
+        assertTrue(helper, "drawable", surface.isDrawable());
+        assertEq(helper, "the same graph hashes the same", surface.contentHash(), surface(graph).contentHash());
+        helper.succeed();
+    }
+
+    /** An unlit graph's colour is final, emission included, and it hands no surface on. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void unlitSurfaceHandsOnFinalColour(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        emissionFrom(graph, vec3(graph, 0.25f, 0.5f, 0.75f), "out");
+        addBlock(graph, graph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+        String fsh = surface(graph).fragmentSource();
+        // node outputs are hoisted into temps, so the value and its use are on different lines
+        assertTrue(helper, "emission goes into the albedo",
+                fsh.contains("vec3(0.25, 0.5, 0.75)") && fsh.contains("kg_baseColor += "));
+        assertTrue(helper, "no glow handed on", fsh.contains("kg_s.emission = 0.0;")
+                && fsh.contains("kg_s.emissionColor = vec3(0.0);"));
+        assertTrue(helper, "surface blocks are not read", fsh.contains("kg_s.smoothness = 0.0;"));
+
+        RenderTypeGraph litGraph = lit(new RenderTypeGraph());
+        emissionFrom(litGraph, vec3(litGraph, 0.25f, 0.5f, 0.75f), "out");
+        String litFsh = surface(litGraph).fragmentSource();
+        assertFalse(helper, "a lit graph keeps emission out of the albedo", litFsh.contains("kg_baseColor += "));
+        assertTrue(helper, "and hands it on as the glow colour", litFsh.contains("vec3(0.25, 0.5, 0.75)")
+                && litFsh.contains("kg_s.emissionColor = ") && !litFsh.contains("kg_s.emissionColor = vec3(0.0);"));
+        assertTrue(helper, "its strength from the brightest channel", litFsh.contains("kg_s.emission = max("));
+        NodeModel strength = addBlock(litGraph, litGraph.getFragmentStageModel(), FragmentEmissivenessBlock.class);
+        setInputConstant(strength, "emissiveness", 0.375f);
+        assertTrue(helper, "unless Emissiveness says",
+                surface(litGraph).fragmentSource().contains("kg_s.emission = 0.375;"));
+        helper.succeed();
+    }
+
+    /**
+     * A normal handed to the pack is in tangent space; turning one given in another space uses the program's
+     * own tangent with the bitangent the way packs build theirs, {@code cross(T, N) * w}.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void surfaceNormalUsesTheProgramsTangent(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel normal = addBlock(graph, graph.getFragmentStageModel(), FragmentNormalBlock.class);
+        setOption(normal, "space", "world");
+        wire(graph, normal.getInputsById().get("normal"), vec3(graph, 0.0f, 1.0f, 0.0f).getOutputsById().get("out"));
+        CompiledSurface surface = surface(graph);
+        String fsh = surface.fragmentSource();
+        assertEq(helper, "the program's tangent is an input", "vec4", surface.vertexInputs().get("kg_in_Tangent"));
+        assertTrue(helper, "carried to the fragment", surface.vertexSource().contains("kg_v_kg_objectTangent = kg_in_Tangent;"));
+        assertTrue(helper, "bitangent as packs build it",
+                fsh.contains("(cross(") && fsh.contains("sign(kg_v_kg_objectTangent.w)"));
+        assertFalse(helper, "no derived frame", fsh.contains("kg_tangentFrameFromUv") || fsh.contains("kg_tangentFrameFromNormal"));
+        assertFalse(helper, "not degraded", surface.tangentBasisDegraded());
+
+        RenderTypeGraph tangent = lit(new RenderTypeGraph());
+        NodeModel tangentNormal = addBlock(tangent, tangent.getFragmentStageModel(), FragmentNormalBlock.class);
+        wire(tangent, tangentNormal.getInputsById().get("normal"), vec3(tangent, 0.0f, 0.5f, 0.75f).getOutputsById().get("out"));
+        CompiledSurface tangentSurface = surface(tangent);
+        String tangentFsh = tangentSurface.fragmentSource();
+        assertTrue(helper, "a tangent-space normal goes straight through", tangentFsh.contains("vec3(0.0, 0.5, 0.75)")
+                && tangentFsh.contains("kg_s.normal = normalize(f_") && !tangentFsh.contains("cross("));
+        assertFalse(helper, "and needs no tangent", tangentSurface.vertexInputs().containsKey("kg_in_Tangent"));
+        helper.succeed();
+    }
+
+    /** Every attribute read goes through the compiler, so in a surface it is one of the inputs the program sets. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void surfaceReadsEveryAttributeFromTheProgram(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel attribute = addNode(graph, VertexAttributeInputNode.class);
+        setOption(attribute, "element", "color");
+        NodeModel varying = addBlock(graph, graph.getVertexStageModel(), VaryingCustomVec4Block.class);
+        wire(graph, varying.getInputsById().get("value"), attribute.getOutputsById().get("out"));
+        NodeModel distance = addNode(graph, SphericalDistanceFragmentInputNode.class);
+        NodeModel mix = addNode(graph, Vec3Node.class);
+        wire(graph, mix.getInputsById().get("x"), distance.getOutputsById().get("out"));
+        NodeModel emission = addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class);
+        wire(graph, emission.getInputsById().get("color"), varying.getOutputsById().get("value"));
+        NodeModel alpha = addBlock(graph, graph.getFragmentStageModel(), FragmentAlphaBlock.class);
+        wire(graph, alpha.getInputsById().get("alpha"), mix.getOutputsById().get("out"));
+
+        CompiledSurface surface = surface(graph);
+        String vsh = surface.vertexSource();
+        assertTrue(helper, "the attribute node reads the program's colour", vsh.contains(" = kg_in_Color;"));
+        assertFalse(helper, "never a raw attribute name", vsh.matches("(?s).*[^_]Color;.*"));
+        assertTrue(helper, "the fog distance reads the program's position",
+                vsh.contains("fog_distance(kg_in_Position, 0)"));
+        String program = compile(graph).vertexSource();
+        assertTrue(helper, "the fog-distance node uses 1.21.1's fog_distance",
+                program.contains("fog_distance(") && !program.contains("fog_spherical_distance"));
+        helper.succeed();
+    }
+
+    /** The clip-space position block has nothing to drive in a pack's program: the surface says it is unsupported. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void clipSpacePositionIsUnsupportedInASurface(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel position = addBlock(graph, graph.getVertexStageModel(), VertexPositionBlock.class);
+        CompiledSurface surface = surface(graph);
+        assertTrue(helper, "listed", surface.unsupportedBlocks().contains(position.getUid()));
+        assertFalse(helper, "not drawable", surface.isDrawable());
+        assertFalse(helper, "never written", surface.vertexSource().contains("gl_Position"));
+        helper.succeed();
+    }
+
+    // ---- what depends on the environment ----------------------------------------------------
+
+    /** The switch compiles only the side of the environment it is compiled for. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void renderEnvironmentSwitchPicksAtCompile(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel sw = addNode(graph, RenderEnvironmentSwitchNode.class);
+        wire(graph, sw.getInputsById().get("vanilla"), vec3(graph, 0.125f, 0.125f, 0.125f).getOutputsById().get("out"));
+        wire(graph, sw.getInputsById().get("shaderPack"), vec3(graph, 0.875f, 0.875f, 0.875f).getOutputsById().get("out"));
+        emissionFrom(graph, sw, "out");
+        String program = compile(graph).fragmentSource();
+        String pack = surface(graph).fragmentSource();
+        assertTrue(helper, "vanilla side in the program", program.contains("0.125") && !program.contains("0.875"));
+        assertTrue(helper, "pack side in the surface", pack.contains("0.875") && !pack.contains("0.125"));
+        helper.succeed();
+    }
+
+    /** With a pack, Apply Fog passes the colour through: the pack fogs what it draws. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void applyFogPassesThroughUnderAPack(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel fog = addNode(graph, ApplyFogNode.class);
+        emissionFrom(graph, fog, "out");
+        assertTrue(helper, "fogged in the program", compile(graph).fragmentSource().contains("linear_fog("));
+        assertFalse(helper, "not in the surface", surface(graph).fragmentSource().contains("linear_fog("));
+        helper.succeed();
+    }
+
+    /** Front Facing asks the compiler, so a host that draws back faces as front can answer for them. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void frontFacingIsTheHostsAnswer(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel branch = addNode(graph, BranchNode.class);
+        wire(graph, branch.getInputsById().get("predicate"), addNode(graph, FrontFacingNode.class).getOutputsById().get("out"));
+        emissionFrom(graph, branch, "out");
+        assertTrue(helper, "gl_FrontFacing by default", compile(graph).fragmentSource().contains("gl_FrontFacing"));
+        String hosted = new ShaderGraphCompiler(graph) {
+            @Override
+            protected ShaderExpr frontFacing() {
+                return new ShaderExpr("host_seenFront", GlslType.BOOL);
+            }
+        }.compile().fragmentSource();
+        assertTrue(helper, "the host's answer", hosted.contains("host_seenFront") && !hosted.contains("gl_FrontFacing"));
+        helper.succeed();
+    }
+}

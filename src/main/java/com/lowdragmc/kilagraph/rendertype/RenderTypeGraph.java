@@ -1,6 +1,7 @@
 package com.lowdragmc.kilagraph.rendertype;
 
 import com.lowdragmc.kilagraph.Kilagraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.ILitSurfaceBlock;
 import com.lowdragmc.kilagraph.rendertype.compiler.INodeValidator;
 import com.lowdragmc.kilagraph.rendertype.compiler.IVertexPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
@@ -33,6 +34,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.gui.command.IGraphCommand;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.gui.itemlibrary.GraphNodeCreationData;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.SpawnFlags;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.GraphModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.BlockNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ContextNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.CustomBlockNodeModelImpl;
@@ -48,6 +50,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -117,12 +120,13 @@ public class RenderTypeGraph extends Graph {
 
     /**
      * The {@code mode} option for the default shader's {@link VertexColorNode} (see its dropdown:
-     * {@code mix_light} / {@code color} / {@code block}). Defaults to {@code mix_light} (the entity look,
-     * per-vertex diffuse). Subclasses whose geometry has no usable {@code Normal} (e.g. a SlideShow slide
-     * quad) override this to {@code block} so the default lighting uses the baked lightmap instead.
+     * {@code auto} / {@code mix_light} / {@code color} / {@code block}). Defaults to {@code auto}: the entity
+     * look (per-vertex diffuse) while the graph is unlit, the raw colour once it is set lit. Subclasses whose
+     * geometry has no usable {@code Normal} (e.g. a SlideShow slide quad) override this to {@code block} so the
+     * default lighting uses the baked lightmap instead.
      */
     protected String defaultVertexColorMode() {
-        return VertexColorNode.MODE_MIX_LIGHT;
+        return VertexColorNode.MODE_AUTO;
     }
 
     /**
@@ -408,8 +412,21 @@ public class RenderTypeGraph extends Graph {
         //    when an editor logger is present (a per-edit compile is cheap; skip it on the headless setSettings
         //    path). Reported as WARNINGs — the shader still compiles (the default degraded to a constant).
         if (logger == null) return;
+        // 1d) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them.
+        if (!settings.isLit() && fragmentStageModel instanceof ContextNodeModel fragmentStage) {
+            for (BlockNodeModel block : fragmentStage.getBlocks()) {
+                if (block instanceof ICustomNodeModel custom && custom.getNode() instanceof ILitSurfaceBlock) {
+                    logger.warning(Component.translatable("rendertypegraph.warn.surface_block_unlit"), block);
+                }
+            }
+        }
+        // A lit graph is lit and fogged after its outputs, so a node that does either itself does it twice.
+        // Collected from both environments: the render-environment switch compiles one side in each.
+        var selfLighting = new LinkedHashSet<UUID>();
         try {
-            var compiled = createCompiler().compile();
+            var compiler = createCompiler();
+            var compiled = compiler.compile();
+            selfLighting.addAll(compiler.selfLightingNodes());
             for (String attrib : compiled.missingAttributes()) {
                 if (flaggedAttribs.add(attrib)) {
                     logger.warning(Component.translatable("rendertypegraph.warn.vertex_element_defaulted", attrib));
@@ -431,6 +448,58 @@ public class RenderTypeGraph extends Graph {
         } catch (RuntimeException ignored) {
             // A malformed graph throws during compile; the preview/material path reports that separately.
         }
+        // 3) The shader-pack build of the same graph, in its own try so a failure there keeps the above.
+        if (drawnWithShaderPackPrograms()) {
+            try {
+                var surfaceCompiler = createCompiler();
+                var surface = surfaceCompiler.compileSurface();
+                for (UUID uid : surface.unsupportedBlocks()) {
+                    logger.warning(Component.translatable("rendertypegraph.warn.shader_pack_unsupported"),
+                            graphModel.getModel(uid));
+                }
+                selfLighting.addAll(surfaceCompiler.selfLightingNodes());
+            } catch (RuntimeException ignored) {
+                // as above
+            }
+        }
+        for (UUID uid : selfLighting) {
+            logger.warning(Component.translatable("rendertypegraph.warn.lights_twice"), markerFor(uid));
+        }
+    }
+
+    /**
+     * Whether this graph is drawn with a shader pack's own programs while one is on ({@link
+     * ShaderGraphCompiler#compileSurface()}): KilaGraph's render types and hosts drawing through pack variants are.
+     * A graph type always drawn with its own program overrides this to false, and the graph's checks then skip what
+     * only matters under a pack.
+     */
+    public boolean drawnWithShaderPackPrograms() {
+        return true;
+    }
+
+    /**
+     * What to mark for a node a compile reached: the node itself, or the subgraph node of this graph it sits
+     * inside (the default graph's fog lives in one), which is what the user sees. Null if neither.
+     */
+    @Nullable
+    private Object markerFor(UUID uid) {
+        var model = graphModel.getModel(uid);
+        if (model != null) return model;
+        for (var node : graphModel.getNodeModels()) {
+            if (node instanceof SubgraphNodeModel sub && contains(sub.getSubgraphModel(), uid, new HashSet<>())) {
+                return sub;
+            }
+        }
+        return null;
+    }
+
+    private static boolean contains(@Nullable GraphModel graph, UUID uid, Set<GraphModel> visited) {
+        if (graph == null || !visited.add(graph)) return false;
+        if (graph.hasModel(uid)) return true;
+        for (var node : graph.getNodeModels()) {
+            if (node instanceof SubgraphNodeModel sub && contains(sub.getSubgraphModel(), uid, visited)) return true;
+        }
+        return false;
     }
 
     /** Flag each block of a single-instance vertex-block type (glPosition / Position / Normal) when more
@@ -546,7 +615,8 @@ public class RenderTypeGraph extends Graph {
             boolean cull,
             OutputTarget outputTarget,
             boolean affectsOutline,
-            boolean sortOnUpload
+            boolean sortOnUpload,
+            ShadingModel shadingModel
     ) {
         public Settings {
             // A vertex format is semantically a *set* of elements: both the GPU (attributes bind by name)
@@ -554,6 +624,34 @@ public class RenderTypeGraph extends Graph {
             // So canonicalise — dedupe and sort by element id — giving a stable equals/hash/content-hash and
             // serialization, and reproducing DefaultVertexFormat.ENTITY/BLOCK's layout (id order) for reuse.
             vertexFormatElements = canonicalizeElements(vertexFormatElements);
+            shadingModel = shadingModel == null ? ShadingModel.UNLIT : shadingModel;
+        }
+
+        /**
+         * Settings without a shading model: {@link ShadingModel#UNLIT}, what every graph was before there was a
+         * choice. Kept so mods compiled against the earlier record still link.
+         */
+        public Settings(
+                List<String> vertexFormatElements,
+                VertexFormatMode vertexFormatMode,
+                BlendMode blend,
+                DepthTest depthTest,
+                boolean depthWrite,
+                boolean cull,
+                OutputTarget outputTarget,
+                boolean affectsOutline,
+                boolean sortOnUpload) {
+            this(vertexFormatElements, vertexFormatMode, blend, depthTest, depthWrite, cull, outputTarget,
+                    affectsOutline, sortOnUpload, ShadingModel.UNLIT);
+        }
+
+        public Settings withShadingModel(ShadingModel model) {
+            return new Settings(vertexFormatElements, vertexFormatMode, blend, depthTest, depthWrite, cull,
+                    outputTarget, affectsOutline, sortOnUpload, model);
+        }
+
+        public boolean isLit() {
+            return shadingModel == ShadingModel.LIT;
         }
 
         /** Dedupe + sort the element keys into the canonical id order (unknown keys kept, sorted last). */
@@ -614,6 +712,19 @@ public class RenderTypeGraph extends Graph {
             PARTICLES,
             WEATHER,
             ITEM_ENTITY
+        }
+
+        /**
+         * Who lights the surface. {@link #UNLIT}: the graph's colour is the final colour, however the graph got
+         * there (its own lighting nodes included). {@link #LIT}: the graph describes a surface (base colour,
+         * normal, smoothness, metallic, ...) and whatever renders it lights it — a shader pack's own programs,
+         * or, with none, the vanilla entity lighting and fog added after the graph.
+         *
+         * @implNote Unreal's material Shading Model ({@code MSM_Unlit} / {@code MSM_DefaultLit}).
+         */
+        public enum ShadingModel {
+            UNLIT,
+            LIT
         }
     }
 }

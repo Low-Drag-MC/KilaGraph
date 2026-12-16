@@ -98,6 +98,7 @@ public class RenderTypeGraphResource extends GraphResource<RenderTypeGraph> {
         tag.putString("outputTarget", settings.outputTarget().name());
         tag.putBoolean("affectsOutline", settings.affectsOutline());
         tag.putBoolean("sortOnUpload", settings.sortOnUpload());
+        tag.putString("shadingModel", settings.shadingModel().name());
         return tag;
     }
 
@@ -113,7 +114,10 @@ public class RenderTypeGraphResource extends GraphResource<RenderTypeGraph> {
                 readBool(tag, "cull", defaults.cull()),
                 readEnum(tag, "outputTarget", RenderTypeGraph.Settings.OutputTarget.class, defaults.outputTarget()),
                 readBool(tag, "affectsOutline", defaults.affectsOutline()),
-                readBool(tag, "sortOnUpload", defaults.sortOnUpload())
+                readBool(tag, "sortOnUpload", defaults.sortOnUpload()),
+                // a graph saved before there was a choice was unlit: it lit itself, or nothing did
+                readEnum(tag, "shadingModel", RenderTypeGraph.Settings.ShadingModel.class,
+                        RenderTypeGraph.Settings.ShadingModel.UNLIT)
         );
     }
 

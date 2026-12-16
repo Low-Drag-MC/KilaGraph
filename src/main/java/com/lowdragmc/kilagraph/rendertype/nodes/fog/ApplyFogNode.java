@@ -37,6 +37,12 @@ public class ApplyFogNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
+        ctx.lightsItself();
+        if (ctx.isShaderPackEnvironment()) {
+            // The pack fogs everything it lights in its own passes; vanilla's fog band means nothing there.
+            ctx.output("out", ctx.input("inColor"));
+            return;
+        }
         ctx.include("minecraft:fog.glsl");
         // 1.21.1 has a single linear fog band: linear_fog(inColor, vertexDistance, fogStart, fogEnd, fogColor).
         // The 1.21.5 environmental band maps to FogStart/FogEnd; the extra 1.21.5 inputs (cylindrical /

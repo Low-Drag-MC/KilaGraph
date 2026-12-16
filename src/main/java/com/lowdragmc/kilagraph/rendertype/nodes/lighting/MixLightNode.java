@@ -43,6 +43,7 @@ public class MixLightNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
+        ctx.lightsItself();
         ctx.useMinecraftUniform("Lighting", "minecraft:light.glsl");
         // 1.21.1 has no Lighting block: the include only defines the function, the directions are plain uniforms.
         ctx.useBuiltinUniform("Light0_Direction", GlslType.VEC3);
