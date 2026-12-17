@@ -441,6 +441,13 @@ public final class PackVariants {
                     + "(unsupported Iris version?)");
             return;
         }
+        if (request.ownBlend() && !request.blendHookRan()) {
+            // it would draw with the program blend Iris gives its kind: additive, for the glowing eyes
+            releaseStages(name);
+            slot.variant = failed(key, name, "KilaGraph's blend hook in ShaderCreator.create did not run "
+                    + "(unsupported Iris version?)", timings);
+            return;
+        }
         if (request.mismatched()) {
             LOGGER.warn("[KilaGraph] pack variant {}: Iris patched other sources at link time than when the build "
                     + "started, so it was compiled again while linking (unsupported Iris version?)", name);

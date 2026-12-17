@@ -450,6 +450,11 @@ public class RenderTypeGraph extends Graph {
         }
         // 3) The shader-pack build of the same graph, in its own try so a failure there keeps the above.
         if (drawnWithShaderPackPrograms()) {
+            if (!settings.drawableByShaderPacks()) {
+                logger.warning(Component.translatable(settings.hasEntityVertexFormat()
+                        ? "rendertypegraph.warn.shader_pack_primitive"
+                        : "rendertypegraph.warn.shader_pack_vertex_format"));
+            }
             try {
                 var surfaceCompiler = createCompiler();
                 var surface = surfaceCompiler.compileSurface();
@@ -652,6 +657,21 @@ public class RenderTypeGraph extends Graph {
 
         public boolean isLit() {
             return shadingModel == ShadingModel.LIT;
+        }
+
+        /**
+         * Whether a shader pack's programs can draw the graph's render type: they take the vertices in the entity
+         * format ({@link #hasEntityVertexFormat}), as quads or triangles. Iris fills the tangent and middle texture
+         * coordinate it adds to the format only for those two, and lines are widened by a program of their own, which
+         * a pack's entity program is not.
+         */
+        public boolean drawableByShaderPacks() {
+            return hasEntityVertexFormat()
+                    && (vertexFormatMode == VertexFormatMode.QUADS || vertexFormatMode == VertexFormatMode.TRIANGLES);
+        }
+
+        public boolean hasEntityVertexFormat() {
+            return vertexFormatElements.equals(VertexFormatPresets.ENTITY);
         }
 
         /** Dedupe + sort the element keys into the canonical id order (unknown keys kept, sorted last). */

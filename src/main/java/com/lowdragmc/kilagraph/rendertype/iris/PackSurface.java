@@ -59,38 +59,61 @@ public final class PackSurface {
     @Nullable
     private final String unsupported;
     private final long hash;
+    private final boolean ownBlend;
     private final Map<ShaderKey, PackVariantSpec> specs = new EnumMap<>(ShaderKey.class);
     private boolean released;
 
     private PackSurface(CompiledSurface surface, @Nullable PackSurfaceInjector injector, @Nullable String unsupported,
-                        long hash) {
+                        long hash, boolean ownBlend) {
         this.surface = surface;
         this.injector = injector;
         this.unsupported = unsupported;
         this.hash = hash;
+        this.ownBlend = ownBlend;
         if (unsupported == null) USERS.merge(hash, 1, Integer::sum);
     }
 
-    /** Reads the surface's {@code #moj_import}s from the resource manager. */
+    /** Reads the surface's {@code #moj_import}s from the resource manager; its programs take the pack's blend. */
     public static PackSurface of(CompiledSurface surface) {
-        return of(surface, PackSurface::readInclude);
+        return of(surface, false);
+    }
+
+    /**
+     * Reads the surface's {@code #moj_import}s from the resource manager.
+     *
+     * @param ownBlend whether the programs outside the shadow pass draw with the blend the draw sets up, rather than
+     *                 the one the pack (or Iris, for the kind of program) gives them: additive, for the glowing eyes
+     *                 an unlit surface is drawn with. The shadow pass keeps the pack's.
+     */
+    public static PackSurface of(CompiledSurface surface, boolean ownBlend) {
+        return of(surface, PackSurface::readInclude, ownBlend);
     }
 
     /** @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none */
     public static PackSurface of(CompiledSurface surface, Function<String, String> includes) {
+        return of(surface, includes, false);
+    }
+
+    /**
+     * @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none
+     * @param ownBlend see {@link #of(CompiledSurface, boolean)}
+     */
+    public static PackSurface of(CompiledSurface surface, Function<String, String> includes, boolean ownBlend) {
         RenderSystem.assertOnRenderThread();
         String unsupported = PackSurfaceInjector.unsupportedReason(surface);
-        if (unsupported != null) return new PackSurface(surface, null, unsupported, 0);
-        StringBuilder content = new StringBuilder(VERSION).append('\n').append(surface.contentHash()).append('\n');
+        if (unsupported != null) return new PackSurface(surface, null, unsupported, 0, ownBlend);
+        StringBuilder content = new StringBuilder(VERSION).append('\n').append(surface.contentHash()).append('\n')
+                .append(ownBlend ? "own blend" : "pack blend").append('\n');
         try {
             var injector = new PackSurfaceInjector(surface, path -> {
                 String source = includes.apply(path);
                 content.append(path).append('\n').append(source).append('\0');
                 return source;
             });
-            return new PackSurface(surface, injector, null, PackVariantNames.hash64(content));
+            return new PackSurface(surface, injector, null, PackVariantNames.hash64(content), ownBlend);
         } catch (RuntimeException e) {
-            return new PackSurface(surface, null, "cannot inline the graph's includes: " + e.getMessage(), 0);
+            return new PackSurface(surface, null, "cannot inline the graph's includes: " + e.getMessage(), 0,
+                    ownBlend);
         }
     }
 
@@ -182,7 +205,8 @@ public final class PackSurface {
         return specs.computeIfAbsent(key, k -> {
             Set<String> attributes = attributes(k);
             PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
-            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, stages, attributes));
+            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, stages, attributes),
+                    ownBlend && !k.isShadow());
         });
     }
 

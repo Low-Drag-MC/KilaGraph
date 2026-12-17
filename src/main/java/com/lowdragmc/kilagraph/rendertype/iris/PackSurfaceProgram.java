@@ -40,7 +40,9 @@ import java.util.Set;
  * <p>Draw: {@link #bind} with the material's values before the shader's {@code apply()} (it makes the variant the
  * current program and binds the textures), then the shader's {@code clear()} (or {@link #unbind}) after the draw.
  * Uniforms are program state, so two materials sharing the graph each bind their own values before their own draw.
- * The values are the whole of it: the graph's defaults come from them ({@code KGMaterialValues} bakes them).</p>
+ * The values are the whole of it: the graph's defaults come from them ({@code KGMaterialValues} bakes them). Several
+ * draws after one bind, each with its own {@code apply()} and {@code clear()} (Iris's batched rendering), keep the
+ * textures' sampler objects: {@link #applied} puts them back.</p>
  *
  * <p>Texture units: the overlay and lightmap ({@code Sampler1} / {@code Sampler2}) read the units Iris binds them to
  * (1 and 2). The material's own textures take the top units, from {@code min(GL_MAX_TEXTURE_IMAGE_UNITS, 128) - 1}
@@ -64,6 +66,10 @@ public final class PackSurfaceProgram {
 
     private record Bound(int location, String name) {}
 
+    // the program bind() last gave a material's textures, for applied(); render thread
+    @Nullable
+    private static PackSurfaceProgram bound;
+
     private final ShaderInstance shader;
     private final int program;
     private final boolean shadow;
@@ -71,6 +77,8 @@ public final class PackSurfaceProgram {
     private final List<Member> members = new ArrayList<>();
     private final List<Texture> textures = new ArrayList<>();
     private final List<Bound> builtins = new ArrayList<>();
+    // the sampler object bind() put on each of the textures' units
+    private int[] samplerObjects = new int[0];
 
     private PackSurfaceProgram(ShaderInstance shader, boolean shadow) {
         this.shader = shader;
@@ -141,6 +149,7 @@ public final class PackSurfaceProgram {
                     + maxUnits);
         }
         for (int i = 0; i < top.size(); i++) out.textures.add(new Texture(top.get(i), maxUnits - 1 - i));
+        out.samplerObjects = new int[out.textures.size()];
 
         // Sampler uniforms are program state: set once. Iris never sets ours (it queues only its own).
         int previous = GlStateManager._getInteger(GL20.GL_CURRENT_PROGRAM);
@@ -178,17 +187,35 @@ public final class PackSurfaceProgram {
             }
             for (Bound builtin : builtins) uploadBuiltin(builtin, stack);
         }
+        bound = textures.isEmpty() ? null : this;
         if (textures.isEmpty()) return;
         var textureManager = Minecraft.getInstance().getTextureManager();
         Map<String, SamplerDefault> samplers = values.samplers();
-        for (Texture texture : textures) {
+        for (int i = 0; i < textures.size(); i++) {
+            Texture texture = textures.get(i);
             if (texture.unit() <= 2) continue; // Iris binds the overlay and lightmap in apply()
             SamplerDefault def = samplers.getOrDefault(texture.sampler(), SamplerDefault.missing());
             // Iris's own binds: they keep GlStateManager's per-unit record right with and without DSA, and Iris's
             // clear() takes the sampler object off again
             IrisRenderSystem.bindTextureToUnit(GL11.GL_TEXTURE_2D, texture.unit(),
                     textureManager.getTexture(def.texture()).getId());
-            IrisRenderSystem.bindSamplerToUnit(texture.unit(), KGSamplerBinder.samplerObject(KGSamplerGl.params(def)));
+            samplerObjects[i] = KGSamplerBinder.samplerObject(KGSamplerGl.params(def));
+            IrisRenderSystem.bindSamplerToUnit(texture.unit(), samplerObjects[i]);
+        }
+    }
+
+    /**
+     * After a shader's {@code apply()}: if it is the variant {@link #bind} last bound, puts the material's sampler
+     * objects back on their units. Iris's {@code clear()} after an earlier draw of the same set-up takes them off (its
+     * batched rendering sets a render type up once for several draws); its record of each unit makes this free when
+     * they are still on.
+     */
+    public static void applied(ShaderInstance shader) {
+        PackSurfaceProgram program = bound;
+        if (program == null || program.shader != shader) return;
+        for (int i = 0; i < program.textures.size(); i++) {
+            int unit = program.textures.get(i).unit();
+            if (unit > 2) IrisRenderSystem.bindSamplerToUnit(unit, program.samplerObjects[i]);
         }
     }
 
@@ -197,6 +224,7 @@ public final class PackSurfaceProgram {
      * shader's {@code clear()} after. Render thread, after the draw.
      */
     public void unbind() {
+        if (bound == this) bound = null;
         for (Texture texture : textures) {
             if (texture.unit() > 2) IrisRenderSystem.bindSamplerToUnit(texture.unit(), 0);
         }

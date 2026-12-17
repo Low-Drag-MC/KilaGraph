@@ -2,12 +2,16 @@ package com.lowdragmc.kilagraph.rendertype.runtime;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexFormat;
+import com.lowdragmc.lowdraglib2.LDLib2;
 import com.lowdragmc.lowdraglib2.client.shader.LDShaderInstance;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.logging.LogUtils;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.List;
 
@@ -26,12 +30,28 @@ import java.util.List;
  */
 public final class RenderTypeFactory {
 
+    private static final Logger LOGGER = LogUtils.getLogger();
+
     private RenderTypeFactory() {}
 
-    /** Compile {@code graph} and build a material from it. Returns {@code null} if the GLSL fails to compile. */
+    /**
+     * Compile {@code graph} and build a material from it. Returns {@code null} if the GLSL fails to compile. With Iris
+     * installed the graph is compiled for a shader pack's programs too (unless its kind is always drawn with its own,
+     * {@link RenderTypeGraph#drawnWithShaderPackPrograms()}), which the material's render type then draws with while a
+     * pack draws the level.
+     */
     @Nullable
     public static RenderTypeGraphMaterial createMaterial(RenderTypeGraph graph) {
-        return createMaterial(graph.createCompiler().compile());
+        CompiledShaderGraph compiled = graph.createCompiler().compile();
+        CompiledSurface surface = null;
+        if (LDLib2.isIrisLoaded() && graph.drawnWithShaderPackPrograms() && compiled.settings().drawableByShaderPacks()) {
+            try {
+                surface = graph.createCompiler().compileSurface();
+            } catch (RuntimeException e) {
+                LOGGER.warn("[KilaGraph] cannot compile the graph for shader packs, it shows nothing under one", e);
+            }
+        }
+        return createMaterial(compiled, surface);
     }
 
     /** Build a material from an already-compiled graph. Returns {@code null} on stage errors or GLSL compile
@@ -39,10 +59,20 @@ public final class RenderTypeFactory {
      *  thread — {@link KGShaderResourceProvider#createShaderInstance} compiles/links GL programs. */
     @Nullable
     public static RenderTypeGraphMaterial createMaterial(CompiledShaderGraph compiled) {
+        return createMaterial(compiled, null);
+    }
+
+    /**
+     * {@link #createMaterial(CompiledShaderGraph)}, with the same graph compiled for a shader pack's programs
+     * ({@code compileSurface()}, from a compiler of its own), or null for none.
+     */
+    @Nullable
+    public static RenderTypeGraphMaterial createMaterial(CompiledShaderGraph compiled,
+                                                         @Nullable CompiledSurface surface) {
         VertexFormat format = vertexFormat(compiled.settings().vertexFormatElements());
         LDShaderInstance shader = KGShaderResourceProvider.createShaderInstance(compiled, format);
         if (shader == null) return null; // stage errors / compile failure already logged
-        return new RenderTypeGraphMaterial(shader, compiled);
+        return new RenderTypeGraphMaterial(shader, compiled, surface);
     }
 
     // ---- Settings -> vertex format mapping (version-portable) --------------------------------

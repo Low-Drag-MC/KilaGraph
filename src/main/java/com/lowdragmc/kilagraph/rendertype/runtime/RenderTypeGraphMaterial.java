@@ -4,9 +4,12 @@ import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.iris.PackRenderType;
+import com.lowdragmc.lowdraglib2.LDLib2;
 import com.lowdragmc.lowdraglib2.client.shader.LDShaderInstance;
 import com.lowdragmc.lowdraglib2.math.HDRColor;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -43,6 +46,9 @@ import org.lwjgl.opengl.GL11;
  * GRADIENT struct uniforms (member-wise, {@link #setGradient}) and Scene Color/Depth samplers
  * ({@link SceneCaptureManager}) are applied here; lightmap/overlay samplers (Sampler1/Sampler2) are bound by the
  * RenderType's {@code LIGHTMAP}/{@code OVERLAY} shards on the in-world path, not by the immediate preview draw.</p>
+ *
+ * <p>With Iris and a material built with the graph's surface, the RenderType draws through a shader pack's own
+ * programs while the pack draws the level (see {@link #renderType()}). The immediate draw always uses {@link #shader}.</p>
  */
 public final class RenderTypeGraphMaterial implements AutoCloseable {
 
@@ -64,9 +70,24 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     /** Lazily-built vanilla RenderType bound to {@link #shader} (for in-world rendering / export). */
     @org.jetbrains.annotations.Nullable
     private RenderType renderType;
+    /** What the render type draws with while a shader pack draws the level; null without Iris or a surface. */
+    @org.jetbrains.annotations.Nullable
+    private final PackRenderType pack;
     private boolean closed = false;
 
     public RenderTypeGraphMaterial(LDShaderInstance shader, CompiledShaderGraph compiled) {
+        this(shader, compiled, null);
+    }
+
+    /**
+     * @param surface the same graph compiled for a shader pack's programs ({@code compileSurface()}), which the
+     *                {@link #renderType()} then draws with while a pack draws the level; null to draw only with
+     *                {@code shader} (a pack's level then shows nothing of it)
+     */
+    public RenderTypeGraphMaterial(LDShaderInstance shader, CompiledShaderGraph compiled,
+                                   @org.jetbrains.annotations.Nullable CompiledSurface surface) {
+        this.pack = surface != null && LDLib2.isIrisLoaded() && surface.settings().drawableByShaderPacks()
+                ? new PackRenderType(surface) : null;
         this.shader = shader;
         this.format = RenderTypeFactory.vertexFormat(compiled.settings().vertexFormatElements());
         this.mode = RenderTypeFactory.vertexMode(compiled.settings().vertexFormatMode());
@@ -213,12 +234,19 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
      * the KG-managed + EXPOSED uniforms/samplers are applied even on a vanilla batched draw (which calls
      * {@code shader.apply()} but not this material). All shards used are public 1.21.1 API — no AccessTransformer.
      *
+     * <p><b>With a shader pack.</b> A material built with its surface draws through the pack's own programs while the
+     * pack draws the level ({@link PackRenderType}): lit, shadowed and fogged by the pack, and in its shadow map. Until
+     * a pass's program is built (a few frames), and for a graph no pack draws
+     * ({@link RenderTypeGraph.Settings#drawableByShaderPacks()}), it shows nothing there, as before. There Iris gives
+     * each vertex of a quad the quad's face normal, as for its own entities: a smooth mesh drawn as quads looks faceted,
+     * and one pushed out along its normals splits at the edges. Draw those as triangles.</p>
+     *
      * <p>TODO(1.21-backport milestone 2): main-texture (Sampler0) state — a graph sampling a block/entity atlas
      * needs a {@code TextureStateShard} for it; currently only the graph's own EXPOSED samplers (set by name) and
      * lightmap/overlay are bound.</p>
      *
      * <p><b>Lifecycle constraint (read before building a runtime consumption API).</b> The returned RenderType
-     * captures {@code this::shader}, and {@link #close()} closes that {@code ShaderInstance}. A material is a
+     * captures {@code this::drawShader}, and {@link #close()} closes this material's own {@code ShaderInstance}. A material is a
      * <em>single content-hash snapshot</em> — the editor/consumer rebuilds a fresh material (and closes the old
      * one) on every graph change — so a RenderType held across an edit would draw with a CLOSED shader (GL error).
      * Callers must therefore treat the RenderType as valid only for this material's lifetime: <b>own materials in
@@ -233,9 +261,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
 
     private RenderType buildRenderType() {
         var uniformHook = new RenderStateShard.TexturingStateShard(
-                Kilagraph.MODID + "_kg_uniforms", this::applyUniforms, () -> {});
+                Kilagraph.MODID + "_kg_uniforms", this::applyDrawUniforms, () -> {});
         RenderType.CompositeState state = RenderType.CompositeState.builder()
-                .setShaderState(new RenderStateShard.ShaderStateShard(this::shader))
+                .setShaderState(new RenderStateShard.ShaderStateShard(this::drawShader))
                 .setTexturingState(uniformHook)
                 .setTransparencyState(transparencyOf(settings.blend()))
                 .setDepthTestState(depthTestOf(settings.depthTest()))
@@ -247,6 +275,25 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
                 .createCompositeState(settings.affectsOutline());
         return RenderType.create(Kilagraph.MODID + ":generated/" + contentHash, format, mode, 256,
                 false, settings.sortOnUpload(), state);
+    }
+
+    /**
+     * The shader the render type draws with, asked as each draw sets up: while a shader pack draws the level, the
+     * pack's variant ({@link PackRenderType}) once it is built; else this material's own.
+     */
+    private ShaderInstance drawShader() {
+        if (pack != null && !closed) {
+            ShaderInstance variant = pack.shader();
+            if (variant != null) return variant;
+        }
+        return shader;
+    }
+
+    /** The render type's uniform step, after {@link #drawShader} in the same set-up: for whichever program it chose. */
+    private void applyDrawUniforms() {
+        if (closed) return;
+        if (pack != null && pack.bind(values)) return;
+        applyUniforms();
     }
 
     private static RenderStateShard.TransparencyStateShard transparencyOf(RenderTypeGraph.Settings.BlendMode blend) {
@@ -312,6 +359,7 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         if (closed) return;
         closed = true;
         if (usesScene) SceneCaptureManager.INSTANCE.release(); // balance the acquire() in the ctor
+        if (pack != null) pack.release();
         shader.close();
     }
 }

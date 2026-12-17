@@ -1,5 +1,6 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
+import net.irisshaders.iris.gl.blending.BlendModeOverride;
 import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -25,6 +26,7 @@ public final class PackVariantRequest {
     private final Map<PatchShaderType, String> compiled;
     private final Runnable dropPrecompiled;
     private boolean hookRan;
+    private boolean blendHookRan;
     private boolean mismatched;
     /** A program linked in the background from the precompiled stages, for Iris to take instead of its own; or 0. */
     private int linked;
@@ -116,8 +118,26 @@ public final class PackVariantRequest {
         return adopted;
     }
 
+    /**
+     * The program blend to build the variant with, given the one Iris picked: none when it draws with the draw's own
+     * ({@link PackVariantSpec#ownBlend}).
+     */
+    @Nullable
+    public BlendModeOverride blend(@Nullable BlendModeOverride iris) {
+        blendHookRan = true;
+        return spec.ownBlend() ? null : iris;
+    }
+
+    boolean ownBlend() {
+        return spec.ownBlend();
+    }
+
     boolean hookRan() {
         return hookRan;
+    }
+
+    boolean blendHookRan() {
+        return blendHookRan;
     }
 
     /** Whether Iris patched other sources than the ones the stages were precompiled from. */

@@ -4924,6 +4924,8 @@
   "rendertypegraph.warn.lights_twice": "这张图是受光的，输出本来就会被打光和加雾：这个节点又打了一次光或加了一次雾。请用原始颜色，或把图设成不受光",
   "rendertypegraph.warn.surface_block_unlit": "只有受光的图会用到这个块：不受光的图输出的颜色就是最终颜色。请把着色模型设成受光，或删掉它",
   "rendertypegraph.warn.shader_pack_unsupported": "开了光影包时不生效：光影包自己决定顶点放在哪。请改用 Position 块移动顶点",
+  "rendertypegraph.warn.shader_pack_vertex_format": "开了光影包时画不出来：光影包的程序只认「实体」顶点格式，并且要按四边形或三角形画。把顶点格式预设设成「实体」就能画",
+  "rendertypegraph.warn.shader_pack_primitive": "开了光影包时画不出来：光影包的程序只画四边形和三角形。把图元设成四边形或三角形就能画",
   "rendertypegraph.error.stage_affinity": "%s：%s 节点被用于 %s 阶段",
   "rendertypegraph.error.duplicate_vertex_block": "顶点阶段只能有一个 %s 块",
   "rendertypegraph.error.position_block_conflict": "glPosition 与 Position 块不能同时使用 —— 二者都定义顶点位置，请只保留一个",

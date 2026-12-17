@@ -14,10 +14,19 @@ import java.util.function.UnaryOperator;
  *
  * @param hash    stable 64-bit hash of everything the rewrite depends on (see {@link PackVariantNames#hash64}).
  *                It keys the cache and names the program: equal hashes must mean identical rewrites.
- * @param shadow  whether this spec is meant for a shadow key; must match the key it is built for
- * @param rewrite the rewrite of the patched stages
+ * @param shadow   whether this spec is meant for a shadow key; must match the key it is built for
+ * @param rewrite  the rewrite of the patched stages
+ * @param ownBlend whether the program draws with the blend in place when it is applied (the draw's own) rather than
+ *                 the one the pack sets for it, or Iris for its kind (additive, for the glowing eyes); the pack's
+ *                 per-buffer blends still apply. Part of what {@code hash} covers.
  */
-public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite) {
+public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite,
+                              boolean ownBlend) {
+
+    /** A spec whose program takes the pack's blend. */
+    public PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite) {
+        this(hash, shadow, rewrite, false);
+    }
 
     /** A spec that rewrites the vertex and fragment stages, each on its own, and leaves any other stage alone. */
     public static PackVariantSpec perStage(long hash, boolean shadow, UnaryOperator<String> vertex,

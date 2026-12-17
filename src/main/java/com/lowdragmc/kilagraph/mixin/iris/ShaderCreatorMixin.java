@@ -2,9 +2,11 @@ package com.lowdragmc.kilagraph.mixin.iris;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.lowdragmc.kilagraph.rendertype.iris.PackVariantRequest;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.irisshaders.iris.gl.blending.AlphaTest;
+import net.irisshaders.iris.gl.blending.BlendModeOverride;
 import net.irisshaders.iris.gl.state.ShaderAttributeInputs;
 import net.irisshaders.iris.gl.texture.TextureType;
 import net.irisshaders.iris.helpers.Tri;
@@ -13,13 +15,15 @@ import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import net.irisshaders.iris.shaderpack.texture.TextureStage;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 import java.util.Map;
 
 /**
- * Rewrites the patched source of a program {@code PackVariants} is building. Every other program Iris builds
- * passes through untouched. Rewriting after Iris's patch means one dialect: {@code #version 330+ core}, Iris's
- * attribute names, and {@code texture2D}/{@code gcolor} already normalised.
+ * Rewrites the patched source of a program {@code PackVariants} is building, and leaves out its program blend when it
+ * draws with the draw's own. Every other program Iris builds passes through untouched. Rewriting after Iris's patch
+ * means one dialect: {@code #version 330+ core}, Iris's attribute names, and {@code texture2D}/{@code gcolor} already
+ * normalised.
  */
 @Mixin(value = ShaderCreator.class, remap = false)
 public abstract class ShaderCreatorMixin {
@@ -35,5 +39,16 @@ public abstract class ShaderCreatorMixin {
                 alpha, isLines, hasChunkOffset, inputs, textureMap);
         PackVariantRequest request = PackVariantRequest.claim(name);
         return request == null ? patched : request.rewrite(patched);
+    }
+
+    /**
+     * No program blend for a variant that draws with the draw's own: the pack's per-buffer blends are a separate list
+     * and still apply. Done here because a draw through a {@code RenderType} has no step between the program's
+     * {@code apply()}, which sets this blend, and the draw.
+     */
+    @ModifyVariable(method = "create", at = @At("STORE"))
+    private static BlendModeOverride kilagraph$ownBlend(BlendModeOverride blend, @Local(argsOnly = true) String name) {
+        PackVariantRequest request = PackVariantRequest.claim(name);
+        return request == null ? blend : request.blend(blend);
     }
 }

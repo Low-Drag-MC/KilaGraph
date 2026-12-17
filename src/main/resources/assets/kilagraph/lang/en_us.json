@@ -4926,6 +4926,8 @@
   "rendertypegraph.warn.lights_twice": "This graph is lit, so its outputs are already lit and fogged: this node lights or fogs the color a second time. Use the raw color, or set the graph to Unlit",
   "rendertypegraph.warn.surface_block_unlit": "Only lit graphs use this block: an unlit graph's color is final. Set the shading model to Lit, or remove it",
   "rendertypegraph.warn.shader_pack_unsupported": "Ignored with a shader pack: the pack places the vertex itself. Move the vertex with the Position block instead",
+  "rendertypegraph.warn.shader_pack_vertex_format": "Not drawn while a shader pack is on: the pack's programs take only the Entity vertex format, drawn as quads or triangles. Set the vertex format to Entity to draw it there",
+  "rendertypegraph.warn.shader_pack_primitive": "Not drawn while a shader pack is on: the pack's programs draw only quads and triangles. Set the primitive to quads or triangles to draw it there",
   "rendertypegraph.error.stage_affinity": "%s: %s node used in the %s stage",
   "rendertypegraph.error.duplicate_vertex_block": "Only one %s block is allowed in the vertex stage",
   "rendertypegraph.error.position_block_conflict": "glPosition and Position blocks can't be used together — both drive the vertex position; keep only one",
