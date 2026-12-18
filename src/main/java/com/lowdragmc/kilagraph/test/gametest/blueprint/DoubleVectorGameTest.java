@@ -24,9 +24,12 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.BlockNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandleHelpers;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.GraphElementModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.constant.TypeConstant;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ConstantNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeOption;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
@@ -35,6 +38,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -54,6 +58,7 @@ import org.joml.Vector4f;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -322,6 +327,63 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
+    /**
+     * A VECTOR variable's initial value and a VECTOR constant node are read back by nothing but the
+     * type itself — no port builder ever hands them {@link Vectors#CODEC} — so any width, and double,
+     * has to survive on the type's codec. A Vector3 is written exactly as it always was.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void aVectorVariableOrConstantNodeKeepsAnyWidthThroughASave(GameTestHelper helper) {
+        var provider = Platform.getFrozenRegistry();
+        BlueprintGraph g = newGraph();
+        Map<String, Object> values = Map.of(
+                "v2", new Vector2f(1.5f, -2.25f),
+                "v3", new Vector3f(1.5f, -2.25f, 3.125f),
+                "v4", new Vector4f(1.5f, -2.25f, 3.125f, 4f),
+                "v3d", new Vector3d(FAR_X, 64.25, FAR_Z));
+        values.forEach((name, value) -> g.graphModel.createVariable(name, KGTypeHandles.VECTOR, value, VariableKind.LOCAL));
+        var c4 = g.graphModel.createConstantNode("c4", new Vector2f(0, 0), KGTypeHandles.VECTOR, new Vector4f(9, 8, 7, 6));
+        var c2d = g.graphModel.createConstantNode("c2d", new Vector2f(0, 0), KGTypeHandles.VECTOR, new Vector2d(FAR_X, FAR_Z));
+
+        CompoundTag saved = g.graphModel.serializeNBT(provider);
+        BlueprintGraph loaded = newGraph();
+        loaded.graphModel.deserializeNBT(provider, saved);
+
+        int seen = 0;
+        for (VariableDeclarationModelBase v : loaded.graphModel.getGraphVariableModels()) {
+            if (!values.containsKey(v.getName())) continue;
+            seen++;
+            var init = v.getInitializationModel();
+            assertTrue(helper, v.getName() + " lost its initial value", init != null && !init.isDeserializeFailed());
+            assertEq(helper, v.getName() + " initial value", values.get(v.getName()), init.getValue());
+        }
+        assertEq(helper, "variables read back", values.size(), seen);
+        for (var c : List.of(Map.entry(c4, (Object) new Vector4f(9, 8, 7, 6)), Map.entry(c2d, (Object) new Vector2d(FAR_X, FAR_Z)))) {
+            var node = (ConstantNodeModel) loaded.graphModel.getModel(c.getKey().getNodeModel().getUid());
+            assertTrue(helper, "constant node lost its value", node.getConstant() != null && !node.getConstant().isDeserializeFailed());
+            assertEq(helper, "constant node value", c.getValue(), node.getConstant().getValue());
+        }
+
+        // what a Vector3 has always been written as, and read back on the type alone
+        var v3 = new TypeConstant();
+        v3.init(KGTypeHandles.VECTOR);
+        v3.setValue(new Vector3f(1.5f, -2.25f, 3.125f));
+        var legacy = new ListTag();
+        for (float f : new float[]{1.5f, -2.25f, 3.125f}) legacy.add(FloatTag.valueOf(f));
+        assertEq(helper, "a Vector3 is written as three floats", legacy, TypeConstant.serializeConstant(v3, provider).get("value"));
+        var tag = new CompoundTag();
+        tag.putString("type", KGTypeHandles.VECTOR.getIdentification());
+        var two = new ListTag();
+        two.add(FloatTag.valueOf(1.5f));
+        two.add(FloatTag.valueOf(-2.25f));
+        tag.put("value", two);
+        var read = TypeConstant.deserializeConstant(tag, provider);
+        assertTrue(helper, "a two-float VECTOR tag reads on the type alone",
+                read != null && !read.isDeserializeFailed() && new Vector2f(1.5f, -2.25f).equals(read.getValue()));
+        helper.succeed();
+    }
+
     // ---- wires and the option
 
     @GameTest(template = "empty")
@@ -494,23 +556,14 @@ public final class DoubleVectorGameTest {
     // ---- variables hold the precision they are declared with
 
     /**
-     * Set Variable stores a vector at the variable's declared precision: double math into a Vector3
-     * variable is held as floats, float math into a Vector3D one as doubles. A VECTOR variable takes
-     * whatever arrives, and a number is left in its lane.
+     * Set Variable stores what arrives as the variable's declared type, the way a pin of that type
+     * reads it: a vector at the declared precision and width, a number at the declared kind, anything
+     * as a String's text. A VECTOR variable takes whatever arrives.
      */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
-    public static void setVariableStoresAVectorAtItsDeclaredPrecision(GameTestHelper helper) {
+    public static void setVariableStoresTheDeclaredType(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
-        var asFloat = (VariableDeclarationModelBase) g.graphModel.createVariable(
-                "asFloat", KGTypeHandles.VEC3, new Vector3f(), VariableKind.LOCAL);
-        var asDouble = (VariableDeclarationModelBase) g.graphModel.createVariable(
-                "asDouble", KGTypeHandles.VEC3D, new Vector3d(), VariableKind.LOCAL);
-        var anyVector = (VariableDeclarationModelBase) g.graphModel.createVariable(
-                "anyVector", KGTypeHandles.VECTOR, new Vector3f(), VariableKind.LOCAL);
-        var number = (VariableDeclarationModelBase) g.graphModel.createVariable(
-                "number", TypeHandles.FLOAT, 0f, VariableKind.LOCAL);
-
         NodeModel far = addNode(g, VectorNodes.Make.class);
         setOption(far, VectorPrecision.OPTION, VectorPrecision.DOUBLE);
         setInputConstant(far, "x", FAR_X);
@@ -520,37 +573,79 @@ public final class DoubleVectorGameTest {
         setInputConstant(near, "x", 1.5f);
         setInputConstant(near, "y", 2.25f);
         setInputConstant(near, "z", 3.125f);
-        NodeModel length = addNode(g, VectorNodes.Length.class);
-        wire(g, length.getInputsById().get("in"), far.getOutputsById().get("out"));
+        NodeModel two = addNode(g, VectorNodes.Make2.class);
+        setInputConstant(two, "x", 1.5f);
+        setInputConstant(two, "y", 2.25f);
+        NodeModel four = addNode(g, VectorNodes.Make4.class);
+        setOption(four, VectorPrecision.OPTION, VectorPrecision.DOUBLE);
+        setInputConstant(four, "x", FAR_X);
+        setInputConstant(four, "y", 2d);
+        setInputConstant(four, "z", 3d);
+        setInputConstant(four, "w", 4d);
+        // lengths: a double out of a double vector, a float out of a float one, both in the numeric lane
+        NodeModel farLength = lengthOf(g, far);
+        NodeModel doubleLength = lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.7));
+        NodeModel floatLength = lengthOf(g, makeX(g, VectorPrecision.FLOAT, 5.9f));
+        NodeModel textLength = lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.5));
+
+        Map<String, Map.Entry<TypeHandle, NodeModel>> sets = new LinkedHashMap<>();
+        sets.put("asFloat", Map.entry(KGTypeHandles.VEC3, far));
+        sets.put("asDouble", Map.entry(KGTypeHandles.VEC3D, near));
+        sets.put("anyVector", Map.entry(KGTypeHandles.VECTOR, far));
+        sets.put("widened", Map.entry(KGTypeHandles.VEC3, two));
+        sets.put("narrowed", Map.entry(KGTypeHandles.VEC2, four));
+        sets.put("asFloatNumber", Map.entry(TypeHandles.FLOAT, farLength));
+        sets.put("asDoubleNumber", Map.entry(TypeHandles.DOUBLE, farLength));
+        sets.put("asInt", Map.entry(TypeHandles.INT, doubleLength));
+        sets.put("asLong", Map.entry(TypeHandles.LONG, floatLength));
+        sets.put("asText", Map.entry(TypeHandles.STRING, textLength));
 
         NodeModel entry = addNode(g, EntryNode.class);
         PortModel next = entry.getOutputsById().get("next");
-        for (var target : List.of(
-                Map.entry(asFloat, far), Map.entry(asDouble, near), Map.entry(anyVector, far))) {
+        for (var target : sets.entrySet()) {
+            var declared = target.getValue().getKey();
+            var variable = (VariableDeclarationModelBase) g.graphModel.createVariable(
+                    target.getKey(), declared, declared.getDefaultValue(), VariableKind.LOCAL);
             NodeModel set = addNode(g, SetVarNode.class);
-            SetVarNode.prefill(set, target.getKey());
-            wire(g, set.getInputsById().get("value"), target.getValue().getOutputsById().get("out"));
+            SetVarNode.prefill(set, variable);
+            wire(g, set.getInputsById().get("value"), target.getValue().getValue().getOutputsById().get("out"));
             wire(g, set.getInputsById().get("trigger"), next);
             next = set.getOutputsById().get("next");
         }
-        NodeModel setNumber = addNode(g, SetVarNode.class);
-        SetVarNode.prefill(setNumber, number);
-        wire(g, setNumber.getInputsById().get("value"), length.getOutputsById().get("out"));
-        wire(g, setNumber.getInputsById().get("trigger"), next);
 
         GraphExecutor exec = new GraphExecutor(g);
         exec.executeFrom(entry);
         var store = exec.getEnvironment().variables();
+        double farLen = Math.sqrt(FAR_X * FAR_X + 64.25 * 64.25 + FAR_Z * FAR_Z);
         assertEq(helper, "a Vector3 variable set from double math holds floats",
                 new Vector3f((float) FAR_X, 64.25f, (float) FAR_Z), store.get("asFloat"));
         assertEq(helper, "a Vector3D variable set from float math holds doubles",
                 new Vector3d(1.5, 2.25, 3.125), store.get("asDouble"));
         assertEq(helper, "a VECTOR variable keeps the double", new Vector3d(FAR_X, 64.25, FAR_Z),
                 store.get("anyVector"));
-        // a double length into a Float variable: numbers are not part of this, it stays the Double it was
-        Object kept = store.get("number");
-        assertTrue(helper, "a number is left as it arrived, got " + kept, kept instanceof Double);
+        assertEq(helper, "a Vector3 variable set from a Vector2 is zero-filled", new Vector3f(1.5f, 2.25f, 0f),
+                store.get("widened"));
+        assertEq(helper, "a Vector2 variable set from a double Vector4 keeps the first two as floats",
+                new Vector2f((float) FAR_X, 2f), store.get("narrowed"));
+        assertEq(helper, "a Float variable set from a double holds a Float", (float) farLen, store.get("asFloatNumber"));
+        assertEq(helper, "a Double variable keeps the double whole", farLen, store.get("asDoubleNumber"));
+        assertEq(helper, "an Int variable set from 2.7 holds 2", 2, store.get("asInt"));
+        assertEq(helper, "a Long variable set from 5.9f holds 5", 5L, store.get("asLong"));
+        assertEq(helper, "a String variable holds the number's text", "2.5", store.get("asText"));
         helper.succeed();
+    }
+
+    private static NodeModel makeX(BlueprintGraph g, VectorPrecision precision, Object x) {
+        NodeModel make = addNode(g, VectorNodes.Make.class);
+        setOption(make, VectorPrecision.OPTION, precision);
+        setInputConstant(make, "x", x);
+        return make;
+    }
+
+    private static NodeModel lengthOf(BlueprintGraph g, NodeModel vector) {
+        NodeModel length = addNode(g, VectorNodes.Length.class);
+        wire(g, length.getInputsById().get("in"), vector.getOutputsById().get("out"));
+        return length;
     }
 
     /** A subgraph's parameter is a variable too: a double vector bound to a Vector3 parameter arrives as floats. */
@@ -576,6 +671,37 @@ public final class DoubleVectorGameTest {
 
         assertEq(helper, "the parameter held floats", new Vector3f((float) FAR_X, 64.25f, (float) FAR_Z),
                 evaluate(g, call.getOutputsById().get(pin(result))));
+        helper.succeed();
+    }
+
+    /**
+     * Number parameters too, both ways: a double bound to a Float parameter arrives as a Float, and a
+     * double written to an Int output parameter leaves as an Integer.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void subgraphNumberParametersHoldTheirDeclaredType(GameTestHelper helper) {
+        BlueprintGraph g = newGraph();
+        var fn = subgraphOf(g.graphModel);
+        var asFloat = (VariableDeclarationModelBase) fn.createVariable("f", TypeHandles.FLOAT, 0f, VariableKind.INPUT);
+        // returned through a Number output, which any number already is: what comes back is what the parameter held
+        var held = (VariableDeclarationModelBase) fn.createVariable(
+                "held", TypeHandleHelpers.fromType(Number.class), null, VariableKind.OUTPUT);
+        fn.createWire(varNode(fn, held).getInputPort(), varNode(fn, asFloat).getOutputPort());
+        var whole = (VariableDeclarationModelBase) fn.createVariable("d", TypeHandles.DOUBLE, 0d, VariableKind.INPUT);
+        var asInt = (VariableDeclarationModelBase) fn.createVariable("i", TypeHandles.INT, 0, VariableKind.OUTPUT);
+        fn.createWire(varNode(fn, asInt).getInputPort(), varNode(fn, whole).getOutputPort());
+
+        NodeModel length = lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.7));
+        var call = callNode(g.graphModel, fn, "f");
+        wire(g, call.getInputsById().get(pin(asFloat)), length.getOutputsById().get("out"));
+        wire(g, call.getInputsById().get(pin(whole)), length.getOutputsById().get("out"));
+
+        Object f = evaluate(g, call.getOutputsById().get(pin(held)));
+        assertTrue(helper, "a Float parameter bound a double holds a Float, got " + f,
+                f instanceof Float v && v == (float) Math.sqrt(2.7 * 2.7));
+        assertEq(helper, "an Int output written a double leaves as an Integer", 2,
+                evaluate(g, call.getOutputsById().get(pin(asInt))));
         helper.succeed();
     }
 

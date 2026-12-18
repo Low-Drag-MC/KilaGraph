@@ -98,9 +98,8 @@ public final class KGTypeHandles {
      * imperatively in {@code onDefineDynamicPorts} (see {@code docs/CONVENTIONS.md} §1, which says
      * that is where a port whose handle is not its field type belongs anyway).
      *
-     * <p>Ports carrying it must also take {@link Vectors#CODEC} via {@code withCodec} — the default
-     * accessor path would resolve {@code Vector3f} and store exactly three floats. {@code VectorPorts}
-     * is what applies both, so no node does this by hand.
+     * <p>It persists through {@link Vectors#CODEC}, registered on the type below — the default
+     * accessor path would resolve {@code Vector3f} and store exactly three floats.
      */
     public static final TypeHandle VECTOR;
 
@@ -192,6 +191,11 @@ public final class KGTypeHandles {
         // Width 3 is the default a fresh pin offers — the width most graphs mean, and the one the
         // editor's width picker starts on.
         TypeHandleHelpers.setCustomDefaultValue(VECTOR, Vector3f::new);
+        // On the type rather than on each port: a variable's initial value and a constant node are
+        // read back with nothing but the type, and the resolved class's accessor stores exactly three
+        // floats (and throws on anything else). A Vector3 is written the same three floats as before,
+        // so no saved graph changes.
+        TypeHandleHelpers.setCustomCodec(VECTOR, Vectors.CODEC);
         // Client-only editor (a width picker plus that many component fields), referenced lazily so
         // the dedicated server never loads the UI class.
         TypeHandleHelpers.setCustomConfigurable(VECTOR, (valueConfigurable, typeHandle) ->

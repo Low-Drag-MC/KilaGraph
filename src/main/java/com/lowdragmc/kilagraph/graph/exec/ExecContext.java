@@ -423,7 +423,7 @@ public final class ExecContext {
      * except that a number never becomes an object on the way: the value is copied from the
      * producing port's lane straight into the variable's. A no-op for an empty name, matching what
      * {@code SetVar} did with one. The environment is told after the write
-     * ({@link EvaluationEnvironment#onVariableSet}). A vector is stored at the precision
+     * ({@link EvaluationEnvironment#onVariableSet}). The value is stored as the type
      * {@code inputId} declares ({@link GraphExecutor#asDeclared}).</p>
      */
     public void setVariable(String name, String inputId) {

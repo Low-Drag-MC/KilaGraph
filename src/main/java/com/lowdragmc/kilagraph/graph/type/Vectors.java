@@ -45,13 +45,13 @@ public final class Vectors {
     public static final float EPSILON = 1e-6f;
 
     /**
-     * How a VECTOR port's embedded constant is stored: the components, in order.
+     * How every VECTOR constant is stored: the components, in order.
      *
      * <p>The width is the list's length, which is the entire reason this exists. The default path —
-     * {@code AccessorRegistries.findByType} on the port's declared Java type — would resolve
+     * {@code AccessorRegistries.findByType} on the type's Java class — would resolve
      * {@code Vector3f} and write exactly three floats, so a Vector2 constant would come back as a
-     * Vector3 and a Vector4 would lose its w. {@code Constant.customCodec} takes precedence over
-     * that path, and {@code IInputPortBuilder.withCodec} is how a port asks for it.</p>
+     * Vector3 and a Vector4 would lose its w. It is registered on the type
+     * ({@code TypeHandleHelpers.setCustomCodec}), so ports, variables and constant nodes all take it.</p>
      *
      * <p>A double vector is stored as {@code {d: [components]}}, so that a float vector's bytes — and
      * every graph saved before double vectors — stay exactly what they were.</p>
@@ -165,6 +165,28 @@ public final class Vectors {
         }
         if (type == Vector4d.class && raw instanceof Vector4f v) return new Vector4d(v);
         return null;
+    }
+
+    /**
+     * A vector as {@code type} at any width — extra components read zero, surplus ones are dropped,
+     * precision is {@code type}'s — or null when either is not a JOML vector or {@code raw} already is
+     * a {@code type}. What a VEC2/VEC3/VEC4 pin reads out of whatever arrives, made into a value.
+     */
+    @Nullable
+    public static Object reshape(@Nullable Object raw, Class<?> type) {
+        if (raw == null || type.isInstance(raw) || !isJomlVector(raw)) return null;
+        int width = type == Vector2f.class || type == Vector2d.class ? 2
+                : type == Vector3f.class || type == Vector3d.class ? 3
+                : type == Vector4f.class || type == Vector4d.class ? 4 : 0;
+        if (width == 0) return null;
+        if (type == Vector2d.class || type == Vector3d.class || type == Vector4d.class) {
+            return carrierD(resize(componentsD(raw), width));
+        }
+        return carrier(resize(components(raw), width));
+    }
+
+    private static boolean isJomlVector(Object raw) {
+        return raw instanceof Vector3f || raw instanceof Vector2f || raw instanceof Vector4f || isDouble(raw);
     }
 
     /**
