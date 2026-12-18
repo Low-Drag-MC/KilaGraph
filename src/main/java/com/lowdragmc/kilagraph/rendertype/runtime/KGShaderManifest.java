@@ -85,6 +85,7 @@ public final class KGShaderManifest {
             case VEC3 -> entry(name, "float", 3, "0.0, 0.0, 0.0");
             case VEC4 -> entry(name, "float", 4, "0.0, 0.0, 0.0, 0.0");
             case INT, BOOL -> entry(name, "int", 1, "0");
+            case IVEC3 -> entry(name, "int", 3, "0, 0, 0");
             case MAT4 -> entry(name, "matrix4x4", 16,
                     "1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0");
             case SAMPLER2D, GRADIENT, CURVE -> throw new IllegalStateException("handled above");

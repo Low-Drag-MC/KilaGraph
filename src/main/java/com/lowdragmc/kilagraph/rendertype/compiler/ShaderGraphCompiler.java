@@ -337,6 +337,7 @@ public class ShaderGraphCompiler {
             // Defensive: GRADIENT/CURVE are opaque and never flow as varyings, so these are unreachable in practice.
             case GRADIENT -> new ShaderExpr("kg_gradientDefault()", GlslType.GRADIENT);
             case CURVE -> new ShaderExpr("kg_curveDefault()", GlslType.CURVE);
+            case IVEC3 -> new ShaderExpr("ivec3(0)", GlslType.IVEC3);
         };
     }
 
@@ -629,6 +630,18 @@ public class ShaderGraphCompiler {
         String cameraPos = cameraWorldPos().code();
         return new ShaderExpr("((" + iView + " * " + mv + " * vec4(" + obj.code() + ", 1.0)).xyz + "
                 + cameraPos + ")", GlslType.VEC3);
+    }
+
+    /**
+     * World-space vertex position relative to the camera: world axes, camera at the origin — the view position
+     * un-rotated by {@code IViewMat}, without the camera position added. Every number in it is small, so unlike
+     * {@link #worldSpacePosition()} it stays exact far from the world origin (a float has no fractional bits
+     * past 16,777,216). The Position node's "World (camera relative)" output. Built on
+     * {@link #viewSpacePosition()}, so a pipeline that overrides that seam gets this one consistent with it.
+     */
+    protected ShaderExpr cameraRelativeWorldPosition() {
+        String iView = transformField("IViewMat", GlslType.MAT4).code();
+        return new ShaderExpr("(" + iView + " * vec4(" + viewSpacePosition().code() + ", 1.0)).xyz", GlslType.VEC3);
     }
 
     /** Object/model-space surface normal (normalized). Base: the {@link #objectNormal()} varying — the Normal
@@ -1119,6 +1132,17 @@ public class ShaderGraphCompiler {
         String block = useBuiltinUniform("kg_CameraBlockPos", GlslType.VEC3);
         String offset = useBuiltinUniform("kg_CameraOffset", GlslType.VEC3);
         return new ShaderExpr("(" + block + " - " + offset + ")", GlslType.VEC3);
+    }
+
+    /** The camera's block as integers ({@code kg_CameraBlockPosInt} = {@code floor(camPos)}): exact at any
+     *  distance, where the float {@code kg_CameraBlockPos} skips odd blocks past 16,777,216. */
+    protected ShaderExpr cameraBlockPosInt() {
+        return new ShaderExpr(useBuiltinUniform("kg_CameraBlockPosInt", GlslType.IVEC3), GlslType.IVEC3);
+    }
+
+    /** {@code kg_CameraOffset} = {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
+    protected ShaderExpr cameraBlockOffset() {
+        return new ShaderExpr(useBuiltinUniform("kg_CameraOffset", GlslType.VEC3), GlslType.VEC3);
     }
 
     // ---- traversal ---------------------------------------------------------------------------

@@ -23,7 +23,8 @@ import java.util.List;
  * Converts a {@code vec3} between coordinate spaces — Unity's Transform node, adapted to Minecraft's
  * available matrices. Spaces: <b>object</b> (model space — per draw, or per instance on a GPU-instancing
  * pipeline; see the seams below), <b>view</b> (eye space), <b>world</b>
- * (absolute world), <b>clip</b>. Reachable because MC exposes {@code ModelViewMat} (object→view) and
+ * (absolute world), <b>camera_relative</b> (world axes with the camera at the origin: world minus the camera
+ * position, exact far from the origin), <b>clip</b>. Reachable because MC exposes {@code ModelViewMat} (object→view) and
  * {@code ProjMat} (view→clip), and KilaGraph precomputes the inverses + camera view matrix into the
  * {@code KG_Transforms} block (+ the camera world position from {@code globals.glsl}). View is the hub:
  * {@code from → view → to}. The object↔view leg goes through the compiler's
@@ -65,8 +66,11 @@ public class TransformNode extends ShaderNode {
     }
 
 
-    private static final List<String> SPACES = List.of("object", "view", "world", "clip", "tangent");
-    private static final List<String> TARGETS = List.of("object", "view", "world", "clip", "screen", "tangent");
+    // camera_relative (world axes, camera at the origin — exact far from the origin, doc 91 §13.3) is appended:
+    // a saved choice is the string, so the existing ones keep their meaning.
+    private static final List<String> SPACES = List.of("object", "view", "world", "clip", "tangent", "camera_relative");
+    private static final List<String> TARGETS =
+            List.of("object", "view", "world", "clip", "screen", "tangent", "camera_relative");
     private static final List<String> TYPES = List.of("position", "direction", "normal");
 
     @Override
@@ -144,6 +148,8 @@ public class TransformNode extends ShaderNode {
             case "world" -> noTranslate
                     ? viewMat(ctx) + " * " + v4
                     : viewMat(ctx) + " * (" + v4 + " - vec4(" + cameraPos(ctx) + ", 0.0))";
+            // camera-relative is world with the camera already taken off: just the rotation, for every type.
+            case "camera_relative" -> viewMat(ctx) + " * " + v4;
             // clip(NDC)→view is an inverse projection: IProjMat * vec4(ndc, 1) yields homogeneous view
             // coords whose w must be divided out to recover the true view-space POSITION (perspective).
             // direction/normal carry no position (w=0) → keep the linear inverse, never divide (by ~0).
@@ -164,6 +170,8 @@ public class TransformNode extends ShaderNode {
             case "world" -> noTranslate
                     ? iViewMat(ctx) + " * " + view4
                     : "(" + iViewMat(ctx) + " * " + view4 + " + vec4(" + cameraPos(ctx) + ", 0.0))";
+            // un-rotate only: the camera position is never added, so nothing large enters the float math.
+            case "camera_relative" -> iViewMat(ctx) + " * " + view4;
             case "clip" -> projMat(ctx) + " * " + view4;
             // view→object, then project onto the object-space tangent basis (see toView).
             case "tangent" -> {

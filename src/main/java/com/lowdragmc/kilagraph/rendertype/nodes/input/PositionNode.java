@@ -29,10 +29,15 @@ import java.util.List;
  * matching {@link com.lowdragmc.kilagraph.rendertype.nodes.math.vector.TransformNode}'s object→world),
  * <b>tangent</b> (the object position projected onto the surface's tangent basis — see
  * {@link ShaderCompileContext#tangentBasis(String)}, which derives that basis because Minecraft carries no
- * per-vertex tangent). Unity's Absolute-World isn't offered — "world" here is already absolute. The per-node
+ * per-vertex tangent), <b>camera_relative</b> (world axes with the camera at the origin — world minus the camera
+ * position, which stays exact far from the origin where absolute world has no fractional bits left; doc 91
+ * §13.3). Unity's Absolute-World isn't offered — "world" here is already absolute. The per-node
  * preview has no real vertex stage, so it shows the preview mesh's
  * forwarded object position ({@code vPos}) for every space (the preview camera's degenerate matrices make the
  * world/view transforms meaningless — like {@code meshNormal}'s preview).</p>
+ *
+ * <p>New spaces are appended: a saved choice is the string, so the existing ones keep their meaning and an
+ * older KilaGraph reading {@code camera_relative} falls back to world.</p>
  */
 @NodeAttribute(name = "rt_position", group = "rendertype_input", graphTypes = {RenderTypeGraph.class, ShaderFunctionGraph.class})
 public class PositionNode extends ShaderNode {
@@ -41,7 +46,7 @@ public class PositionNode extends ShaderNode {
         return Component.translatable("kg.node.rt_position.tooltip");
     }
 
-    private static final List<String> SPACES = List.of("object", "world", "view", "tangent");
+    private static final List<String> SPACES = List.of("object", "world", "view", "tangent", "camera_relative");
 
     @Override
     public void onDefineOptions(IOptionDefinitionContext context) {
@@ -71,6 +76,7 @@ public class PositionNode extends ShaderNode {
             case "view" -> ctx.viewSpacePosition();
             // The basis is derived in object space, so project the object position onto it.
             case "tangent" -> ctx.spaceToTangent("object", ctx.objectSpacePosition());
+            case "camera_relative" -> ctx.cameraRelativeWorldPosition();
             default /* world */ -> ctx.worldSpacePosition();
         };
         ctx.output("out", out);
@@ -98,7 +104,9 @@ public class PositionNode extends ShaderNode {
                     + cameraWorldPos;
                 // tangent
                 out = vec3(dot(pos, T), dot(pos, B),
-                           dot(pos, N));""";
+                           dot(pos, N));
+                // world (camera relative)
+                out = (IViewMat * vec4(viewPos, 1.0)).xyz;""";
     }
 
     private static String label(String space) {
@@ -106,6 +114,7 @@ public class PositionNode extends ShaderNode {
             case "object" -> "Object";
             case "view" -> "View";
             case "tangent" -> "Tangent";
+            case "camera_relative" -> "World (Camera Relative)";
             default -> "World";
         };
     }

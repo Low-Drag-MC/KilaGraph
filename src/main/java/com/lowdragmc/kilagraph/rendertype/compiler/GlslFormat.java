@@ -69,6 +69,8 @@ public final class GlslFormat {
             case GRADIENT -> "kg_gradientDefault()";
             // CURVE mirrors GRADIENT: real constants go through the compiler's constantCurve() builder.
             case CURVE -> "kg_curveDefault()";
+            // uniform-only, never a graph constant
+            case IVEC3 -> "ivec3(0)";
         };
     }
 
@@ -100,7 +102,7 @@ public final class GlslFormat {
                     0f, 1f, 0f, 0f,
                     0f, 0f, 1f, 0f,
                     0f, 0f, 0f, 1f};
-            case SAMPLER2D -> new float[0];
+            case SAMPLER2D, IVEC3 -> new float[0];
             // EXPOSED gradient default: the std140-packed gradient (header + 8 colour + 8 alpha vec4).
             case GRADIENT -> value instanceof RenderTypeGraphTypes.GradientValue gv
                     ? GradientGlsl.pack(gv)

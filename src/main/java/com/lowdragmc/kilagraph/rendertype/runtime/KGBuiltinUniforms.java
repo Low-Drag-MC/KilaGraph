@@ -53,6 +53,12 @@ public final class KGBuiltinUniforms {
                     var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                     u.set((float) Math.floor(p.x), (float) Math.floor(p.y), (float) Math.floor(p.z));
                 }
+                // The same block as integers: exact at any distance (the float one skips odd blocks past 2^24).
+                // Read by the Tiled World Position node.
+                case "kg_CameraBlockPosInt" -> {
+                    var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+                    u.set((int) Math.floor(p.x), (int) Math.floor(p.y), (int) Math.floor(p.z));
+                }
                 case "kg_CameraOffset" -> {
                     var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                     u.set((float) (Math.floor(p.x) - p.x), (float) (Math.floor(p.y) - p.y), (float) (Math.floor(p.z) - p.z));

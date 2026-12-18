@@ -222,7 +222,9 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
 
     private static GlslType glslType(String type) {
         try {
-            return GlslType.valueOf(normalizeType(type));
+            GlslType t = GlslType.valueOf(normalizeType(type));
+            // uniform-only types are not port types: an "ivec3" port reads as FLOAT, as it did before IVEC3 existed
+            return t == GlslType.IVEC3 ? GlslType.FLOAT : t;
         } catch (IllegalArgumentException e) {
             return GlslType.FLOAT;
         }
@@ -305,6 +307,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
             case VEC4 -> "vec4(0.0)";
             case MAT4 -> "mat4(1.0)";
             case SAMPLER2D, GRADIENT, CURVE -> "0"; // unreachable (opaque outputs are dropped)
+            case IVEC3 -> "ivec3(0)"; // unreachable (glslType never answers it)
         };
     }
 
