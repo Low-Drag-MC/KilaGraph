@@ -44,7 +44,7 @@ public class EqualsNode extends AnnotatedNode {
             if (type == null) {
                 context.addInputPort(PortIds.in(i), Object.class);
             } else {
-                ComparedType.addInput(context, this, PortIds.in(i), type);
+                ComparedType.addInput(context, PortIds.in(i), type);
             }
         }
     }
