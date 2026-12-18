@@ -69,6 +69,8 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegiste
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertEq;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertTrue;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.callNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.dataVar;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.execVar;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.newGraph;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.pin;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
@@ -588,17 +590,21 @@ public final class DoubleVectorGameTest {
         NodeModel floatLength = lengthOf(g, makeX(g, VectorPrecision.FLOAT, 5.9f));
         NodeModel textLength = lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.5));
 
-        Map<String, Map.Entry<TypeHandle, NodeModel>> sets = new LinkedHashMap<>();
-        sets.put("asFloat", Map.entry(KGTypeHandles.VEC3, far));
-        sets.put("asDouble", Map.entry(KGTypeHandles.VEC3D, near));
-        sets.put("anyVector", Map.entry(KGTypeHandles.VECTOR, far));
-        sets.put("widened", Map.entry(KGTypeHandles.VEC3, two));
-        sets.put("narrowed", Map.entry(KGTypeHandles.VEC2, four));
-        sets.put("asFloatNumber", Map.entry(TypeHandles.FLOAT, farLength));
-        sets.put("asDoubleNumber", Map.entry(TypeHandles.DOUBLE, farLength));
-        sets.put("asInt", Map.entry(TypeHandles.INT, doubleLength));
-        sets.put("asLong", Map.entry(TypeHandles.LONG, floatLength));
-        sets.put("asText", Map.entry(TypeHandles.STRING, textLength));
+        Map<String, Map.Entry<TypeHandle, PortModel>> sets = new LinkedHashMap<>();
+        sets.put("asFloat", Map.entry(KGTypeHandles.VEC3, out(far)));
+        sets.put("asDouble", Map.entry(KGTypeHandles.VEC3D, out(near)));
+        sets.put("anyVector", Map.entry(KGTypeHandles.VECTOR, out(far)));
+        sets.put("widened", Map.entry(KGTypeHandles.VEC3, out(two)));
+        sets.put("narrowed", Map.entry(KGTypeHandles.VEC2, out(four)));
+        sets.put("asFloatNumber", Map.entry(TypeHandles.FLOAT, out(farLength)));
+        sets.put("asDoubleNumber", Map.entry(TypeHandles.DOUBLE, out(farLength)));
+        sets.put("asInt", Map.entry(TypeHandles.INT, out(doubleLength)));
+        sets.put("asLong", Map.entry(TypeHandles.LONG, out(floatLength)));
+        sets.put("asText", Map.entry(TypeHandles.STRING, out(textLength)));
+        // a declared class outside the numeric lane, fed from the lane
+        sets.put("asShort", Map.entry(TypeHandleHelpers.fromType(Short.class), out(doubleLength)));
+        // a number published as an object rather than in the numeric lane
+        sets.put("fromObjectLane", Map.entry(TypeHandles.INT, valueSource(g.graphModel, "boxedSource", Double.class, 9.9)));
 
         NodeModel entry = addNode(g, EntryNode.class);
         PortModel next = entry.getOutputsById().get("next");
@@ -608,31 +614,43 @@ public final class DoubleVectorGameTest {
                     target.getKey(), declared, declared.getDefaultValue(), VariableKind.LOCAL);
             NodeModel set = addNode(g, SetVarNode.class);
             SetVarNode.prefill(set, variable);
-            wire(g, set.getInputsById().get("value"), target.getValue().getValue().getOutputsById().get("out"));
+            wire(g, set.getInputsById().get("value"), target.getValue().getValue());
             wire(g, set.getInputsById().get("trigger"), next);
             next = set.getOutputsById().get("next");
         }
 
-        GraphExecutor exec = new GraphExecutor(g);
-        exec.executeFrom(entry);
-        var store = exec.getEnvironment().variables();
-        double farLen = Math.sqrt(FAR_X * FAR_X + 64.25 * 64.25 + FAR_Z * FAR_Z);
-        assertEq(helper, "a Vector3 variable set from double math holds floats",
-                new Vector3f((float) FAR_X, 64.25f, (float) FAR_Z), store.get("asFloat"));
-        assertEq(helper, "a Vector3D variable set from float math holds doubles",
-                new Vector3d(1.5, 2.25, 3.125), store.get("asDouble"));
-        assertEq(helper, "a VECTOR variable keeps the double", new Vector3d(FAR_X, 64.25, FAR_Z),
-                store.get("anyVector"));
-        assertEq(helper, "a Vector3 variable set from a Vector2 is zero-filled", new Vector3f(1.5f, 2.25f, 0f),
-                store.get("widened"));
-        assertEq(helper, "a Vector2 variable set from a double Vector4 keeps the first two as floats",
-                new Vector2f((float) FAR_X, 2f), store.get("narrowed"));
-        assertEq(helper, "a Float variable set from a double holds a Float", (float) farLen, store.get("asFloatNumber"));
-        assertEq(helper, "a Double variable keeps the double whole", farLen, store.get("asDoubleNumber"));
-        assertEq(helper, "an Int variable set from 2.7 holds 2", 2, store.get("asInt"));
-        assertEq(helper, "a Long variable set from 5.9f holds 5", 5L, store.get("asLong"));
-        assertEq(helper, "a String variable holds the number's text", "2.5", store.get("asText"));
+        // the variable-cell path and the name-keyed one it replaced store the same
+        for (boolean cells : new boolean[]{true, false}) {
+            GraphExecutor exec = new GraphExecutor(g);
+            exec.setOptimisationEnabled(GraphExecutor.Opt.VARIABLE_CELLS, cells);
+            exec.executeFrom(entry);
+            var store = exec.getEnvironment().variables();
+            String mode = cells ? " (cells)" : " (no cells)";
+            double farLen = Math.sqrt(FAR_X * FAR_X + 64.25 * 64.25 + FAR_Z * FAR_Z);
+            assertEq(helper, "a Vector3 variable set from double math holds floats" + mode,
+                    new Vector3f((float) FAR_X, 64.25f, (float) FAR_Z), store.get("asFloat"));
+            assertEq(helper, "a Vector3D variable set from float math holds doubles" + mode,
+                    new Vector3d(1.5, 2.25, 3.125), store.get("asDouble"));
+            assertEq(helper, "a VECTOR variable keeps the double" + mode, new Vector3d(FAR_X, 64.25, FAR_Z),
+                    store.get("anyVector"));
+            assertEq(helper, "a Vector3 variable set from a Vector2 is zero-filled" + mode,
+                    new Vector3f(1.5f, 2.25f, 0f), store.get("widened"));
+            assertEq(helper, "a Vector2 variable set from a double Vector4 keeps the first two as floats" + mode,
+                    new Vector2f((float) FAR_X, 2f), store.get("narrowed"));
+            assertEq(helper, "a Float variable set from a double holds a Float" + mode, (float) farLen,
+                    store.get("asFloatNumber"));
+            assertEq(helper, "a Double variable keeps the double whole" + mode, farLen, store.get("asDoubleNumber"));
+            assertEq(helper, "an Int variable set from 2.7 holds 2" + mode, 2, store.get("asInt"));
+            assertEq(helper, "a Long variable set from 5.9f holds 5" + mode, 5L, store.get("asLong"));
+            assertEq(helper, "a String variable holds the number's text" + mode, "2.5", store.get("asText"));
+            assertEq(helper, "a Short variable set from 2.7 holds 2" + mode, (short) 2, store.get("asShort"));
+            assertEq(helper, "an Int variable set from a boxed 9.9 holds 9" + mode, 9, store.get("fromObjectLane"));
+        }
         helper.succeed();
+    }
+
+    private static PortModel out(NodeModel node) {
+        return node.getOutputsById().get("out");
     }
 
     private static NodeModel makeX(BlueprintGraph g, VectorPrecision precision, Object x) {
@@ -702,6 +720,46 @@ public final class DoubleVectorGameTest {
                 f instanceof Float v && v == (float) Math.sqrt(2.7 * 2.7));
         assertEq(helper, "an Int output written a double leaves as an Integer", 2,
                 evaluate(g, call.getOutputsById().get(pin(asInt))));
+        helper.succeed();
+    }
+
+    /**
+     * An exec call binds the same way as a data call: a double bound to a Float parameter arrives as a
+     * Float, read back through the call's output after the call returns.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void anExecSubgraphCallBindsTheDeclaredNumberType(GameTestHelper helper) {
+        BlueprintGraph g = newGraph();
+        var fn = subgraphOf(g.graphModel);
+        var execIn = execVar(fn, "execIn", VariableKind.INPUT);
+        var execOut = execVar(fn, "execOut", VariableKind.OUTPUT);
+        var asFloat = dataVar(fn, "f", float.class, 0f, VariableKind.INPUT);
+        var held = (VariableDeclarationModelBase) fn.createVariable(
+                "held", TypeHandleHelpers.fromType(Number.class), null, VariableKind.OUTPUT);
+        // inner: execIn -> held = f -> execOut
+        NodeModel setHeld = addNode(fn.getGraph(), SetVarNode.class);
+        SetVarNode.prefill(setHeld, held);
+        fn.createWire(setHeld.getInputsById().get("value"), varNode(fn, asFloat).getOutputPort());
+        fn.createWire(setHeld.getInputsById().get("trigger"), varNode(fn, execIn).getOutputPort());
+        fn.createWire(varNode(fn, execOut).getInputPort(), setHeld.getOutputsById().get("next"));
+
+        var call = callNode(g.graphModel, fn, "f");
+        wire(g, call.getInputsById().get(pin(asFloat)), out(lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.7))));
+        NodeModel entry = addNode(g, EntryNode.class);
+        wire(g, call.getInputsById().get(pin(execIn)), entry.getOutputsById().get("next"));
+        var result = (VariableDeclarationModelBase) g.graphModel.createVariable(
+                "result", TypeHandleHelpers.fromType(Number.class), null, VariableKind.LOCAL);
+        NodeModel setResult = addNode(g, SetVarNode.class);
+        SetVarNode.prefill(setResult, result);
+        wire(g, setResult.getInputsById().get("value"), call.getOutputsById().get(pin(held)));
+        wire(g, setResult.getInputsById().get("trigger"), call.getOutputsById().get(pin(execOut)));
+
+        GraphExecutor exec = new GraphExecutor(g);
+        exec.executeFrom(entry);
+        Object f = exec.getEnvironment().variables().get("result");
+        assertTrue(helper, "the Float parameter held a Float, got " + f,
+                f instanceof Float v && v == (float) Math.sqrt(2.7 * 2.7));
         helper.succeed();
     }
 

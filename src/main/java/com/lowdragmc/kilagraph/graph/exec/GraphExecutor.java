@@ -1866,8 +1866,9 @@ public final class GraphExecutor {
      */
     private void storeAsDeclared(VarCell cell, @Nullable TypeHandle type, PreparedGraph.Node owner, int inputIndex) {
         int srcSlot = owner.inputSourceSlots[inputIndex];
+        byte declared = laneKindOf(type);
         if (srcSlot < 0) {
-            cell.setObject(asDeclared(type, readConstant(owner.inputConstants[inputIndex], Object.class)));
+            storeObjectAsDeclared(cell, type, declared, readConstant(owner.inputConstants[inputIndex], Object.class));
             return;
         }
         PreparedGraph.Node src = owner.inputSourceOwners[inputIndex];
@@ -1877,17 +1878,33 @@ public final class GraphExecutor {
         }
         byte k = kinds[srcSlot];
         if (k == KIND_OBJECT) {
-            cell.setObject(asDeclared(type, slots[srcSlot]));
+            storeObjectAsDeclared(cell, type, declared, slots[srcSlot]);
             return;
         }
         long bits = nums[srcSlot];
-        byte declared = laneKindOf(type);
         if (declared != KIND_OBJECT) {
             cell.setNum(declared, declared == k ? bits : convertNum(k, declared, bits));
         } else if (type != null && convertsOutOfLane(type.resolve())) {
             cell.setObject(asDeclared(type, boxed(k, bits)));
         } else {
             cell.setNum(k, bits);
+        }
+    }
+
+    /**
+     * A boxed value into {@code cell} as {@code type} declares. A number for a variable declared one of
+     * the four lane kinds goes into the lane, so converting it allocates nothing either.
+     */
+    private static void storeObjectAsDeclared(VarCell cell, @Nullable TypeHandle type, byte declared, @Nullable Object value) {
+        if (declared != KIND_OBJECT && value instanceof Number n) {
+            cell.setNum(declared, switch (declared) {
+                case KIND_FLOAT -> Float.floatToRawIntBits(n.floatValue());
+                case KIND_DOUBLE -> Double.doubleToRawLongBits(n.doubleValue());
+                case KIND_INT -> n.intValue();
+                default -> n.longValue();
+            });
+        } else {
+            cell.setObject(asDeclared(type, value));
         }
     }
 
@@ -1916,7 +1933,9 @@ public final class GraphExecutor {
                 || !(type.resolve() instanceof Class<?> declared) || declared.isInstance(value)) {
             return value;
         }
-        Object vector = Vectors.reshape(value, declared);
+        // same width first: a precision change alone needs no component arrays
+        Object vector = Vectors.convert(value, declared);
+        if (vector == null) vector = Vectors.reshape(value, declared);
         if (vector != null) return vector;
         Object coerced = EvalContext.coerce(value, declared);
         return coerced == null ? value : coerced;
