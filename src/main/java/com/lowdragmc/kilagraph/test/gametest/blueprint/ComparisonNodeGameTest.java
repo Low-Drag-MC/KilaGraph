@@ -269,6 +269,9 @@ public final class ComparisonNodeGameTest {
         setOption(eq, ComparedType.OPTION, TypeHandles.UNKNOWN.getIdentification());
         assertEq(helper, "Equals in2 back to any", TypeHandles.OBJECT,
                 eq.getInputsById().get("in2").getDataTypeHandle());
+        // the off hand goes with the type: an any port can neither show nor save it
+        assertEq(helper, "Equals in2 lets its value go", null,
+                eq.getInputConstantsById().get("in2").getValue());
 
         // the first value was these ports' own: the type still has no default, so no other node's unwired port of it
         // changes from null
