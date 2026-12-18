@@ -2,21 +2,33 @@ package com.lowdragmc.kilagraph.test.gametest.blueprint;
 
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.action.EntityActionNodes;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.EntityInfoBlocks;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.EntityInfoNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.NearestEntityNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.PlayerInfoNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.gameplay.DamageSourceNodes;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.geometry.AabbNodes;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.geometry.BlockPosNodes;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.world.RaycastEntityNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.mc.world.WorldQueryNodes;
 import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
 import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
-import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.util.INodeDescription;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.constant.Constant;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.constant.TypeConstant;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.CustomNodeModelImpl;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.BlockNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ContextNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeOption;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.wire.WireModel;
+import com.mojang.logging.LogUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -33,6 +45,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
+import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -43,6 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.dataVar;
@@ -64,6 +78,8 @@ public final class VectorGoldenGameTest {
 
     private static final String EVAL_FILE = "vector_eval_v21_1_0_19.nbt";
     private static final String GRAPH_FILE = "vector_graph_v21_1_0_19.nbt";
+    private static final String MC_GRAPH_FILE = "mc_position_graph_v21_1_0_19.nbt";
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final int SETS_PER_VARIANT = 16;
     private static final List<String> PACKAGES = List.of(
             "com.lowdragmc.kilagraph.blueprint.nodes.vector.",
@@ -109,6 +125,28 @@ public final class VectorGoldenGameTest {
             helper.succeed();
             return;
         }
+        compareGraph(helper, provider, file);
+    }
+
+    /**
+     * The Minecraft nodes whose position pin became a definition of its own: a graph saved before must
+     * come back with the same pins in the same order and type, its wires and constants intact, and the
+     * new precision option reading float.
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    @PrefixGameTestTemplate(false)
+    public static void positionNodesSavedByV21_1_0_19Load(GameTestHelper helper) {
+        HolderLookup.Provider provider = helper.getLevel().registryAccess();
+        Path file = goldenDir().resolve(MC_GRAPH_FILE);
+        if (capturing()) {
+            write(helper, file, captureMcGraph(provider));
+            helper.succeed();
+            return;
+        }
+        compareGraph(helper, provider, file);
+    }
+
+    private static void compareGraph(GameTestHelper helper, HolderLookup.Provider provider, Path file) {
         CompoundTag golden = read(helper, file);
         if (golden == null) return;
         BlueprintGraph g = newGraph();
@@ -126,6 +164,12 @@ public final class VectorGoldenGameTest {
                 failures.add(key + ": expected " + want + ", got " + got);
             }
         }
+        for (String key : actual.getAllKeys()) {
+            if (!expected.contains(key)) failures.add(key + ": not in the saved graph");
+        }
+        LOGGER.info("[KGGolden] {}: {} nodes, {} wires, {} variables", file.getFileName(),
+                expected.getAllKeys().size() - 2, expected.getList("wires", Tag.TAG_STRING).size(),
+                expected.getCompound("variables").size());
         report(helper, failures, expected.getAllKeys().size() + " entries");
     }
 
@@ -195,16 +239,21 @@ public final class VectorGoldenGameTest {
         NodeModel node = addNode(g, cls);
         // As the node was in v21.1.0.19: an option added since then holds the value a graph saved
         // before it reads back — which graphSavedByV21_1_0_19Loads checks is what a load gives.
-        for (var added : ADDED_OPTIONS.entrySet()) {
-            if (hasOption(node, added.getKey())) setOption(node, added.getKey(), added.getValue());
+        CompoundTag added = new CompoundTag();
+        for (var option : ADDED_OPTIONS.entrySet()) {
+            if (hasOption(node, option.getKey())) added.put(option.getKey(), encode(option.getValue()));
         }
+        applyOptions(node, added);
         applyOptions(node, c.getCompound("options"));
         applyInputs(node, c.getCompound("inputs"));
         return outputs(g, node);
     }
 
-    /** Options added after v21.1.0.19, and what a graph saved before one existed reads it back as. */
-    private static final Map<String, Object> ADDED_OPTIONS = Map.of(VectorPrecision.OPTION, VectorPrecision.FLOAT);
+    /**
+     * Options added after v21.1.0.19, and what a graph saved before one existed reads it back as. Named
+     * rather than referenced, so this file still compiles against v21.1.0.19 to capture with.
+     */
+    private static final Map<String, Object> ADDED_OPTIONS = Map.of("precision", "FLOAT");
 
     private static boolean hasOption(NodeModel node, String id) {
         for (NodeOption o : node.getNodeOptions()) {
@@ -253,18 +302,113 @@ public final class VectorGoldenGameTest {
         return root;
     }
 
+    private static final Vector3f FAR = new Vector3f(29_999_999f, -64.5f, -16_777_216f);
+
+    private static CompoundTag captureMcGraph(HolderLookup.Provider provider) {
+        BlueprintGraph g = newGraph();
+        NodeModel entityInfo = addRegisteredNode(g, EntityInfoNode.class);
+        NodeModel feet = addBlock(g, entityInfo, EntityInfoBlocks.Position.class);
+        NodeModel eyes = addBlock(g, entityInfo, EntityInfoBlocks.EyePosition.class);
+        addBlock(g, entityInfo, EntityInfoBlocks.LookDirection.class);
+        addBlock(g, entityInfo, EntityInfoBlocks.Velocity.class);
+        NodeModel playerInfo = addRegisteredNode(g, PlayerInfoNode.class);
+        NodeModel playerFeet = addBlock(g, playerInfo, EntityInfoBlocks.Position.class);
+        addBlock(g, playerInfo, EntityInfoBlocks.EyePosition.class);
+
+        NodeModel nearest = addRegisteredNode(g, NearestEntityNode.class);
+        NodeModel rayEntity = addRegisteredNode(g, RaycastEntityNode.class);
+        NodeModel rayBlock = addRegisteredNode(g, WorldQueryNodes.RaycastBlock.class);
+        NodeModel sourceInfo = addRegisteredNode(g, DamageSourceNodes.Info.class);
+        NodeModel makeSource = addRegisteredNode(g, DamageSourceNodes.Make.class);
+        NodeModel teleport = addRegisteredNode(g, EntityActionNodes.TeleportEntity.class);
+        NodeModel center = addRegisteredNode(g, AabbNodes.Center.class);
+        NodeModel toVector = addRegisteredNode(g, BlockPosNodes.ToVector.class);
+        NodeModel corners = addRegisteredNode(g, AabbNodes.FromCorners.class);
+
+        // every position output feeds a position input, so each wire has to find its pins again
+        link(g, feet, "value", nearest, "center");
+        link(g, eyes, "value", rayEntity, "from");
+        link(g, rayBlock, "point", rayEntity, "to");
+        link(g, playerFeet, "value", rayBlock, "from");
+        link(g, center, "center", rayBlock, "to");
+        link(g, sourceInfo, "position", makeSource, "position");
+        link(g, rayEntity, "point", teleport, "pos");
+        link(g, toVector, "out", corners, "a");
+        link(g, sourceInfo, "position", corners, "b");
+
+        // and the same nodes again with nothing wired, holding far constants of their own
+        NodeModel nearest2 = addRegisteredNode(g, NearestEntityNode.class);
+        constant(nearest2, "center", FAR);
+        constant(nearest2, "radius", 12.5);
+        NodeModel rayEntity2 = addRegisteredNode(g, RaycastEntityNode.class);
+        constant(rayEntity2, "from", FAR);
+        constant(rayEntity2, "to", new Vector3f(FAR).add(0.5f, 3f, -7f));
+        NodeModel rayBlock2 = addRegisteredNode(g, WorldQueryNodes.RaycastBlock.class);
+        constant(rayBlock2, "from", new Vector3f(-1.25f, 70f, 3e-7f));
+        constant(rayBlock2, "to", FAR);
+        NodeModel makeSource2 = addRegisteredNode(g, DamageSourceNodes.Make.class);
+        constant(makeSource2, "position", FAR);
+        constant(makeSource2, "usePosition", true);
+        NodeModel teleport2 = addRegisteredNode(g, EntityActionNodes.TeleportEntity.class);
+        constant(teleport2, "pos", new Vector3f(16_777_217f, 0.125f, -29_999_999f));
+        NodeModel toVector2 = addRegisteredNode(g, BlockPosNodes.ToVector.class);
+        constant(toVector2, "center", false);
+
+        CompoundTag root = new CompoundTag();
+        root.put("graph", g.graphModel.serializeNBT(provider));
+        BlueprintGraph reloaded = newGraph();
+        reloaded.graphModel.deserializeNBT(provider, root.getCompound("graph"));
+        root.put("expected", describe(reloaded, provider));
+        return root;
+    }
+
+    private static void link(BlueprintGraph g, NodeModel from, String out, NodeModel to, String in) {
+        PortModel o = from.getOutputsById().get(out);
+        PortModel i = to.getInputsById().get(in);
+        if (o == null || i == null) {
+            throw new IllegalStateException("no pin " + (o == null ? out : in) + " for " + from + " -> " + to);
+        }
+        if (!g.graphModel.isCompatiblePort(o, i)) {
+            throw new IllegalStateException(out + " does not fit " + in);
+        }
+        g.graphModel.createWire(i, o);
+    }
+
+    private static void constant(NodeModel node, String port, Object value) {
+        Constant c = node.getInputConstantsById().get(port);
+        if (c == null) throw new IllegalStateException("no constant " + port + " on " + node);
+        c.setValue(value);
+    }
+
     // ---- describing a loaded graph
 
     private static CompoundTag describe(BlueprintGraph g, HolderLookup.Provider provider) {
         CompoundTag out = new CompoundTag();
         List<NodeModel> nodes = new ArrayList<>();
         for (var n : g.graphModel.getNodeModels()) {
-            if (n instanceof NodeModel nm && nm instanceof CustomNodeModelImpl) nodes.add(nm);
+            if (!(n instanceof NodeModel nm) || !(nm instanceof ICustomNodeModel)) continue;
+            nodes.add(nm);
+            // a context's blocks are not top-level nodes
+            if (nm instanceof ContextNodeModel context) {
+                for (BlockNodeModel block : context.getBlocks()) {
+                    if (!nodes.contains(block)) nodes.add(block);
+                }
+            }
         }
         nodes.sort(Comparator.comparing(n -> n.getUid().toString()));
         for (NodeModel node : nodes) {
-            String key = node.getUid() + " " + ((CustomNodeModelImpl) node).getNode().getClass().getSimpleName();
+            String key = node.getUid() + " " + ((ICustomNodeModel) node).getNode().getClass().getSimpleName();
             CompoundTag d = new CompoundTag();
+            // every pin but the options', in display order with its type: what a wire or a reader finds
+            ListTag ports = new ListTag();
+            for (PortModel in : node.getInputsByDisplayOrder()) {
+                if (in.getPortId().startsWith(NodeOption.PORT_ID_PREFIX)) continue;
+                ports.add(StringTag.valueOf("in " + in.getPortId() + " " + in.getDataTypeHandle().getIdentification()));
+            }
+            for (PortModel o : node.getOutputsByDisplayOrder()) {
+                ports.add(StringTag.valueOf("out " + o.getPortId() + " " + o.getDataTypeHandle().getIdentification()));
+            }
+            d.put("ports", ports);
             CompoundTag constants = new CompoundTag();
             for (PortModel in : dataInputs(node)) {
                 Constant constant = node.getInputConstantsById().get(in.getUniqueName());
@@ -329,7 +473,7 @@ public final class VectorGoldenGameTest {
         List<CompoundTag> out = new ArrayList<>();
         out.add(new CompoundTag());
         NodeModel node = addNode(newGraph(), cls);
-        Node user = ((CustomNodeModelImpl) node).getNode();
+        Node user = ((ICustomNodeModel) node).getNode();
         for (NodeOption option : node.getNodeOptions()) {
             for (Object value : optionValues(user, option)) {
                 CompoundTag v = new CompoundTag();
