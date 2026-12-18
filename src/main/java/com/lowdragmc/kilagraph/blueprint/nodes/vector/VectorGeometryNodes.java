@@ -111,8 +111,8 @@ public final class VectorGeometryNodes {
                 double[] v = componentsD(in);
                 double length = Math.sqrt(lengthSquared(v));
                 if (length >= Vectors.EPSILON) {
-                    double lo = ctx.getFloat("min", 0f);
-                    double hi = ctx.getFloat("max", 1f);
+                    double lo = ctx.getDouble("min", 0d);
+                    double hi = ctx.getDouble("max", 1d);
                     double k = Math.max(lo, Math.min(hi, length)) / length;
                     for (int i = 0; i < v.length; i++) v[i] *= k;
                 }
@@ -338,7 +338,7 @@ public final class VectorGeometryNodes {
                 return;
             }
             double kx = at(k, 0) / axisLength, ky = at(k, 1) / axisLength, kz = at(k, 2) / axisLength;
-            double theta = Math.toRadians(ctx.getFloat("angle", 0f));
+            double theta = Math.toRadians(ctx.getDouble("angle", 0d));
             double cos = Math.cos(theta), sin = Math.sin(theta);
             double cx = ky * vz - kz * vy;
             double cy = kz * vx - kx * vz;
@@ -426,7 +426,7 @@ public final class VectorGeometryNodes {
                 double[] delta = new double[width];
                 for (int i = 0; i < width; i++) delta[i] = at(q, i) - at(p, i);
                 double distance = Math.sqrt(lengthSquared(delta));
-                double step = ctx.getFloat("maxDelta", 1f);
+                double step = ctx.getDouble("maxDelta", 1d);
                 if (distance < Vectors.EPSILON || distance <= step) {
                     for (int i = 0; i < width; i++) delta[i] = at(q, i);
                 } else {
@@ -479,7 +479,7 @@ public final class VectorGeometryNodes {
             if (anyDouble(a, b)) {
                 double[] p = componentsD(a);
                 double[] q = componentsD(b);
-                double eps = Math.abs(ctx.getFloat("epsilon", 1e-4f));
+                double eps = Math.abs(ctx.getDouble("epsilon", 1e-4f));
                 boolean equal = true;
                 for (int i = 0, w = Math.max(p.length, q.length); i < w && equal; i++) {
                     equal = Math.abs(at(p, i) - at(q, i)) <= eps;
@@ -653,7 +653,7 @@ public final class VectorGeometryNodes {
 
         private static void slerpDouble(EvalContext ctx, double[] p, double[] q) {
             int width = Math.max(p.length, q.length);
-            double t = Math.min(1d, Math.max(0d, ctx.getFloat("t", 0f)));
+            double t = Math.min(1d, Math.max(0d, ctx.getDouble("t", 0d)));
             double la = Math.sqrt(lengthSquared(p));
             double lb = Math.sqrt(lengthSquared(q));
             if (la < Vectors.EPSILON || lb < Vectors.EPSILON) {

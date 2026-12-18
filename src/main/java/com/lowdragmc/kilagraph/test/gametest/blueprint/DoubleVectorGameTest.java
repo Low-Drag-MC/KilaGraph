@@ -14,7 +14,12 @@ import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
 import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
 import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.type.Vectors;
+import com.lowdragmc.kilagraph.graph.util.INodeDescription;
+import com.lowdragmc.kilagraph.blueprint.nodes.quaternion.QuaternionNodes;
+import com.lowdragmc.kilagraph.blueprint.nodes.vector.VectorGeometryNodes;
 import com.lowdragmc.lowdraglib2.Platform;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.BlockNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
@@ -31,7 +36,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Vector2d;
@@ -44,6 +52,7 @@ import org.joml.Vector4f;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
@@ -106,62 +115,139 @@ public final class DoubleVectorGameTest {
     }
 
     /**
+     * A position block saved as float reads exactly what it always did — the game's double narrowed once —
+     * and the same block in double keeps every digit.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void aPositionBlockReadsAFarEntityAtItsPrecision(GameTestHelper helper) {
+        Entity pig = EntityType.PIG.create(helper.getLevel());
+        if (pig == null) {
+            helper.fail("no pig");
+            return;
+        }
+        pig.setPos(FAR_X + 0.3, 64.7, FAR_Z - 0.1);
+        for (Class<? extends BlockNode> cls : List.of(EntityInfoBlocks.Position.class, EntityInfoBlocks.EyePosition.class)) {
+            Vec3 at = cls == EntityInfoBlocks.Position.class ? pig.position() : pig.getEyePosition();
+            for (VectorPrecision precision : VectorPrecision.values()) {
+                BlueprintGraph g = newGraph();
+                NodeModel info = addNode(g, EntityInfoNode.class);
+                setInputConstant(info, "target", pig);
+                NodeModel block = addBlock(g, info, cls);
+                setOption(block, VectorPrecision.OPTION, precision);
+                Object value = new GraphExecutor(g).evaluate(block.getOutputsById().get("value"), Object.class);
+                Object expected = precision == VectorPrecision.DOUBLE
+                        ? new Vector3d(at.x, at.y, at.z)
+                        : new Vector3f((float) at.x, (float) at.y, (float) at.z);
+                assertEq(helper, cls.getSimpleName() + " " + precision, expected, value);
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * The numbers that go with a far position — the bounds, the step, the scale — are far too, and arrive as
+     * doubles (from a Break of a double vector, say). The double path must not narrow them: at 20,000,000 a
+     * float steps by 2, so a 1-block range would be read 2 or 4 blocks wide.
+     */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void farScalarsStayWholeInTheDoublePath(GameTestHelper helper) {
+        double lo = 20_000_000.25;
+        double hi = 20_000_001.25;
+        assertEq(helper, "Clamp to far bounds", 20_000_001.25,
+                x(far(VectorMathNodes.Clamp.class, "in", new Vector3d(20_000_003.5, lo, lo), "min", lo, "max", hi)));
+        assertEq(helper, "Wrap into far bounds", 20_000_001.0,
+                x(far(VectorMathNodes.Wrap.class, "in", new Vector3d(20_000_002.0, lo, lo), "min", lo, "max", hi)));
+        // these two scale by step / length, so the last bit may round; a narrowed step is off by 0.5
+        assertNear(helper, "ClampLength to a far length", 20_000_000.5,
+                x(far(VectorGeometryNodes.ClampLength.class, "in", new Vector3d(30_000_000, 0, 0), "min", 0d, "max", 20_000_000.5)));
+        assertNear(helper, "MoveTowards by a far step", 20_000_000.5,
+                x(far(VectorGeometryNodes.MoveTowards.class, "from", new Vector3d(), "to", new Vector3d(30_000_000, 0, 0),
+                        "maxDelta", 20_000_000.5)));
+        assertEq(helper, "Scale by a far factor", 20_000_000.5,
+                x(far(VectorNodes.Scale.class, "in", new Vector3d(1, 0, 0), "scale", 20_000_000.5)));
+        assertEq(helper, "Lerp by a double t", 33_554_432 * 0.1,
+                x(far(VectorNodes.Lerp.class, "a", new Vector3d(), "b", new Vector3d(33_554_432, 0, 0), "t", 0.1)));
+        assertEq(helper, "NearlyEquals with an epsilon a float rounds up", false,
+                far(VectorGeometryNodes.NearlyEquals.class, "a", new Vector3d(FAR_X, 0, 0), "b", new Vector3d(FAR_X - 0.25, 0, 0),
+                        "epsilon", 0.2499999999));
+        assertEq(helper, "a far position rotated by the identity", new Vector3d(FAR_X, 64.25, FAR_Z),
+                far(QuaternionNodes.RotateVector.class, "in", new Vector3d(FAR_X, 64.25, FAR_Z)));
+        helper.succeed();
+    }
+
+    /** {@code cls}'s {@code out}, with each named input fed its value through a wire of the value's own type. */
+    private static Object far(Class<? extends Node> cls, Object... inputs) {
+        BlueprintGraph g = newGraph();
+        NodeModel node = addNode(g, cls);
+        for (int i = 0; i < inputs.length; i += 2) {
+            Object value = inputs[i + 1];
+            wire(g, node.getInputsById().get((String) inputs[i]),
+                    valueSource(g.graphModel, "v" + i, value.getClass(), value));
+        }
+        return eval(g, node, "out");
+    }
+
+    private static Object x(Object vector) {
+        return vector instanceof Vector3d v ? (Object) v.x : "not a Vector3d: " + vector;
+    }
+
+    private static void assertNear(GameTestHelper helper, String label, double expected, Object actual) {
+        assertTrue(helper, label + ": expected " + expected + ", got " + actual,
+                actual instanceof Double d && Math.abs(d - expected) < 1e-6);
+    }
+
+    /**
      * Every vector node, fed the same numbers as floats and as doubles, answers the same thing — in
      * double where it promises to. This is what catches a double path copied wrong from its float one.
      */
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(template = "empty", timeoutTicks = 1200)
     @PrefixGameTestTemplate(false)
     public static void everyVectorNodeAnswersInDoubleWhatItAnswersInFloat(GameTestHelper helper) {
         Random rnd = new Random(0x91_0091L);
         List<String> failures = new ArrayList<>();
         int compared = 0;
         for (Class<? extends Node> cls : vectorNodes()) {
-            for (int s = 0; s < 24; s++) {
-                BlueprintGraph gf = newGraph();
-                BlueprintGraph gd = newGraph();
-                NodeModel nf = addNode(gf, cls);
-                NodeModel nd = addNode(gd, cls);
-                // Make and ToVec answer in the precision they are set to, not the one that arrives
-                boolean hasPrecision = option(nd, VectorPrecision.OPTION) != null;
-                if (hasPrecision) setOption(nd, VectorPrecision.OPTION, VectorPrecision.DOUBLE);
-                boolean anyVector = false;
-                for (PortModel in : nf.getInputsByDisplayOrder()) {
-                    if (in.getPortId().startsWith(NodeOption.PORT_ID_PREFIX)) continue;
-                    TypeHandle h = in.getDataTypeHandle();
-                    if (h.equals(TypeHandles.EXECUTION_FLOW)) continue;
-                    if (KGTypeHandles.isVector(h)) {
-                        int width = h.equals(KGTypeHandles.VECTOR) ? 2 + rnd.nextInt(3)
-                                : h.equals(KGTypeHandles.VEC2) ? 2 : h.equals(KGTypeHandles.VEC4) ? 4 : 3;
-                        float[] v = new float[width];
-                        for (int i = 0; i < width; i++) v[i] = (rnd.nextFloat() * 2f - 1f) * 20f;
-                        setInputConstant(nf, in.getPortId(), Vectors.carrier(v));
-                        double[] d = new double[width];
-                        for (int i = 0; i < width; i++) d[i] = v[i];
-                        setInputConstant(nd, in.getPortId(), Vectors.carrierD(d));
-                        anyVector = true;
-                    } else if (h.resolve() == Float.class) {
-                        float f = rnd.nextFloat() * 2f;
-                        setInputConstant(nf, in.getPortId(), f);
-                        boolean doublePin = nd.getInputsById().get(in.getPortId()).getDataTypeHandle().resolve() == Double.class;
-                        setInputConstant(nd, in.getPortId(), doublePin ? (Object) (double) f : f);
-                    } else if (h.resolve() == Integer.class) {
-                        int i = rnd.nextInt(4);
-                        setInputConstant(nf, in.getPortId(), i);
-                        setInputConstant(nd, in.getPortId(), i);
+            for (Map.Entry<String, Object> variant : variants(cls)) {
+                for (int s = 0; s < 24; s++) {
+                    BlueprintGraph gf = newGraph();
+                    BlueprintGraph gd = newGraph();
+                    NodeModel nf = addNode(gf, cls);
+                    NodeModel nd = addNode(gd, cls);
+                    // Make and ToVec answer in the precision they are set to, not the one that arrives
+                    boolean hasPrecision = option(nd, VectorPrecision.OPTION) != null;
+                    if (hasPrecision) {
+                        setOption(nf, VectorPrecision.OPTION, VectorPrecision.FLOAT);
+                        setOption(nd, VectorPrecision.OPTION, VectorPrecision.DOUBLE);
                     }
-                }
-                if (!anyVector && !hasPrecision) break;
-                boolean fixedFloat = fixedFloatOutputs(cls);
-                for (PortModel out : nf.getOutputsByDisplayOrder()) {
-                    Object f = evaluate(gf, out);
-                    Object d = evaluate(gd, nd.getOutputsById().get(out.getPortId()));
-                    String problem = compare(f, d, fixedFloat);
-                    compared++;
-                    if (problem != null) failures.add(cls.getSimpleName() + "." + out.getPortId() + ": " + problem);
+                    if (variant != null) {
+                        setOption(nf, variant.getKey(), variant.getValue());
+                        setOption(nd, variant.getKey(), variant.getValue());
+                    }
+                    if (!fillInputs(nf, nd, s, rnd) && !hasPrecision) break;
+                    boolean fixedFloat = fixedFloatOutputs(cls);
+                    for (PortModel out : nf.getOutputsByDisplayOrder()) {
+                        Object f = evaluate(gf, out);
+                        Object d = evaluate(gd, nd.getOutputsById().get(out.getPortId()));
+                        String problem = compare(f, d, fixedFloat);
+                        if (problem != null && cls == VectorGeometryNodes.AngleBetween.class
+                                && (s % 6 == 3 || s % 6 == 4)) {
+                            // Parallel or opposite inputs: the true angle is known, and acos near ±1
+                            // turns float's last-bit rounding into hundredths of a degree. The double
+                            // answer has to be at least as close to the truth, not close to float.
+                            problem = noFurtherFrom(s % 6 == 3 ? 0d : 180d, f, d);
+                        }
+                        compared++;
+                        if (problem != null) {
+                            failures.add(cls.getSimpleName() + (variant == null ? "" : " " + variant) + " set " + s
+                                    + "." + out.getPortId() + ": " + problem);
+                        }
+                    }
                 }
             }
         }
-        assertTrue(helper, "compared something", compared > 100);
+        assertTrue(helper, "compared something", compared > 1000);
         if (!failures.isEmpty()) {
             helper.fail(failures.size() + " of " + compared + " differ, first: "
                     + String.join("\n", failures.subList(0, Math.min(6, failures.size()))));
@@ -385,6 +471,84 @@ public final class DoubleVectorGameTest {
         return out;
     }
 
+    /** The default, then each value of each option on its own — Round's modes, Swizzle's masks, Flatten's axes, Concat's count. */
+    private static List<Map.Entry<String, Object>> variants(Class<? extends Node> cls) {
+        List<Map.Entry<String, Object>> out = new ArrayList<>();
+        out.add(null);
+        NodeModel node = addNode(newGraph(), cls);
+        Node user = node instanceof ICustomNodeModel custom ? custom.getNode() : null;
+        for (NodeOption o : node.getNodeOptions()) {
+            if (o.id.equals(VectorPrecision.OPTION)) continue;
+            Class<?> type = o.portModel.getDataTypeHandle().resolve() instanceof Class<?> c ? c : Object.class;
+            List<String> choices = user instanceof INodeDescription d ? d.optionChoices(o.id) : List.of();
+            List<Object> values = new ArrayList<>();
+            if (type.isEnum()) {
+                values.addAll(List.of(type.getEnumConstants()));
+            } else if (!choices.isEmpty()) {
+                values.addAll(choices);
+            } else if (type == Integer.class || type == int.class) {
+                for (int i = 0; i <= 4; i++) values.add(i);
+            } else if (type == Boolean.class || type == boolean.class) {
+                values.add(false);
+                values.add(true);
+            } else if (type == String.class) {
+                values.addAll(List.of("zyx", "xxyy", "wzyx", "x", "yw"));
+            }
+            for (Object v : values) out.add(Map.entry(o.id, v));
+        }
+        return out;
+    }
+
+    /**
+     * The same inputs on both nodes, as floats on one and as doubles on the other; false when the node takes
+     * no vector. The set picks the shape, so the edge branches run too: random, zero vectors, every vector
+     * equal, parallel, opposite, and zero or tiny numbers.
+     */
+    private static boolean fillInputs(NodeModel nf, NodeModel nd, int set, Random rnd) {
+        int mode = set % 6;
+        float[] first = null;
+        boolean anyVector = false;
+        for (PortModel in : nf.getInputsByDisplayOrder()) {
+            String id = in.getPortId();
+            if (id.startsWith(NodeOption.PORT_ID_PREFIX)) continue;
+            TypeHandle h = in.getDataTypeHandle();
+            if (h.equals(TypeHandles.EXECUTION_FLOW) || nf.getInputConstantsById().get(id) == null) continue;
+            if (KGTypeHandles.isVector(h)) {
+                int width = h.equals(KGTypeHandles.VECTOR) ? 2 + rnd.nextInt(3)
+                        : h.equals(KGTypeHandles.VEC2) ? 2 : h.equals(KGTypeHandles.VEC4) ? 4 : 3;
+                float[] v = new float[width];
+                for (int i = 0; i < width; i++) {
+                    float r = (rnd.nextFloat() * 2f - 1f) * 20f;
+                    boolean shaped = first != null && i < first.length;
+                    v[i] = switch (mode) {
+                        case 1 -> 0f;
+                        case 2 -> shaped ? first[i] : r;
+                        case 3 -> shaped ? first[i] * 2.5f : r;
+                        case 4 -> shaped ? -first[i] : r;
+                        default -> r;
+                    };
+                }
+                if (first == null) first = v.clone();
+                setInputConstant(nf, id, Vectors.carrier(v));
+                double[] d = new double[width];
+                for (int i = 0; i < width; i++) d[i] = v[i];
+                setInputConstant(nd, id, Vectors.carrierD(d));
+                anyVector = true;
+            } else if (h.resolve() == Float.class) {
+                float f = mode == 5 ? (rnd.nextBoolean() ? 0f : 1e-7f) : rnd.nextFloat() * 2f;
+                setInputConstant(nf, id, f);
+                PortModel dIn = nd.getInputsById().get(id);
+                boolean doublePin = dIn != null && dIn.getDataTypeHandle().resolve() == Double.class;
+                setInputConstant(nd, id, doublePin ? (Object) (double) f : f);
+            } else if (h.resolve() == Integer.class) {
+                int i = rnd.nextInt(4);
+                setInputConstant(nf, id, i);
+                setInputConstant(nd, id, i);
+            }
+        }
+        return anyVector;
+    }
+
     /** Nodes whose vector and number outputs are float pins and stay float whatever arrives. */
     private static boolean fixedFloatOutputs(Class<? extends Node> cls) {
         return cls == VectorNodes.Cross.class || cls == VectorNodes.YawBetween.class
@@ -417,7 +581,16 @@ public final class DoubleVectorGameTest {
         return f == null ? (d == null ? null : "expected null, got " + d) : "unexpected output " + f;
     }
 
+    /** Null when {@code d} is a Double no further from {@code truth} than {@code f}, else what is wrong. */
+    private static String noFurtherFrom(double truth, Object f, Object d) {
+        if (!(f instanceof Float ff) || !(d instanceof Double dd)) return "expected a Float and a Double, got " + f + ", " + d;
+        return Math.abs(dd - truth) <= Math.abs(ff - truth) ? null
+                : "expected no further from " + truth + " than " + ff + ", got " + dd;
+    }
+
     private static boolean near(float f, double d) {
+        if (Float.isNaN(f) || Double.isNaN(d)) return Float.isNaN(f) && Double.isNaN(d);
+        if (Float.isInfinite(f) || Double.isInfinite(d)) return f == d;
         return Math.abs(f - d) <= 1e-3 * Math.max(1d, Math.abs(d));
     }
 

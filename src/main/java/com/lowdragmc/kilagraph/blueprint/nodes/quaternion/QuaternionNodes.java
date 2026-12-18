@@ -10,6 +10,7 @@ import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import org.joml.Quaternionf;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
@@ -167,7 +168,14 @@ public final class QuaternionNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                // a double vector may be a far position: rotate it in double (the rotation itself stays float)
+                double[] d = Vectors.componentsD(in);
+                ctx.setOutput("out", (Object) unit(ctx, "q").transform(new Vector3d(at(d, 0), at(d, 1), at(d, 2))));
+                return;
+            }
+            float[] v = components(in);
             Vector3f target = new Vector3f(at(v, 0), at(v, 1), at(v, 2));
             ctx.setOutput("out", (Object) unit(ctx, "q").transform(target));
         }

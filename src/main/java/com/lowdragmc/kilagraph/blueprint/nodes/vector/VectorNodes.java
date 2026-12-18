@@ -11,6 +11,7 @@ import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2d;
 import org.joml.Vector2f;
 import org.joml.Vector3d;
@@ -19,6 +20,7 @@ import org.joml.Vector4d;
 import org.joml.Vector4f;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import static com.lowdragmc.kilagraph.blueprint.nodes.vector.VectorPorts.anyDouble;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.at;
@@ -224,7 +226,7 @@ public final class VectorNodes {
         public void evaluate(EvalContext ctx) {
             Object in = ctx.getInputRaw("in");
             if (Vectors.isDouble(in)) {
-                double k = ctx.getFloat("scale", 1f);
+                double k = ctx.getDouble("scale", 1d);
                 mapDouble(ctx, in, v -> v * k);
                 return;
             }
@@ -343,7 +345,10 @@ public final class VectorNodes {
         @Override
         public void evaluate(EvalContext ctx) {
             float k = Math.min(1f, Math.max(0f, ctx.getFloat("t", 0f)));
-            zip(ctx, (x, y) -> x + (y - x) * k, (x, y) -> x + (y - x) * k);
+            zip(ctx, (x, y) -> x + (y - x) * k, () -> {
+                double kd = Math.min(1d, Math.max(0d, ctx.getDouble("t", 0d)));
+                return (x, y) -> x + (y - x) * kd;
+            });
         }
     }
 
@@ -480,15 +485,30 @@ public final class VectorNodes {
 
     /** As {@link #zip(EvalContext, Zip)}, but through {@code opD} in double when either operand is double. */
     public static void zip(EvalContext ctx, Zip op, ZipD opD) {
+        zip(ctx, op, opD, null);
+    }
+
+    /**
+     * As {@link #zip(EvalContext, Zip, ZipD)}, the double op made only when an operand is double — for a node
+     * whose op holds a scalar input read up front as a float, which the double op reads again as a double. A
+     * second read of an input is memoised: nothing upstream runs twice, and the float path reads as before.
+     */
+    public static void zip(EvalContext ctx, Zip op, Supplier<ZipD> opD) {
+        zip(ctx, op, null, opD);
+    }
+
+    /** One of {@code direct} / {@code lazy}: the eager overload must not allocate a supplier per run. */
+    private static void zip(EvalContext ctx, Zip op, @Nullable ZipD direct, @Nullable Supplier<ZipD> lazy) {
         Object a = ctx.getInputRaw("a");
         Object b = ctx.getInputRaw("b");
         if (anyDouble(a, b)) {
+            ZipD d = direct != null ? direct : lazy.get();
             double[] p = componentsD(a);
             double[] q = componentsD(b);
             int width = Math.max(p.length, q.length);
             double[] out = new double[width];
             for (int i = 0; i < width; i++) {
-                out[i] = opD.apply(at(p, i), at(q, i));
+                out[i] = d.apply(at(p, i), at(q, i));
             }
             ctx.setOutput("out", carrierD(out));
             return;
@@ -515,6 +535,17 @@ public final class VectorNodes {
         Object in = ctx.getInputRaw("in");
         if (Vectors.isDouble(in)) {
             mapDouble(ctx, in, opD);
+            return;
+        }
+        mapFloat(ctx, components(in), op);
+    }
+
+    /** As {@link #map(EvalContext, Unary, UnaryD)}, the double op made only when the input is double — see
+     *  {@link #zip(EvalContext, Zip, Supplier)}. */
+    public static void map(EvalContext ctx, Unary op, Supplier<UnaryD> opD) {
+        Object in = ctx.getInputRaw("in");
+        if (Vectors.isDouble(in)) {
+            mapDouble(ctx, in, opD.get());
             return;
         }
         mapFloat(ctx, components(in), op);

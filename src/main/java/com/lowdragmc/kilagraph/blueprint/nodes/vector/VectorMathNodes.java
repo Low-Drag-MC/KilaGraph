@@ -150,7 +150,12 @@ public final class VectorMathNodes {
             float hi = ctx.getFloat("max", 1f);
             // max(lo, min(hi, v)), so an inverted range answers lo — the same resolution math_clamp
             // reaches, rather than the two nodes disagreeing about a nonsense input.
-            map(ctx, v -> Math.max(lo, Math.min(hi, v)), v -> Math.max(lo, Math.min(hi, v)));
+            map(ctx, v -> Math.max(lo, Math.min(hi, v)), () -> {
+                // the bounds of a far position are far too: read them again whole
+                double loD = ctx.getDouble("min", 0d);
+                double hiD = ctx.getDouble("max", 1d);
+                return v -> Math.max(loD, Math.min(hiD, v));
+            });
         }
     }
 
@@ -168,7 +173,11 @@ public final class VectorMathNodes {
         public void evaluate(EvalContext ctx) {
             float lo = ctx.getFloat("min", 0f);
             float hi = ctx.getFloat("max", 1f);
-            map(ctx, v -> WrapNode.wrap(v, lo, hi), v -> WrapNode.wrap(v, lo, hi));
+            map(ctx, v -> WrapNode.wrap(v, lo, hi), () -> {
+                double loD = ctx.getDouble("min", 0d);
+                double hiD = ctx.getDouble("max", 1d);
+                return v -> WrapNode.wrap(v, loD, hiD);
+            });
         }
     }
 
