@@ -42,6 +42,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.joml.Quaternionf;
 import org.joml.Vector2d;
 import org.joml.Vector2f;
 import org.joml.Vector3d;
@@ -174,6 +175,10 @@ public final class DoubleVectorGameTest {
                         "epsilon", 0.2499999999));
         assertEq(helper, "a far position rotated by the identity", new Vector3d(FAR_X, 64.25, FAR_Z),
                 far(QuaternionNodes.RotateVector.class, "in", new Vector3d(FAR_X, 64.25, FAR_Z)));
+        // half a turn about y is exact in float too (0, 1, 0, 0): only the double path keeps the fractions
+        assertEq(helper, "a far position turned half about y", new Vector3d(-FAR_X, 64.25, -FAR_Z),
+                far(QuaternionNodes.RotateVector.class, "q", new Quaternionf(0f, 1f, 0f, 0f),
+                        "in", new Vector3d(FAR_X, 64.25, FAR_Z)));
         helper.succeed();
     }
 
@@ -465,7 +470,11 @@ public final class DoubleVectorGameTest {
     private static List<Class<? extends Node>> vectorNodes() {
         List<Class<? extends Node>> out = new ArrayList<>();
         for (Class<? extends Node> cls : BlueprintGraph.NODE_REGISTRY.getNodeClasses()) {
-            if (cls.getName().startsWith("com.lowdragmc.kilagraph.blueprint.nodes.vector.")) out.add(cls);
+            // the quaternion nodes too: Rotate Vector has a double path, and the rest must read a double vector
+            if (cls.getName().startsWith("com.lowdragmc.kilagraph.blueprint.nodes.vector.")
+                    || cls.getName().startsWith("com.lowdragmc.kilagraph.blueprint.nodes.quaternion.")) {
+                out.add(cls);
+            }
         }
         out.sort(Comparator.comparing(Class::getName));
         return out;
@@ -544,6 +553,12 @@ public final class DoubleVectorGameTest {
                 int i = rnd.nextInt(4);
                 setInputConstant(nf, id, i);
                 setInputConstant(nd, id, i);
+            } else if (h.equals(KGTypeHandles.QUAT)) {
+                // the same rotation on both: a quaternion stays float either way
+                Quaternionf q = new Quaternionf().rotateXYZ(rnd.nextFloat() * 6f - 3f, rnd.nextFloat() * 6f - 3f,
+                        rnd.nextFloat() * 6f - 3f);
+                setInputConstant(nf, id, new Quaternionf(q));
+                setInputConstant(nd, id, new Quaternionf(q));
             }
         }
         return anyVector;
@@ -577,6 +592,11 @@ public final class DoubleVectorGameTest {
                 if (!near(a[i], b[i])) return "expected ~" + f + ", got " + d;
             }
             return null;
+        }
+        if (f instanceof Quaternionf q) {
+            if (!(d instanceof Quaternionf p)) return "a quaternion should stay a Quaternionf, got " + d;
+            return near(q.x, p.x) && near(q.y, p.y) && near(q.z, p.z) && near(q.w, p.w) ? null
+                    : "expected ~" + q + ", got " + p;
         }
         return f == null ? (d == null ? null : "expected null, got " + d) : "unexpected output " + f;
     }

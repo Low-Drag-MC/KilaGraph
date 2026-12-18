@@ -63,7 +63,8 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
  * fragment emission and once into the vertex position. Each stored case is rebuilt from its stored
  * node id, options and port — new options and nodes are not in it — and its vertex and fragment GLSL,
  * the program manifest (the uniforms the runtime binds) and stage errors must come out byte for byte as
- * they did.</p>
+ * they did. Each node's pins under each combination are kept too, so a pin added to an old node fails even
+ * where the old outputs' GLSL is unchanged.</p>
  */
 @GameTestHolder(Kilagraph.MODID)
 public final class ShaderGoldenGameTest {
@@ -126,6 +127,20 @@ public final class ShaderGoldenGameTest {
         if (!compiledNodes.containsAll(List.of("rt_position", "rt_transform", "rt_camera", "rt_globals_ubo"))) {
             failures.add("the position and camera nodes are missing from " + file + ": " + compiledNodes);
         }
+        // every pin of every node, in order: an output added to an old node shows up here even when the GLSL of
+        // the old outputs does not change
+        ListTag pins = golden.getList("ports", Tag.TAG_COMPOUND);
+        for (int i = 0; i < pins.size(); i++) {
+            CompoundTag p = pins.getCompound(i);
+            Class<? extends Node> cls = byId.get(p.getString("node"));
+            if (cls == null) continue;
+            String actual = ports(cls, p.getCompound("options"));
+            if (!p.getString("ports").equals(actual)) {
+                failures.add(p.getString("node") + " " + p.getCompound("options") + ": pins were\n"
+                        + p.getString("ports") + "now\n" + actual);
+            }
+        }
+        if (pins.size() < 100) failures.add("only " + pins.size() + " pin lists in " + file);
         LOGGER.info("[KGGolden] shader: {} cases, {} compiled over {} nodes", cases.size(), compiled, compiledNodes.size());
         report(helper, failures, cases.size() + " cases");
     }
@@ -134,9 +149,15 @@ public final class ShaderGoldenGameTest {
 
     private static CompoundTag capture(List<String> problems) {
         ListTag cases = new ListTag();
+        ListTag pins = new ListTag();
         for (var entry : nodesById().entrySet()) {
             Class<? extends Node> cls = entry.getValue();
             for (CompoundTag options : optionCombinations(cls)) {
+                CompoundTag p = new CompoundTag();
+                p.putString("node", entry.getKey());
+                p.put("options", options);
+                p.putString("ports", ports(cls, options));
+                pins.add(p);
                 for (String port : outputPorts(cls, options)) {
                     for (String target : List.of(FRAGMENT, VERTEX)) {
                         CompoundTag result = compileCase(cls, options, port, target);
@@ -158,7 +179,23 @@ public final class ShaderGoldenGameTest {
         }
         CompoundTag root = new CompoundTag();
         root.put("cases", cases);
+        root.put("ports", pins);
         return root;
+    }
+
+    /** The node's pins but its options', in display order, each with its type. */
+    private static String ports(Class<? extends Node> cls, CompoundTag options) {
+        NodeModel model = addNode(new RenderTypeGraph(), cls);
+        applyOptions(model, options);
+        StringBuilder sb = new StringBuilder();
+        for (PortModel p : model.getInputsByDisplayOrder()) {
+            if (p.getPortId().startsWith(NodeOption.PORT_ID_PREFIX)) continue;
+            sb.append("in ").append(p.getPortId()).append(' ').append(p.getDataTypeHandle().getIdentification()).append('\n');
+        }
+        for (PortModel p : model.getOutputsByDisplayOrder()) {
+            sb.append("out ").append(p.getPortId()).append(' ').append(p.getDataTypeHandle().getIdentification()).append('\n');
+        }
+        return sb.toString();
     }
 
     /** Every combination of the node's choice and boolean options; other options keep their default. */
