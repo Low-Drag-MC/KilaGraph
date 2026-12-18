@@ -1659,6 +1659,12 @@ public class ShaderGraphCompiler {
                 || from == GlslType.MAT4 || target == GlslType.MAT4) {
             return new ShaderExpr(code, target); // not convertible; keep code, retag
         }
+        // An integer block (kg_CameraBlockPosInt) read as a number: through vec3, then as any vec3 converts.
+        if (from == GlslType.IVEC3) {
+            from = GlslType.VEC3;
+            code = "vec3(" + code + ")";
+            if (target == GlslType.VEC3) return new ShaderExpr(code, target);
+        }
         // Normalise int/bool to float for arithmetic targets.
         if ((from == GlslType.INT || from == GlslType.BOOL) && target.isFloatVector()) {
             from = GlslType.FLOAT;
