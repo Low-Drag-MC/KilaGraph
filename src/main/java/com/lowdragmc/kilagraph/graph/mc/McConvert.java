@@ -26,8 +26,10 @@ import org.joml.Vector3f;
  * {@code Vec3} is double, and a float holds a position only to the nearest block past 8.4 million
  * blocks out. So a node that hands out a position answers {@code Vector3d} or {@code Vector3f} by its
  * {@code precision} option — double for a node placed today ({@link #startAtDouble}), float for one
- * saved before the option existed — and a node that takes a position reads it whole whichever arrives,
- * via {@code getInput(id, Vector3d.class, null)} and {@link #toVec3(Vector3d)}.
+ * saved before the option existed — and a node that takes a position declares a {@code Vector3d} pin, so
+ * a far position typed in stays whole, and reads it whole whichever arrives on the wire, via
+ * {@code getInput(id, Vector3d.class, null)} and {@link #toVec3(Vector3d)}. A float constant in a graph
+ * saved before the pin was double widens exactly on load ({@code KGGraphModel.adaptConstantValue}).
  *
  * <p>There is no {@code Vec3i} pin type either, for the same reason plus a better one: {@code BlockPos}
  * already <em>is</em> the graph's integer triple and has a picker and a codec. A bare {@code Vec3i}

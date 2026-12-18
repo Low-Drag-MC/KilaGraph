@@ -448,6 +448,43 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
+    /** A far position typed into a Minecraft node's position input stays whole, through a save too. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void aFarPositionTypedIntoAMinecraftNodeStaysWhole(GameTestHelper helper) {
+        var provider = Platform.getFrozenRegistry();
+        // a float holds neither: x would round to 20000002 and z to -20000000
+        Vector3d far = new Vector3d(20_000_001.5, 64.75, -20_000_000.5);
+        BlueprintGraph g = newGraph();
+        List<NodeModel> placed = new ArrayList<>();
+        for (var entry : VectorGoldenGameTest.DOUBLE_SINCE.entrySet()) {
+            NodeModel node = addRegisteredNode(g, entry.getKey());
+            for (String port : entry.getValue()) {
+                assertEq(helper, entry.getKey().getSimpleName() + "." + port, KGTypeHandles.VEC3D,
+                        node.getInputsById().get(port).getDataTypeHandle());
+                setInputConstant(node, port, new Vector3d(far));
+            }
+            placed.add(node);
+        }
+
+        BlueprintGraph loaded = newGraph();
+        loaded.graphModel.deserializeNBT(provider, g.graphModel.serializeNBT(provider));
+        NodeModel fromVector = null;
+        for (NodeModel node : placed) {
+            var reloaded = (NodeModel) loaded.graphModel.getModel(node.getUid());
+            Class<?> type = ((ICustomNodeModel) reloaded).getNode().getClass();
+            for (String port : VectorGoldenGameTest.DOUBLE_SINCE.get(type)) {
+                assertEq(helper, type.getSimpleName() + "." + port + " after a save", far,
+                        reloaded.getInputConstantsById().get(port).getValue());
+            }
+            if (type == BlockPosNodes.FromVector.class) fromVector = reloaded;
+        }
+        assertTrue(helper, "the block position node was placed", fromVector != null);
+        assertEq(helper, "the block holding it", new BlockPos(20_000_001, 64, -20_000_001),
+                evaluate(loaded, fromVector.getOutputsById().get("out")));
+        helper.succeed();
+    }
+
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
     public static void coerceConvertsBetweenPrecisionsAtTheSameWidthOnly(GameTestHelper helper) {

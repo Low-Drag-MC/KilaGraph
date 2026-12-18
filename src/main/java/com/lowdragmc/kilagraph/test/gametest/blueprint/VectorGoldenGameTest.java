@@ -14,6 +14,7 @@ import com.lowdragmc.kilagraph.blueprint.nodes.mc.world.RaycastEntityNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.mc.world.WorldQueryNodes;
 import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
 import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.kilagraph.graph.util.INodeDescription;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
@@ -43,6 +44,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Quaternionf;
 import org.joml.Vector2f;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.slf4j.Logger;
@@ -55,6 +57,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.UUID;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -131,7 +134,7 @@ public final class VectorGoldenGameTest {
     /**
      * The Minecraft nodes whose position pin became a definition of its own: a graph saved before must
      * come back with the same pins in the same order and type, its wires and constants intact, and the
-     * new precision option reading float.
+     * new precision option reading float — save the position inputs, now double ({@link #DOUBLE_SINCE}).
      */
     @GameTest(template = "empty", timeoutTicks = 400)
     @PrefixGameTestTemplate(false)
@@ -157,6 +160,14 @@ public final class VectorGoldenGameTest {
         for (String key : expected.getAllKeys()) {
             Tag want = expected.get(key);
             Tag got = actual.get(key);
+            if (want instanceof CompoundTag w && got instanceof CompoundTag a && w.contains("ports")
+                    && g.graphModel.getModel(UUID.fromString(key.substring(0, key.indexOf(' ')))) instanceof NodeModel node
+                    && node instanceof ICustomNodeModel custom
+                    && DOUBLE_SINCE.get(custom.getNode().getClass()) instanceof List<String> ports) {
+                a = a.copy();
+                want = widened(w, a, node, ports, provider, key, failures);
+                got = a;
+            }
             if (want instanceof CompoundTag w && got instanceof CompoundTag a && w.contains("options")) {
                 got = withoutAddedOptions(w, a, key, failures);
             }
@@ -171,6 +182,60 @@ public final class VectorGoldenGameTest {
                 expected.getAllKeys().size() - 2, expected.getList("wires", Tag.TAG_STRING).size(),
                 expected.getCompound("variables").size());
         report(helper, failures, expected.getAllKeys().size() + " entries");
+    }
+
+    /**
+     * The Minecraft nodes' position inputs, double pins since v21.1.0.19 (doc 91 §14.7) so that a far
+     * position typed in stays whole. Their nodes already read them as {@code Vector3d}.
+     */
+    static final Map<Class<? extends Node>, List<String>> DOUBLE_SINCE = Map.of(
+            NearestEntityNode.class, List.of("center"),
+            EntityActionNodes.TeleportEntity.class, List.of("pos"),
+            DamageSourceNodes.Make.class, List.of("position"),
+            AabbNodes.FromCorners.class, List.of("a", "b"),
+            AabbNodes.Around.class, List.of("center"),
+            AabbNodes.Contains.class, List.of("point"),
+            BlockPosNodes.FromVector.class, List.of("in"),
+            RaycastEntityNode.class, List.of("from", "to"),
+            WorldQueryNodes.RaycastBlock.class, List.of("from", "to"));
+
+    /**
+     * What a saved node with {@link #DOUBLE_SINCE} inputs should load as: those pins at VEC3D, each saved
+     * float constant now the {@code Vector3d} of exactly its value. Checked here, then taken out of both
+     * sides ({@code actual} in place) so the rest of the node is compared as saved.
+     */
+    private static CompoundTag widened(CompoundTag expected, CompoundTag actual, NodeModel node, List<String> ports,
+                                       HolderLookup.Provider provider, String key, List<String> failures) {
+        String vec3 = KGTypeHandles.VEC3.getIdentification();
+        String vec3d = KGTypeHandles.VEC3D.getIdentification();
+        CompoundTag out = expected.copy();
+        ListTag pins = new ListTag();
+        for (Tag pin : expected.getList("ports", Tag.TAG_STRING)) {
+            String text = pin.getAsString();
+            for (String port : ports) {
+                if (text.equals("in " + port + " " + vec3)) text = "in " + port + " " + vec3d;
+            }
+            pins.add(StringTag.valueOf(text));
+        }
+        out.put("ports", pins);
+        CompoundTag savedConstants = out.getCompound("constants");
+        CompoundTag loadedConstants = actual.getCompound("constants");
+        for (String port : ports) {
+            if (!savedConstants.contains(port)) continue;
+            Constant saved = TypeConstant.deserializeConstant(savedConstants.getCompound(port), provider);
+            PortModel pin = node.getInputsById().get(port);
+            Constant loaded = pin == null ? null : node.getInputConstantsById().get(pin.getUniqueName());
+            Object was = saved == null ? null : saved.getValue();
+            Object now = loaded == null ? null : loaded.getValue();
+            if (!(was instanceof Vector3f) || !(now instanceof Vector3d) || !now.equals(Vectors.convert(was, Vector3d.class))
+                    || !KGTypeHandles.VEC3D.equals(loaded.getTypeHandle())) {
+                failures.add(key + ": " + port + " saved as " + was + " loaded as " + now + " ("
+                        + (loaded == null ? null : loaded.getTypeHandle().getIdentification()) + ")");
+            }
+            savedConstants.remove(port);
+            loadedConstants.remove(port);
+        }
+        return out;
     }
 
     /**

@@ -13,7 +13,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
 
 /**
  * The closest living (or, with {@code livingOnly} off, any) entity within a sphere of {@code radius} around
@@ -27,7 +26,7 @@ public class NearestEntityNode extends AnnotatedNode {
     }
 
     @InputPort public Level level;
-    @InputPort public Vector3f center;
+    @InputPort public Vector3d center;
     @InputPort public double radius = 8.0;
     @InputPort public Entity exclude;
     @InputPort public boolean livingOnly = true;

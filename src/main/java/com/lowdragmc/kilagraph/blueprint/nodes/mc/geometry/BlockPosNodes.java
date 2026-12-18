@@ -204,7 +204,7 @@ public final class BlockPosNodes {
             return Component.translatable("kg.node.mc_block_pos_from_vector.tooltip");
         }
 
-        @InputPort public Vector3f in;
+        @InputPort public Vector3d in;
         @OutputPort public BlockPos out;
 
         @Override

@@ -32,7 +32,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
 
 /**
  * Read-only questions about the world.
@@ -214,8 +213,8 @@ public final class WorldQueryNodes {
 
         @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
         @InputPort public Level level;
-        @InputPort public Vector3f from;
-        @InputPort public Vector3f to;
+        @InputPort public Vector3d from;
+        @InputPort public Vector3d to;
         @OutputPort public boolean hit;
         @OutputPort public BlockPos pos;
         @OutputPort public Direction face;

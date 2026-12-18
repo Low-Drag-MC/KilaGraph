@@ -129,7 +129,7 @@ public final class EntityActionNodes {
         @ExecOutputPort public ExecutionFlow next;
 
         @InputPort public Entity entity;
-        @InputPort public Vector3f pos;
+        @InputPort public Vector3d pos;
         @OutputPort public boolean ok;
 
         @Override

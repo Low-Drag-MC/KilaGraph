@@ -19,7 +19,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
 
 import java.util.List;
 
@@ -49,8 +48,8 @@ public class RaycastEntityNode extends AnnotatedNode implements INewNodeDefaults
 
     @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
     @InputPort public Level level;
-    @InputPort public Vector3f from;
-    @InputPort public Vector3f to;
+    @InputPort public Vector3d from;
+    @InputPort public Vector3d to;
     @InputPort public Entity ignore;
     @OutputPort public boolean hit;
     @OutputPort public Entity entity;

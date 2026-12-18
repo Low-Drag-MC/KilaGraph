@@ -25,7 +25,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
 
 import java.util.List;
 
@@ -125,7 +124,7 @@ public final class DamageSourceNodes {
         @InputPort public ResourceLocation type = ResourceLocation.withDefaultNamespace("generic");
         @InputPort public Entity entity;
         @InputPort public Entity directEntity;
-        @InputPort public Vector3f position;
+        @InputPort public Vector3d position;
         @InputPort public boolean usePosition = false;
         @OutputPort public DamageSource source;
         @OutputPort public boolean ok;

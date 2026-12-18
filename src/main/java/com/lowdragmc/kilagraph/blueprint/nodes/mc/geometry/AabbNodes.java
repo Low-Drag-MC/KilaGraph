@@ -17,7 +17,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.AABB;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
 
 import java.util.List;
 
@@ -138,8 +137,8 @@ public final class AabbNodes {
             return Component.translatable("kg.node.mc_aabb_from_corners.tooltip");
         }
 
-        @InputPort public Vector3f a;
-        @InputPort public Vector3f b;
+        @InputPort public Vector3d a;
+        @InputPort public Vector3d b;
         @OutputPort public AABB out;
 
         @Override
@@ -181,7 +180,7 @@ public final class AabbNodes {
             return Component.translatable("kg.node.mc_aabb_around.tooltip");
         }
 
-        @InputPort public Vector3f center;
+        @InputPort public Vector3d center;
         @InputPort public float size = 1f;
         @OutputPort public AABB out;
 
@@ -283,7 +282,7 @@ public final class AabbNodes {
         }
 
         @InputPort public AABB box;
-        @InputPort public Vector3f point;
+        @InputPort public Vector3d point;
         @OutputPort public boolean out;
 
         @Override
