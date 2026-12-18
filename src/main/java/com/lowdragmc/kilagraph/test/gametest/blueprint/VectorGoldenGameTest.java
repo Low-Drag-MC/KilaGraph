@@ -4,6 +4,7 @@ import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
 import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.util.INodeDescription;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
@@ -39,6 +40,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -115,11 +117,38 @@ public final class VectorGoldenGameTest {
         CompoundTag expected = golden.getCompound("expected");
         List<String> failures = new ArrayList<>();
         for (String key : expected.getAllKeys()) {
-            if (!expected.get(key).equals(actual.get(key))) {
-                failures.add(key + ": expected " + expected.get(key) + ", got " + actual.get(key));
+            Tag want = expected.get(key);
+            Tag got = actual.get(key);
+            if (want instanceof CompoundTag w && got instanceof CompoundTag a && w.contains("options")) {
+                got = withoutAddedOptions(w, a, key, failures);
+            }
+            if (!want.equals(got)) {
+                failures.add(key + ": expected " + want + ", got " + got);
             }
         }
         report(helper, failures, expected.getAllKeys().size() + " entries");
+    }
+
+    /**
+     * {@code actual} with the options added since v21.1.0.19 taken out, once each is checked to have
+     * loaded as {@link #ADDED_OPTIONS} says. Anything else extra stays in and fails the comparison.
+     */
+    private static CompoundTag withoutAddedOptions(CompoundTag expected, CompoundTag actual, String key,
+                                                   List<String> failures) {
+        CompoundTag options = actual.getCompound("options").copy();
+        CompoundTag before = expected.getCompound("options");
+        for (var added : ADDED_OPTIONS.entrySet()) {
+            String id = added.getKey();
+            if (before.contains(id) || !options.contains(id)) continue;
+            if (!encode(added.getValue()).equals(options.getCompound(id))) {
+                failures.add(key + ": option " + id + " loaded as " + options.getCompound(id)
+                        + ", expected " + encode(added.getValue()));
+            }
+            options.remove(id);
+        }
+        CompoundTag out = actual.copy();
+        out.put("options", options);
+        return out;
     }
 
     // ---- capture
@@ -164,9 +193,24 @@ public final class VectorGoldenGameTest {
         }
         BlueprintGraph g = newGraph();
         NodeModel node = addNode(g, cls);
+        // As the node was in v21.1.0.19: an option added since then holds the value a graph saved
+        // before it reads back — which graphSavedByV21_1_0_19Loads checks is what a load gives.
+        for (var added : ADDED_OPTIONS.entrySet()) {
+            if (hasOption(node, added.getKey())) setOption(node, added.getKey(), added.getValue());
+        }
         applyOptions(node, c.getCompound("options"));
         applyInputs(node, c.getCompound("inputs"));
         return outputs(g, node);
+    }
+
+    /** Options added after v21.1.0.19, and what a graph saved before one existed reads it back as. */
+    private static final Map<String, Object> ADDED_OPTIONS = Map.of(VectorPrecision.OPTION, VectorPrecision.FLOAT);
+
+    private static boolean hasOption(NodeModel node, String id) {
+        for (NodeOption o : node.getNodeOptions()) {
+            if (o.id.equals(id)) return true;
+        }
+        return false;
     }
 
     private static CompoundTag captureGraph(HolderLookup.Provider provider) {

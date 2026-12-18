@@ -22,6 +22,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
@@ -159,6 +160,9 @@ public final class InfoNodeGameTest {
      * type, so they came out as {@code Vec3} — a pin the graph cannot carry, which rendered as a dead end
      * and had to be swapped out member by member. A declared output port cannot get this wrong, and this
      * asserts it stays that way.</p>
+     *
+     * <p>Positions are placed at double (doc 91 §13): a world position past a few million blocks does not
+     * fit a float. Directions and velocities stay float.</p>
      */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
@@ -169,15 +173,18 @@ public final class InfoNodeGameTest {
                 EntityInfoBlocks.EyePosition.class,
                 EntityInfoBlocks.LookDirection.class,
                 EntityInfoBlocks.Velocity.class)) {
+            boolean position = EntityInfoBlocks.PositionBlock.class.isAssignableFrom(cls);
             var g = newGraph();
             var ctx = addNode(g, EntityInfoNode.class);
             setInputConstant(ctx, "target", pig);
             var block = addBlock(g, ctx, cls);
             var port = block.getOutputsById().get("value");
-            assertEq(helper, cls.getSimpleName() + " outputs VEC3", KGTypeHandles.VEC3, port.getDataTypeHandle());
+            assertEq(helper, cls.getSimpleName() + " output type", position ? KGTypeHandles.VEC3D : KGTypeHandles.VEC3,
+                    port.getDataTypeHandle());
 
             Object value = new GraphExecutor(g).evaluate(port, Object.class);
-            assertTrue(helper, cls.getSimpleName() + " is a JOML vector", value instanceof Vector3f);
+            assertTrue(helper, cls.getSimpleName() + " is a JOML vector of its pin's precision, got " + value,
+                    position ? value instanceof Vector3d : value instanceof Vector3f);
         }
         helper.succeed();
     }

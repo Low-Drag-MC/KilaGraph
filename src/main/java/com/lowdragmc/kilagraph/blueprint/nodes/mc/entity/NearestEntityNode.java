@@ -12,6 +12,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 /**
@@ -37,7 +38,8 @@ public class NearestEntityNode extends AnnotatedNode {
     @Override
     public void evaluate(EvalContext ctx) {
         Level l = ctx.getInput("level", Level.class, null);
-        Vector3f c = ctx.getInput("center", Vector3f.class, null);
+        // read whole: a double position arrives as it is, a float one widens exactly
+        Vector3d c = ctx.getInput("center", Vector3d.class, null);
         double r = ctx.getDouble("radius", 8.0);
         Entity skip = ctx.getInput("exclude", Entity.class, null);
         boolean living = ctx.getBool("livingOnly", true);

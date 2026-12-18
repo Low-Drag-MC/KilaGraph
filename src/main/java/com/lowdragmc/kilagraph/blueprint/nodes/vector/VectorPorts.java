@@ -1,6 +1,8 @@
 package com.lowdragmc.kilagraph.blueprint.nodes.vector;
 
+import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
 import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 
@@ -50,5 +52,30 @@ final class VectorPorts {
         in(ctx, "a");
         in(ctx, "b");
         ctx.addOutputPort("out", Float.class);
+    }
+
+    /**
+     * One scalar input per component and {@code out}, all at {@code precision} — the Make nodes.
+     *
+     * <p>At float these are the ports the Make nodes declared with {@code @InputPort float} before they
+     * had a precision: same ids, handles, defaults and labels, so a saved graph finds its constants and
+     * wires where it left them.</p>
+     */
+    static void make(IPortDefinitionContext ctx, VectorPrecision precision, String... components) {
+        for (String id : components) {
+            ctx.addInputPort(id, precision.scalar())
+                    .withDisplayName(AnnotatedNode.pinLabel(id))
+                    .withDefaultValue(precision.zero());
+        }
+        ctx.addOutputPort("out", precision.vector(components.length)).withDisplayName(AnnotatedNode.pinLabel("out"));
+    }
+
+    /** The precision a node's option names, read while its ports are being defined. */
+    static VectorPrecision precision(VectorPrecision value) {
+        return value == null ? VectorPrecision.FLOAT : value;
+    }
+
+    static boolean anyDouble(Object a, Object b) {
+        return Vectors.isDouble(a) || Vectors.isDouble(b);
     }
 }

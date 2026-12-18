@@ -70,6 +70,15 @@ public abstract class AnnotatedNode extends Node
         onDefineDynamicPorts(context);
     }
 
+    /**
+     * The label an annotated port with this id gets. For a port that moved into
+     * {@link #onDefineDynamicPorts} — to change type with an option, or to keep its place after one that
+     * did — so it reads as before.
+     */
+    public static Component pinLabel(String id) {
+        return NodeMetadata.pinLabel(id);
+    }
+
     /** Hook for nodes that need options the annotation scan can't express. Default: no-op. */
     protected void onDefineExtraOptions(IOptionDefinitionContext context) {}
 

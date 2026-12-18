@@ -56,6 +56,11 @@ public class BlueprintGraph extends Graph {
         // KilaGraph collections
         types.add(KGTypeHandles.LIST);
         types.add(KGTypeHandles.MAP);
+        // double vectors, for a variable or a constant holding a position in the world; the float
+        // ones arrive with the vector nodes, which default to float
+        types.add(KGTypeHandles.VEC2D);
+        types.add(KGTypeHandles.VEC3D);
+        types.add(KGTypeHandles.VEC4D);
         // Minecraft (LDLib2-provided)
         types.add(TypeHandles.DIRECTION);
         types.add(TypeHandles.BLOCK);

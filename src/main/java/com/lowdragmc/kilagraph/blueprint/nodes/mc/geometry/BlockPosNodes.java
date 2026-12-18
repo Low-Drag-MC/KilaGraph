@@ -2,13 +2,19 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.geometry;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
+import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
@@ -135,25 +141,49 @@ public final class BlockPosNodes {
      * {@code BlockPos} is a block, not a point, so "where is it" has two defensible answers. Entity
      * positions and ray endpoints want the centre; anything reconstructing a grid wants the corner.
      * Centre is the default because it is what {@code BlockPos.getCenter()} exists for.</p>
+     *
+     * <p>The vector is a position, at the node's precision (see {@link McConvert}).</p>
      */
     @NodeAttribute(name = "mc_block_pos_to_vector", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class ToVector extends AnnotatedNode {
+    public static class ToVector extends AnnotatedNode implements INewNodeDefaults {
         @Override
         protected Component getNodeTooltip() {
             return Component.translatable("kg.node.mc_block_pos_to_vector.tooltip");
         }
 
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
         @InputPort public BlockPos in = BlockPos.ZERO;
         // An input port rather than an option: the type is already a pin type, so a port gets the same
         // inline dropdown AND can be driven by a wire. An option is a no-connector port — it can
         // never be computed, so it is only right when the type is not one the graph carries.
         @InputPort public boolean center = true;
-        @OutputPort public Vector3f out;
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            McConvert.positionPort(ctx, this, "out");
+        }
+
+        @Override
+        public void applyNewNodeDefaults(NodeModel model) {
+            McConvert.startAtDouble(model);
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
             BlockPos p = pos(ctx, "in");
             boolean middle = ctx.getInput("center", Boolean.class, true);
+            if (ctx.getOption(VectorPrecision.OPTION, VectorPrecision.class, VectorPrecision.FLOAT)
+                    == VectorPrecision.DOUBLE) {
+                ctx.setOutput("out", (Object) (middle
+                        ? McConvert.toJomlD(p.getCenter())
+                        : new Vector3d(p.getX(), p.getY(), p.getZ())));
+                return;
+            }
             ctx.setOutput("out", (Object) (middle
                     ? McConvert.toJoml(p.getCenter())
                     : new Vector3f(p.getX(), p.getY(), p.getZ())));
@@ -179,7 +209,7 @@ public final class BlockPosNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            var v = McConvert.toVec3(ctx.getInput("in", Vector3f.class, null));
+            var v = McConvert.toVec3(ctx.getInput("in", Vector3d.class, null));
             ctx.setOutput("out", BlockPos.containing(v.x, v.y, v.z));
         }
     }

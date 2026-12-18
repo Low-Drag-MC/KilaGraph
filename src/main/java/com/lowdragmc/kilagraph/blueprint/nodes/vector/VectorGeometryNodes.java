@@ -14,9 +14,12 @@ import org.joml.Vector3f;
 
 import java.util.Arrays;
 
+import static com.lowdragmc.kilagraph.blueprint.nodes.vector.VectorPorts.anyDouble;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.at;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.carrier;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.carrierD;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.components;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.componentsD;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.dot;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.lengthSquared;
 
@@ -56,7 +59,12 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", lengthSquared(components(ctx.getInputRaw("in"))));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                ctx.setOutput("out", lengthSquared(componentsD(in)));
+                return;
+            }
+            ctx.setOutput("out", lengthSquared(components(in)));
         }
     }
 
@@ -70,8 +78,13 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", Vectors.distanceSquared(
-                    components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b"))));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                ctx.setOutput("out", Vectors.distanceSquared(componentsD(a), componentsD(b)));
+                return;
+            }
+            ctx.setOutput("out", Vectors.distanceSquared(components(a), components(b)));
         }
     }
 
@@ -93,7 +106,20 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                double length = Math.sqrt(lengthSquared(v));
+                if (length >= Vectors.EPSILON) {
+                    double lo = ctx.getFloat("min", 0f);
+                    double hi = ctx.getFloat("max", 1f);
+                    double k = Math.max(lo, Math.min(hi, length)) / length;
+                    for (int i = 0; i < v.length; i++) v[i] *= k;
+                }
+                ctx.setOutput("out", carrierD(v));
+                return;
+            }
+            float[] v = components(in);
             float length = (float) Math.sqrt(lengthSquared(v));
             // A zero vector has no direction to give the result, so no minimum can be honoured:
             // stretching it would have to invent one. Zero in, zero out.
@@ -124,8 +150,13 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", carrier(project(
-                    components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b")))));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                ctx.setOutput("out", carrierD(project(componentsD(a), componentsD(b))));
+                return;
+            }
+            ctx.setOutput("out", carrier(project(components(a), components(b))));
         }
     }
 
@@ -144,8 +175,17 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("a"));
-            float[] parallel = project(p, components(ctx.getInputRaw("b")));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                double[] p = componentsD(a);
+                double[] parallel = project(p, componentsD(b));
+                for (int i = 0; i < parallel.length; i++) parallel[i] = at(p, i) - parallel[i];
+                ctx.setOutput("out", carrierD(parallel));
+                return;
+            }
+            float[] p = components(a);
+            float[] parallel = project(p, components(b));
             // subtracted into the projection rather than into a third array: project() allocated it
             // for this node alone and nothing else can see it
             for (int i = 0; i < parallel.length; i++) parallel[i] = at(p, i) - parallel[i];
@@ -171,8 +211,21 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
-            float[] n = components(ctx.getInputRaw("normal"));
+            Object in = ctx.getInputRaw("in");
+            Object normal = ctx.getInputRaw("normal");
+            if (anyDouble(in, normal)) {
+                double[] v = componentsD(in);
+                double[] n = componentsD(normal);
+                int width = Math.max(v.length, n.length);
+                double nn = lengthSquared(n);
+                double[] out = new double[width];
+                double k = nn < Vectors.EPSILON * Vectors.EPSILON ? 0d : 2d * dot(v, n) / nn;
+                for (int i = 0; i < width; i++) out[i] = at(v, i) - k * at(n, i);
+                ctx.setOutput("out", carrierD(out));
+                return;
+            }
+            float[] v = components(in);
+            float[] n = components(normal);
             int width = Math.max(v.length, n.length);
             float nn = lengthSquared(n);
             float[] out = new float[width];
@@ -204,8 +257,18 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("a"));
-            float[] q = components(ctx.getInputRaw("b"));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                double[] p = componentsD(a);
+                double[] q = componentsD(b);
+                double denom = Math.sqrt(lengthSquared(p) * lengthSquared(q));
+                double cos = denom < Vectors.EPSILON ? 1d : Math.max(-1d, Math.min(1d, dot(p, q) / denom));
+                ctx.setOutput("out", Math.toDegrees(Math.acos(cos)));
+                return;
+            }
+            float[] p = components(a);
+            float[] q = components(b);
             double denom = Math.sqrt((double) lengthSquared(p) * lengthSquared(q));
             if (denom < Vectors.EPSILON) {
                 ctx.setOutput("out", 0f);
@@ -238,8 +301,14 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
-            float[] k = components(ctx.getInputRaw("axis"));
+            Object in = ctx.getInputRaw("in");
+            Object axis = ctx.getInputRaw("axis");
+            if (anyDouble(in, axis)) {
+                rotateDouble(ctx, componentsD(in), componentsD(axis));
+                return;
+            }
+            float[] v = components(in);
+            float[] k = components(axis);
             float vx = at(v, 0), vy = at(v, 1), vz = at(v, 2);
             double axisLength = Math.sqrt(at(k, 0) * at(k, 0) + at(k, 1) * at(k, 1) + at(k, 2) * at(k, 2));
             if (axisLength < Vectors.EPSILON) {
@@ -250,6 +319,27 @@ public final class VectorGeometryNodes {
             double theta = Math.toRadians(ctx.getFloat("angle", 0f));
             double cos = Math.cos(theta), sin = Math.sin(theta);
             // v cos + (k x v) sin + k (k.v)(1 - cos)
+            double cx = ky * vz - kz * vy;
+            double cy = kz * vx - kx * vz;
+            double cz = kx * vy - ky * vx;
+            double kv = (kx * vx + ky * vy + kz * vz) * (1d - cos);
+            ctx.setOutput("out", (Object) new Vector3f(
+                    (float) (vx * cos + cx * sin + kx * kv),
+                    (float) (vy * cos + cy * sin + ky * kv),
+                    (float) (vz * cos + cz * sin + kz * kv)));
+        }
+
+        /** The same rotation worked in double, answered on the same float pin. */
+        private static void rotateDouble(EvalContext ctx, double[] v, double[] k) {
+            double vx = at(v, 0), vy = at(v, 1), vz = at(v, 2);
+            double axisLength = Math.sqrt(at(k, 0) * at(k, 0) + at(k, 1) * at(k, 1) + at(k, 2) * at(k, 2));
+            if (axisLength < Vectors.EPSILON) {
+                ctx.setOutput("out", (Object) new Vector3f((float) vx, (float) vy, (float) vz));
+                return;
+            }
+            double kx = at(k, 0) / axisLength, ky = at(k, 1) / axisLength, kz = at(k, 2) / axisLength;
+            double theta = Math.toRadians(ctx.getFloat("angle", 0f));
+            double cos = Math.cos(theta), sin = Math.sin(theta);
             double cx = ky * vz - kz * vy;
             double cy = kz * vx - kx * vz;
             double cz = kx * vy - ky * vx;
@@ -297,7 +387,8 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            // read at full precision: a float widens exactly, so float inputs answer as they always did
+            double[] v = componentsD(ctx.getInputRaw("in"));
             double x = at(v, 0), y = at(v, 1), z = at(v, 2);
             double horizontal = Math.sqrt(x * x + z * z);
             // atan2(-x, z) is the same convention vector_yaw_between reads, and atan2(0, 0) is 0
@@ -326,8 +417,27 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("from"));
-            float[] q = components(ctx.getInputRaw("to"));
+            Object from = ctx.getInputRaw("from");
+            Object to = ctx.getInputRaw("to");
+            if (anyDouble(from, to)) {
+                double[] p = componentsD(from);
+                double[] q = componentsD(to);
+                int width = Math.max(p.length, q.length);
+                double[] delta = new double[width];
+                for (int i = 0; i < width; i++) delta[i] = at(q, i) - at(p, i);
+                double distance = Math.sqrt(lengthSquared(delta));
+                double step = ctx.getFloat("maxDelta", 1f);
+                if (distance < Vectors.EPSILON || distance <= step) {
+                    for (int i = 0; i < width; i++) delta[i] = at(q, i);
+                } else {
+                    double k = step / distance;
+                    for (int i = 0; i < width; i++) delta[i] = at(p, i) + delta[i] * k;
+                }
+                ctx.setOutput("out", carrierD(delta));
+                return;
+            }
+            float[] p = components(from);
+            float[] q = components(to);
             int width = Math.max(p.length, q.length);
             float[] delta = new float[width];
             for (int i = 0; i < width; i++) delta[i] = at(q, i) - at(p, i);
@@ -364,8 +474,21 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("a"));
-            float[] q = components(ctx.getInputRaw("b"));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                double[] p = componentsD(a);
+                double[] q = componentsD(b);
+                double eps = Math.abs(ctx.getFloat("epsilon", 1e-4f));
+                boolean equal = true;
+                for (int i = 0, w = Math.max(p.length, q.length); i < w && equal; i++) {
+                    equal = Math.abs(at(p, i) - at(q, i)) <= eps;
+                }
+                ctx.setOutput("out", equal);
+                return;
+            }
+            float[] p = components(a);
+            float[] q = components(b);
             float eps = Math.abs(ctx.getFloat("epsilon", 1e-4f));
             boolean equal = true;
             // Over the wider width, so a Vector4 that differs only in w is not reported as equal to
@@ -389,8 +512,26 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("from"));
-            float[] q = components(ctx.getInputRaw("to"));
+            Object from = ctx.getInputRaw("from");
+            Object to = ctx.getInputRaw("to");
+            if (anyDouble(from, to)) {
+                double[] p = componentsD(from);
+                double[] q = componentsD(to);
+                int width = Math.max(p.length, q.length);
+                double[] delta = new double[width];
+                for (int i = 0; i < width; i++) delta[i] = at(q, i) - at(p, i);
+                double distance = Math.sqrt(lengthSquared(delta));
+                if (distance >= Vectors.EPSILON) {
+                    for (int i = 0; i < width; i++) delta[i] /= distance;
+                } else {
+                    Arrays.fill(delta, 0d);
+                }
+                ctx.setOutput("out", carrierD(delta));
+                ctx.setOutput("distance", distance);
+                return;
+            }
+            float[] p = components(from);
+            float[] q = components(to);
             int width = Math.max(p.length, q.length);
             float[] delta = new float[width];
             for (int i = 0; i < width; i++) delta[i] = at(q, i) - at(p, i);
@@ -416,7 +557,20 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                double length = Math.sqrt(lengthSquared(v));
+                if (length >= Vectors.EPSILON) {
+                    double k = ctx.getDouble("length", 1d) / length;
+                    for (int i = 0; i < v.length; i++) v[i] *= k;
+                } else {
+                    Arrays.fill(v, 0d);
+                }
+                ctx.setOutput("out", carrierD(v));
+                return;
+            }
+            float[] v = components(in);
             float length = (float) Math.sqrt(lengthSquared(v));
             if (length >= Vectors.EPSILON) {
                 float k = ctx.getFloat("length", 1f) / length;
@@ -442,8 +596,14 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("a"));
-            float[] q = components(ctx.getInputRaw("b"));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                slerpDouble(ctx, componentsD(a), componentsD(b));
+                return;
+            }
+            float[] p = components(a);
+            float[] q = components(b);
             int width = Math.max(p.length, q.length);
             float t = Math.min(1f, Math.max(0f, ctx.getFloat("t", 0f)));
 
@@ -490,6 +650,48 @@ public final class VectorGeometryNodes {
             for (int i = 0; i < width; i++) dir[i] *= length;
             ctx.setOutput("out", carrier(dir));
         }
+
+        private static void slerpDouble(EvalContext ctx, double[] p, double[] q) {
+            int width = Math.max(p.length, q.length);
+            double t = Math.min(1d, Math.max(0d, ctx.getFloat("t", 0f)));
+            double la = Math.sqrt(lengthSquared(p));
+            double lb = Math.sqrt(lengthSquared(q));
+            if (la < Vectors.EPSILON || lb < Vectors.EPSILON) {
+                double[] lerped = new double[width];
+                for (int i = 0; i < width; i++) {
+                    lerped[i] = at(p, i) + (at(q, i) - at(p, i)) * t;
+                }
+                ctx.setOutput("out", carrierD(lerped));
+                return;
+            }
+            double[] ua = new double[width];
+            double[] ub = new double[width];
+            for (int i = 0; i < width; i++) {
+                ua[i] = at(p, i) / la;
+                ub[i] = at(q, i) / lb;
+            }
+            double cos = Math.max(-1d, Math.min(1d, dot(ua, ub)));
+            double[] dir = new double[width];
+            if (cos > PARALLEL) {
+                for (int i = 0; i < width; i++) dir[i] = ua[i] + (ub[i] - ua[i]) * t;
+                normalizeInPlace(dir, ua);
+            } else if (cos < -PARALLEL) {
+                double[] perp = perpendicular(ua);
+                double theta = Math.PI * t;
+                double c = Math.cos(theta);
+                double s = Math.sin(theta);
+                for (int i = 0; i < width; i++) dir[i] = ua[i] * c + perp[i] * s;
+            } else {
+                double theta = Math.acos(cos);
+                double sin = Math.sin(theta);
+                double k0 = Math.sin((1d - t) * theta) / sin;
+                double k1 = Math.sin(t * theta) / sin;
+                for (int i = 0; i < width; i++) dir[i] = ua[i] * k0 + ub[i] * k1;
+            }
+            double length = la + (lb - la) * t;
+            for (int i = 0; i < width; i++) dir[i] *= length;
+            ctx.setOutput("out", carrierD(dir));
+        }
     }
 
     @NodeAttribute(name = "vector_perpendicular", group = GROUP, graphTypes = BlueprintGraph.class)
@@ -501,8 +703,52 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", carrier(perpendicular(components(ctx.getInputRaw("in")))));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                ctx.setOutput("out", carrierD(perpendicular(componentsD(in))));
+                return;
+            }
+            ctx.setOutput("out", carrier(perpendicular(components(in))));
         }
+    }
+
+    // ---- double twins of the helpers below, for the double paths above
+
+    private static double[] perpendicular(double[] v) {
+        int width = v.length;
+        double[] out = new double[width];
+        double vv = lengthSquared(v);
+        if (vv < Vectors.EPSILON * Vectors.EPSILON) return out;
+        int axis = 0;
+        for (int i = 1; i < width; i++) {
+            if (Math.abs(v[i]) < Math.abs(v[axis])) axis = i;
+        }
+        double k = v[axis] / vv;
+        for (int i = 0; i < width; i++) out[i] = (i == axis ? 1d : 0d) - v[i] * k;
+        double length = Math.sqrt(lengthSquared(out));
+        if (length < Vectors.EPSILON) return new double[width];
+        for (int i = 0; i < width; i++) out[i] /= length;
+        return out;
+    }
+
+    private static void normalizeInPlace(double[] v, double[] ifZero) {
+        double length = Math.sqrt(lengthSquared(v));
+        if (length < Vectors.EPSILON) {
+            System.arraycopy(ifZero, 0, v, 0, v.length);
+            return;
+        }
+        for (int i = 0; i < v.length; i++) v[i] /= length;
+    }
+
+    private static double[] project(double[] p, double[] q) {
+        int width = Math.max(p.length, q.length);
+        double[] out = new double[width];
+        double qq = lengthSquared(q);
+        if (qq >= Vectors.EPSILON * Vectors.EPSILON) {
+            double k = dot(p, q) / qq;
+            for (int i = 0; i < width; i++) out[i] = at(q, i) * k;
+        }
+        return out;
     }
 
     private static float[] perpendicular(float[] v) {

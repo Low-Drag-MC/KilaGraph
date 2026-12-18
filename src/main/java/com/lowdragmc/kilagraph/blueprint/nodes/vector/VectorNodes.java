@@ -7,20 +7,34 @@ import com.lowdragmc.kilagraph.graph.core.InputPort;
 import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
+import org.joml.Vector2d;
 import org.joml.Vector2f;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
+import org.joml.Vector4d;
 import org.joml.Vector4f;
 
+import java.util.List;
+
+import static com.lowdragmc.kilagraph.blueprint.nodes.vector.VectorPorts.anyDouble;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.at;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.carrier;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.carrierD;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.components;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.componentsD;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.lengthSquared;
 
 /**
  * Vector arithmetic, two to four components.
+ *
+ * <p><b>Float or double, by what arrives.</b> When any vector a node reads is double it works in double
+ * and answers in double — a split or a reduction too, as a Double on its float pin; otherwise it runs
+ * its float code, unchanged. The three-dimensional ones with fixed float pins (Cross, the yaw between
+ * two directions) work in double and answer in float: what they answer is a direction or an angle.
  *
  * <p><b>Width-polymorphic where it can be.</b> A vector operation is the same operation whatever the
  * width, so Add/Subtract/Scale/Dot/Length/Normalize/Distance/Lerp read however many components
@@ -45,48 +59,99 @@ public final class VectorNodes {
 
     // ---- component access
 
+    /**
+     * The three Make nodes share one shape: a component per input and a vector out, float or double by
+     * their {@code precision} option. Float by default, including for a graph saved before the option
+     * existed — at float the ports are exactly the ones these nodes always had.
+     */
+    public abstract static class MakeBase extends AnnotatedNode {
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
+
+        abstract String[] components();
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            VectorPorts.make(ctx, VectorPorts.precision(
+                    optionValue(VectorPrecision.OPTION, VectorPrecision.class, precision)), components());
+        }
+
+        static boolean doublePrecision(EvalContext ctx) {
+            return ctx.getOption(VectorPrecision.OPTION, VectorPrecision.class, VectorPrecision.FLOAT)
+                    == VectorPrecision.DOUBLE;
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
+    }
+
     @NodeAttribute(name = "vector_make", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class Make extends AnnotatedNode {
-        @InputPort public float x;
-        @InputPort public float y;
-        @InputPort public float z;
-        @OutputPort public Vector3f out;
+    public static class Make extends MakeBase {
+        private static final String[] COMPONENTS = {"x", "y", "z"};
+
+        @Override
+        String[] components() {
+            return COMPONENTS;
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
+            if (doublePrecision(ctx)) {
+                ctx.setOutput("out", (Object) new Vector3d(
+                        ctx.getDouble("x", 0d), ctx.getDouble("y", 0d), ctx.getDouble("z", 0d)));
+                return;
+            }
             ctx.setOutput("out", (Object) new Vector3f(
                     ctx.getFloat("x", 0f), ctx.getFloat("y", 0f), ctx.getFloat("z", 0f)));
         }
     }
 
     @NodeAttribute(name = "vector_make2", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class Make2 extends AnnotatedNode {
-        @InputPort public float x;
-        @InputPort public float y;
-        @OutputPort public Vector2f out;
+    public static class Make2 extends MakeBase {
+        private static final String[] COMPONENTS = {"x", "y"};
+
+        @Override
+        String[] components() {
+            return COMPONENTS;
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
+            if (doublePrecision(ctx)) {
+                ctx.setOutput("out", (Object) new Vector2d(ctx.getDouble("x", 0d), ctx.getDouble("y", 0d)));
+                return;
+            }
             ctx.setOutput("out", (Object) new Vector2f(ctx.getFloat("x", 0f), ctx.getFloat("y", 0f)));
         }
     }
 
     @NodeAttribute(name = "vector_make4", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class Make4 extends AnnotatedNode {
-        @InputPort public float x;
-        @InputPort public float y;
-        @InputPort public float z;
-        @InputPort public float w;
-        @OutputPort public Vector4f out;
+    public static class Make4 extends MakeBase {
+        private static final String[] COMPONENTS = {"x", "y", "z", "w"};
+
+        @Override
+        String[] components() {
+            return COMPONENTS;
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
+            if (doublePrecision(ctx)) {
+                ctx.setOutput("out", (Object) new Vector4d(ctx.getDouble("x", 0d), ctx.getDouble("y", 0d),
+                        ctx.getDouble("z", 0d), ctx.getDouble("w", 0d)));
+                return;
+            }
             ctx.setOutput("out", (Object) new Vector4f(ctx.getFloat("x", 0f), ctx.getFloat("y", 0f),
                     ctx.getFloat("z", 0f), ctx.getFloat("w", 0f)));
         }
     }
 
-    /** Splits any width; components the value does not have read zero rather than failing. */
+    /**
+     * Splits any width; components the value does not have read zero rather than failing.
+     *
+     * <p>A double vector splits into doubles on the same pins, so a position keeps its precision.</p>
+     */
     @NodeAttribute(name = "vector_break", group = GROUP, graphTypes = BlueprintGraph.class)
     public static class Break extends AnnotatedNode {
         @OutputPort public float x;
@@ -101,7 +166,16 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double[] d = componentsD(in);
+                ctx.setOutput("x", at(d, 0));
+                ctx.setOutput("y", at(d, 1));
+                ctx.setOutput("z", at(d, 2));
+                ctx.setOutput("w", at(d, 3));
+                return;
+            }
+            float[] v = components(in);
             ctx.setOutput("x", at(v, 0));
             ctx.setOutput("y", at(v, 1));
             ctx.setOutput("z", at(v, 2));
@@ -120,7 +194,7 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            zip(ctx, (x, y) -> x + y);
+            zip(ctx, (x, y) -> x + y, (x, y) -> x + y);
         }
     }
 
@@ -133,7 +207,7 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            zip(ctx, (x, y) -> x - y);
+            zip(ctx, (x, y) -> x - y, (x, y) -> x - y);
         }
     }
 
@@ -148,7 +222,13 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double k = ctx.getFloat("scale", 1f);
+                mapDouble(ctx, in, v -> v * k);
+                return;
+            }
+            float[] v = components(in);
             float k = ctx.getFloat("scale", 1f);
             float[] scaled = new float[v.length];
             for (int i = 0; i < v.length; i++) {
@@ -167,8 +247,13 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", Vectors.dot(
-                    components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b"))));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                ctx.setOutput("out", Vectors.dot(componentsD(a), componentsD(b)));
+                return;
+            }
+            ctx.setOutput("out", Vectors.dot(components(a), components(b)));
         }
     }
 
@@ -182,7 +267,12 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", (float) Math.sqrt(lengthSquared(components(ctx.getInputRaw("in")))));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                ctx.setOutput("out", Math.sqrt(lengthSquared(componentsD(in))));
+                return;
+            }
+            ctx.setOutput("out", (float) Math.sqrt(lengthSquared(components(in))));
         }
     }
 
@@ -196,7 +286,20 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                double length = Math.sqrt(lengthSquared(v));
+                double[] unit = new double[v.length];
+                if (length >= Vectors.EPSILON) {
+                    for (int i = 0; i < v.length; i++) {
+                        unit[i] = v[i] / length;
+                    }
+                }
+                ctx.setOutput("out", carrierD(unit));
+                return;
+            }
+            float[] v = components(in);
             float length = (float) Math.sqrt(lengthSquared(v));
             float[] unit = new float[v.length];
             if (length >= Vectors.EPSILON) {
@@ -217,8 +320,13 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", (float) Math.sqrt(Vectors.distanceSquared(
-                    components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b")))));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                ctx.setOutput("out", Math.sqrt(Vectors.distanceSquared(componentsD(a), componentsD(b))));
+                return;
+            }
+            ctx.setOutput("out", (float) Math.sqrt(Vectors.distanceSquared(components(a), components(b))));
         }
     }
 
@@ -235,7 +343,7 @@ public final class VectorNodes {
         @Override
         public void evaluate(EvalContext ctx) {
             float k = Math.min(1f, Math.max(0f, ctx.getFloat("t", 0f)));
-            zip(ctx, (x, y) -> x + (y - x) * k);
+            zip(ctx, (x, y) -> x + (y - x) * k, (x, y) -> x + (y - x) * k);
         }
     }
 
@@ -253,8 +361,19 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("a"));
-            float[] q = components(ctx.getInputRaw("b"));
+            Object a = ctx.getInputRaw("a");
+            Object b = ctx.getInputRaw("b");
+            if (anyDouble(a, b)) {
+                double[] p = componentsD(a);
+                double[] q = componentsD(b);
+                ctx.setOutput("out", (Object) new Vector3f(
+                        (float) (at(p, 1) * at(q, 2) - at(p, 2) * at(q, 1)),
+                        (float) (at(p, 2) * at(q, 0) - at(p, 0) * at(q, 2)),
+                        (float) (at(p, 0) * at(q, 1) - at(p, 1) * at(q, 0))));
+                return;
+            }
+            float[] p = components(a);
+            float[] q = components(b);
             ctx.setOutput("out", (Object) new Vector3f(
                     at(p, 1) * at(q, 2) - at(p, 2) * at(q, 1),
                     at(p, 2) * at(q, 0) - at(p, 0) * at(q, 2),
@@ -278,8 +397,17 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
             int axis = ctx.getOption("axis", Integer.class, 1);
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                if (axis >= 0 && axis < v.length) {
+                    v[axis] = 0d;
+                }
+                ctx.setOutput("out", carrierD(v));
+                return;
+            }
+            float[] v = components(in);
             if (axis >= 0 && axis < v.length) {
                 v[axis] = 0f;
             }
@@ -308,8 +436,9 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] p = components(ctx.getInputRaw("from"));
-            float[] q = components(ctx.getInputRaw("to"));
+            // read at full precision: a float widens exactly, so float inputs answer as they always did
+            double[] p = componentsD(ctx.getInputRaw("from"));
+            double[] q = componentsD(ctx.getInputRaw("to"));
             double angle = Math.toDegrees(Math.atan2(-at(q, 0), at(q, 2)) - Math.atan2(-at(p, 0), at(p, 2)));
             ctx.setOutput("out", WrapNode.wrap((float) angle, -180f, 180f));
         }
@@ -331,10 +460,43 @@ public final class VectorNodes {
         float apply(float v);
     }
 
-    /** {@code out = op(a, b)} over ports {@code a}/{@code b}, at the wider operand's width. */
+    /** {@link Zip}, in double. */
+    public interface ZipD {
+        double apply(double a, double b);
+    }
+
+    /** {@link Unary}, in double. */
+    public interface UnaryD {
+        double apply(double v);
+    }
+
+    /**
+     * {@code out = op(a, b)} over ports {@code a}/{@code b}, at the wider operand's width. Float only:
+     * a double operand is narrowed. {@link #zip(EvalContext, Zip, ZipD)} is the one that keeps it.
+     */
     public static void zip(EvalContext ctx, Zip op) {
-        float[] p = components(ctx.getInputRaw("a"));
-        float[] q = components(ctx.getInputRaw("b"));
+        zipFloat(ctx, components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b")), op);
+    }
+
+    /** As {@link #zip(EvalContext, Zip)}, but through {@code opD} in double when either operand is double. */
+    public static void zip(EvalContext ctx, Zip op, ZipD opD) {
+        Object a = ctx.getInputRaw("a");
+        Object b = ctx.getInputRaw("b");
+        if (anyDouble(a, b)) {
+            double[] p = componentsD(a);
+            double[] q = componentsD(b);
+            int width = Math.max(p.length, q.length);
+            double[] out = new double[width];
+            for (int i = 0; i < width; i++) {
+                out[i] = opD.apply(at(p, i), at(q, i));
+            }
+            ctx.setOutput("out", carrierD(out));
+            return;
+        }
+        zipFloat(ctx, components(a), components(b), op);
+    }
+
+    private static void zipFloat(EvalContext ctx, float[] p, float[] q, Zip op) {
         int width = Math.max(p.length, q.length);
         float[] out = new float[width];
         for (int i = 0; i < width; i++) {
@@ -343,9 +505,31 @@ public final class VectorNodes {
         ctx.setOutput("out", carrier(out));
     }
 
-    /** {@code out = op(in)} over port {@code in}, keeping its width. */
+    /** {@code out = op(in)} over port {@code in}, keeping its width. Float only, as {@link #zip(EvalContext, Zip)}. */
     public static void map(EvalContext ctx, Unary op) {
-        float[] v = components(ctx.getInputRaw("in"));
+        mapFloat(ctx, components(ctx.getInputRaw("in")), op);
+    }
+
+    /** As {@link #map(EvalContext, Unary)}, but through {@code opD} in double when the input is double. */
+    public static void map(EvalContext ctx, Unary op, UnaryD opD) {
+        Object in = ctx.getInputRaw("in");
+        if (Vectors.isDouble(in)) {
+            mapDouble(ctx, in, opD);
+            return;
+        }
+        mapFloat(ctx, components(in), op);
+    }
+
+    /** {@code out = op(in)} for an input already read, in double. */
+    static void mapDouble(EvalContext ctx, Object in, UnaryD op) {
+        double[] v = componentsD(in);
+        for (int i = 0; i < v.length; i++) {
+            v[i] = op.apply(v[i]);
+        }
+        ctx.setOutput("out", carrierD(v));
+    }
+
+    private static void mapFloat(EvalContext ctx, float[] v, Unary op) {
         for (int i = 0; i < v.length; i++) {
             v[i] = op.apply(v[i]);
         }

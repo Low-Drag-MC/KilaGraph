@@ -2,12 +2,16 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.world;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
 import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -27,6 +31,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 /**
@@ -201,19 +206,34 @@ public final class WorldQueryNodes {
      * doing the looking — the ray is the graph's, so block shapes are evaluated without a rider.</p>
      */
     @NodeAttribute(name = "mc_raycast_block", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class RaycastBlock extends AnnotatedNode {
+    public static class RaycastBlock extends AnnotatedNode implements INewNodeDefaults {
         @Override
         protected Component getNodeTooltip() {
             return Component.translatable("kg.node.mc_raycast_block.tooltip");
         }
 
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
         @InputPort public Level level;
         @InputPort public Vector3f from;
         @InputPort public Vector3f to;
         @OutputPort public boolean hit;
         @OutputPort public BlockPos pos;
         @OutputPort public Direction face;
-        @OutputPort public Vector3f point;
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            McConvert.positionPort(ctx, this, "point");
+        }
+
+        @Override
+        public void applyNewNodeDefaults(NodeModel model) {
+            McConvert.startAtDouble(model);
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
@@ -222,18 +242,18 @@ public final class WorldQueryNodes {
                 ctx.setOutput("hit", false);
                 ctx.setOutput("pos", BlockPos.ZERO);
                 ctx.setOutput("face", Direction.NORTH);
-                ctx.setOutput("point", (Object) new Vector3f());
+                ctx.setOutput("point", McConvert.origin(ctx));
                 return;
             }
             var result = l.clip(new ClipContext(
-                    McConvert.toVec3(ctx.getInput("from", Vector3f.class, null)),
-                    McConvert.toVec3(ctx.getInput("to", Vector3f.class, null)),
+                    McConvert.toVec3(ctx.getInput("from", Vector3d.class, null)),
+                    McConvert.toVec3(ctx.getInput("to", Vector3d.class, null)),
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
             boolean got = result.getType() == HitResult.Type.BLOCK;
             ctx.setOutput("hit", got);
             ctx.setOutput("pos", got ? result.getBlockPos() : BlockPos.ZERO);
             ctx.setOutput("face", got ? result.getDirection() : Direction.NORTH);
-            ctx.setOutput("point", (Object) McConvert.toJoml(result.getLocation()));
+            ctx.setOutput("point", McConvert.position(ctx, result.getLocation()));
         }
     }
 

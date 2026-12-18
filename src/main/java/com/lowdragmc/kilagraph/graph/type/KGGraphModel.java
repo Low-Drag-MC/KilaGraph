@@ -1,20 +1,29 @@
 package com.lowdragmc.kilagraph.graph.type;
 
 import com.lowdragmc.kilagraph.blueprint.nodes.exec.SetVarNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.gui.itemlibrary.NodeModelLibraryItem;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.SpawnFlags;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.AbstractNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.BlockNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector2f;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * KilaGraph's {@link CustomGraphModelImpl} subclass. Relaxes {@code canAssignTo} so that:
@@ -77,10 +86,35 @@ public class KGGraphModel extends CustomGraphModelImpl {
         return super.serializeNBT(provider);
     }
 
-    /** Every vector pin: the three concrete widths, plus the any-width {@code VECTOR}. */
-    private static boolean isVector(TypeHandle handle) {
-        return KGTypeHandles.VECTOR.equals(handle) || KGTypeHandles.VEC2.equals(handle)
-                || KGTypeHandles.VEC3.equals(handle) || KGTypeHandles.VEC4.equals(handle);
+    /**
+     * Created, as opposed to loaded or pasted: those rebuild the node from its saved tag and never pass
+     * through here. That difference is what {@link INewNodeDefaults} rests on.
+     */
+    @Override
+    public AbstractNodeModel createNode(Class<?> nodeType, String nodeName, Vector2f position, @Nullable UUID uid,
+                                        @Nullable Consumer<AbstractNodeModel> initializationCallback,
+                                        @Nullable SpawnFlags spawnFlags) {
+        var created = super.createNode(nodeType, nodeName, position, uid, initializationCallback, spawnFlags);
+        applyNewNodeDefaults(created);
+        return created;
+    }
+
+    /**
+     * The same for a block: {@code ContextNodeModel.insertBlock} is the only caller, and only a new block
+     * is inserted that way — a loaded or pasted context restores its blocks itself, and undo restores the
+     * whole graph from a snapshot.
+     */
+    @Override
+    public void registerBlockNode(BlockNodeModel block) {
+        super.registerBlockNode(block);
+        applyNewNodeDefaults(block);
+    }
+
+    private static void applyNewNodeDefaults(@Nullable AbstractNodeModel created) {
+        if (created instanceof NodeModel model && created instanceof ICustomNodeModel custom
+                && custom.getNode() instanceof INewNodeDefaults defaults) {
+            defaults.applyNewNodeDefaults(model);
+        }
     }
 
     @Override
@@ -92,8 +126,9 @@ public class KGGraphModel extends CustomGraphModelImpl {
         // VEC2/VEC3/VEC4 accept every width because the operations behind them read whatever arrives
         // and truncate or zero-fill by their own documented rule (vector_cross reads the first three
         // of anything). Refusing a width here would make the editor enforce a rule the machine does
-        // not have.
-        if (isVector(dst) && isVector(src)) {
+        // not have. Float and double meet the same way: a reader converts (EvalContext.coerce,
+        // Vectors.components / componentsD), so a pin that changed precision keeps its wires.
+        if (KGTypeHandles.isVector(dst) && KGTypeHandles.isVector(src)) {
             return true;
         }
 
@@ -118,5 +153,23 @@ public class KGGraphModel extends CustomGraphModelImpl {
 
     private static boolean isNumber(Type t) {
         return t instanceof Class<?> c && Number.class.isAssignableFrom(c);
+    }
+
+    /**
+     * A pin that moved between float and double keeps what was typed into it: a {@code Vector3f}
+     * becomes a {@code Vector3d} of the same width (never another width), a {@code Float} a
+     * {@code Double}, and back. Anything else is dropped as before.
+     */
+    @Override
+    public @Nullable Object adaptConstantValue(@Nullable Object value, TypeHandle dataTypeHandle) {
+        if (value == null || !(dataTypeHandle.resolve() instanceof Class<?> type)) return null;
+        Object vector = Vectors.convert(value, type);
+        if (vector != null) return vector;
+        if (value instanceof Float || value instanceof Double) {
+            Number n = (Number) value;
+            if (type == Double.class || type == double.class) return n.doubleValue();
+            if (type == Float.class || type == float.class) return n.floatValue();
+        }
+        return null;
     }
 }
