@@ -1,9 +1,12 @@
 package com.lowdragmc.kilagraph.graph.exec;
 
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.port.PortDirection;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
@@ -755,7 +758,7 @@ public final class GraphExecutor {
             Object value = bind.outerInIndex() >= 0
                     ? pullInput(node, bind.outerInIndex(), Object.class)
                     : pullInput(bind.outerIn(), Object.class);
-            childStore.put(bind.decl().getName(), value);
+            childStore.put(bind.decl().getName(), asDeclared(bind.decl().getDataTypeHandle(), value));
         }
         var childExec = checkoutChild(node, inner, childStore);
         var subFrame = new SubgraphFrame(childExec, this, frame, node, inner);
@@ -782,7 +785,7 @@ public final class GraphExecutor {
             if (mods == null || !mods.hasFlag(ModifierFlags.READ)) continue;
             PortModel outerInput = lookupSubgraphPort(sub, v, true, mods);
             if (outerInput == null) continue;
-            childStore.put(v.getName(), pullInput(outerInput, Object.class));
+            childStore.put(v.getName(), asDeclared(v.getDataTypeHandle(), pullInput(outerInput, Object.class)));
         }
         var childExec = checkoutChild(null, inner, childStore);
         var subFrame = new SubgraphFrame(childExec, this, frame, node, inner);
@@ -1830,17 +1833,20 @@ public final class GraphExecutor {
      * {@code Object} — which boxed every float on the way out of the port table — and then put that
      * box into a {@code Map<String,Object>}. Here the producing slot's kind is read directly and raw
      * bits are copied across.</p>
+     *
+     * <p>A vector is stored at the precision the input declares ({@link #asDeclared}).</p>
      */
     void assignVariable(PreparedGraph.Node owner, int inputIndex, String name) {
         if (name == null || name.isEmpty()) return;
         if (!opt(Opt.VARIABLE_CELLS)) {
-            env.variables().put(name, pullInput(owner, inputIndex, Object.class));
+            env.variables().put(name, asDeclared(owner.inputTypes[inputIndex], pullInput(owner, inputIndex, Object.class)));
             return;
         }
         VarCell cell = cellFor(owner.index, name);
         int srcSlot = owner.inputSourceSlots[inputIndex];
         if (srcSlot < 0) {
-            cell.setObject(readConstant(owner.inputConstants[inputIndex], Object.class));
+            cell.setObject(asDeclared(owner.inputTypes[inputIndex],
+                    readConstant(owner.inputConstants[inputIndex], Object.class)));
             return;
         }
         PreparedGraph.Node src = owner.inputSourceOwners[inputIndex];
@@ -1849,8 +1855,22 @@ public final class GraphExecutor {
             return;
         }
         byte k = kinds[srcSlot];
-        if (k == KIND_OBJECT) cell.setObject(slots[srcSlot]);
+        if (k == KIND_OBJECT) cell.setObject(asDeclared(owner.inputTypes[inputIndex], slots[srcSlot]));
         else cell.setNum(k, nums[srcSlot]);
+    }
+
+    /**
+     * A vector as a variable declared {@code type} holds it, whether {@code SetVar} writes it or a
+     * subgraph call binds it to a parameter: a double one written to a float variable narrows, a float
+     * one to a double variable widens. Any vector wire reaches any vector pin, so
+     * without this a Vector3 variable set from double math would hold a {@code Vector3d}, and a host
+     * reading the variable by its declaration would meet the wrong class. A VECTOR variable takes any
+     * width and precision and is left as it is; so is anything that is not a vector.
+     */
+    static Object asDeclared(@Nullable TypeHandle type, @Nullable Object value) {
+        if (value == null || type == null || KGTypeHandles.VECTOR.equals(type)) return value;
+        Object converted = type.resolve() instanceof Class<?> declared ? Vectors.convert(value, declared) : null;
+        return converted == null ? value : converted;
     }
 
     /** The cell {@code name} resolves to for the node at {@code nodeIndex}. @see #varCells */
@@ -1895,7 +1915,7 @@ public final class GraphExecutor {
                 Object value = bind.outerInIndex() >= 0
                         ? pullInput(node, bind.outerInIndex(), Object.class)
                         : pullInput(bind.outerIn(), Object.class);
-                childStore.put(bind.decl().getName(), value);
+                childStore.put(bind.decl().getName(), asDeclared(bind.decl().getDataTypeHandle(), value));
             }
             GraphExecutor childExec = checkoutChild(node, inner, childStore);
             // The child has run nothing yet, so nothing has resolved its graph. runOutputs() used to
@@ -1928,7 +1948,7 @@ public final class GraphExecutor {
             if (mods == null || !mods.hasFlag(ModifierFlags.READ)) continue;
             PortModel outerInput = lookupSubgraphPort(sub, v, true, mods);
             if (outerInput == null) continue;
-            childStore.put(v.getName(), pullInput(outerInput, Object.class));
+            childStore.put(v.getName(), asDeclared(v.getDataTypeHandle(), pullInput(outerInput, Object.class)));
         }
 
         var childEnv = env.createChild(childStore);

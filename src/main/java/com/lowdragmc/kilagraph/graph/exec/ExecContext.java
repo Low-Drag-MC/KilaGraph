@@ -423,14 +423,17 @@ public final class ExecContext {
      * except that a number never becomes an object on the way: the value is copied from the
      * producing port's lane straight into the variable's. A no-op for an empty name, matching what
      * {@code SetVar} did with one. The environment is told after the write
-     * ({@link EvaluationEnvironment#onVariableSet}).</p>
+     * ({@link EvaluationEnvironment#onVariableSet}). A vector is stored at the precision
+     * {@code inputId} declares ({@link GraphExecutor#asDeclared}).</p>
      */
     public void setVariable(String name, String inputId) {
         if (name == null || name.isEmpty()) return;
         int idx = prepared.inputIndex(inputId);
         if (idx < 0) {
             // Not in the snapshot — fall back to the live model, as every other read here does.
-            executor.getEnvironment().variables().put(name, getInputRaw(inputId));
+            PortModel port = prepared.asNodeModel == null ? null : prepared.asNodeModel.getInputsById().get(inputId);
+            executor.getEnvironment().variables().put(name,
+                    GraphExecutor.asDeclared(port == null ? null : port.getDataTypeHandle(), getInputRaw(inputId)));
         } else {
             executor.assignVariable(prepared, idx, name);
         }
