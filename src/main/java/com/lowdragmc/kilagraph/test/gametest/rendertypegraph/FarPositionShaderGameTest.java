@@ -21,6 +21,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
@@ -89,8 +92,19 @@ public final class FarPositionShaderGameTest {
                 assertEq(helper, at + ": an ivec3 uniform", GlslType.IVEC3, c.builtinUniforms().get("kg_CameraBlockPosInt"));
                 assertTrue(helper, at + ": declared as ivec3", glsl.contains("uniform ivec3 kg_CameraBlockPosInt;"));
                 assertFalse(helper, at + ": not the float block", c.builtinUniforms().containsKey("kg_CameraBlockPos"));
-                assertTrue(helper, at + ": shifted past the border by whole tiles", glsl.contains("kg_CameraBlockPosInt + ivec3(33555456)"));
-                assertTrue(helper, at + ": wrapped in integers", glsl.contains(" % 1024)"));
+                // the whole formula, statement by statement: FarPositionPrecisionTest emulates exactly this
+                Matcher m = TILED.matcher(glsl);
+                if (!m.find()) {
+                    helper.fail(at + ": the tiled position is not emitted as expected:\n" + glsl);
+                    return;
+                }
+                String relative = m.group(3);
+                assertTrue(helper, at + ": the vertex's own part is camera-relative, got " + relative,
+                        relative.contains("IViewMat") && !relative.contains("kg_Camera"));
+                String out = port.equals("position")
+                        ? "(" + m.group(5) + " - " + m.group(6) + " * 1024.0)"
+                        : "(vec3(" + m.group(1) + " / 1024 - 32769) + " + m.group(4) + " + " + m.group(6) + ")";
+                assertTrue(helper, at + ": the output is " + out, glsl.contains(out));
                 String manifest = KGShaderManifest.json(c, "t");
                 assertTrue(helper, at + ": the manifest makes it an int uniform of 3, got " + manifest, manifest.contains(
                         "{ \"name\": \"kg_CameraBlockPosInt\", \"type\": \"int\", \"count\": 3, \"values\": [ 0, 0, 0 ] }"));
@@ -124,6 +138,14 @@ public final class FarPositionShaderGameTest {
         assertEq(helper, "size", 64, option((NodeModel) loaded.graphModel.getModel(tiled.getUid()), "size"));
         helper.succeed();
     }
+
+    /** The tiled position at size 1024: block, local, whole tiles, rest, the step back. */
+    private static final Pattern TILED = Pattern.compile(
+            "ivec3 (\\w+) = kg_CameraBlockPosInt \\+ ivec3\\(33555456\\);\\s*"
+                    + "vec3 (\\w+) = vec3\\(\\1 % 1024\\) - kg_CameraOffset \\+ (.+);\\s*"
+                    + "vec3 (\\w+) = floor\\(\\2 / 1024\\.0\\);\\s*"
+                    + "vec3 (\\w+) = \\2 - \\4 \\* 1024\\.0;\\s*"
+                    + "vec3 (\\w+) = step\\(1024\\.0, \\5\\) \\+ step\\(0\\.0, \\5\\) - 1\\.0;");
 
     /** {@code node.port} wired into the fragment emission or the vertex position, compiled. */
     private static CompiledShaderGraph compile(Class<? extends Node> cls, String port, String target, Object... options) {

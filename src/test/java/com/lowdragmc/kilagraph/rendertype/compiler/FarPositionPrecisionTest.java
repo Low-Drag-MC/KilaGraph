@@ -29,32 +29,58 @@ class FarPositionPrecisionTest {
     private static final float[] OFFSETS = {0f, 0.25f, -0.75f, 100.125f, -511.5f, 0.003f, 255.875f};
     private static final int[] SIZES = {1, 7, 16, 1000, 1024, 4096};
 
+    /**
+     * How the GPU divides: correctly rounded, through a reciprocal (what drivers commonly do), or a full ulp
+     * below or above the true quotient — the worst GLSL allows a division to be, as far as the floor goes.
+     */
+    private enum Division { EXACT, RECIPROCAL, ULP_BELOW, ULP_ABOVE }
+
     @Test
     void theTiledPositionIsExactAtEveryDistance() {
-        for (double camera : CAMERAS) {
-            for (float rel : OFFSETS) {
-                for (int size : SIZES) {
-                    double world = camera + rel;
-                    float[] got = tiled(camera, rel, size);
-                    double tolerance = 4 * Math.ulp((float) (size + Math.abs(rel) + 1));
-                    String at = "camera " + camera + " + " + rel + ", size " + size;
-                    assertTrue(got[0] >= 0f && got[0] <= size, at + ": position " + got[0] + " out of [0, size]");
-                    double fraction = world - Math.floor(world);
-                    double gotFraction = got[0] - Math.floor(got[0]);
-                    double apart = Math.abs(fraction - gotFraction);
-                    assertTrue(Math.min(apart, 1 - apart) <= tolerance, at + ": position " + got[0] + " keeps the fraction "
-                            + fraction);
-                    // the tile is a float, built from the camera's tile: whole and exact while both are under
-                    // 2^24, i.e. everywhere for a size of 2 or more
-                    if (Math.abs(world / size) < 16_777_216 && Math.abs(Math.floor(camera) / size) < 16_777_216) {
-                        assertEquals(Math.floor(got[1]), got[1], 0, at + ": tile " + got[1] + " is whole");
-                        // tile * size + position is the world position, exactly (no wrap ambiguity this way)
-                        assertEquals(world, (double) got[1] * size + got[0], tolerance, at);
-                    } else {
-                        assertEquals(1, size, at + ": only a size of 1 has tiles past 2^24");
+        for (Division division : Division.values()) {
+            for (double camera : CAMERAS) {
+                for (float rel : OFFSETS) {
+                    for (int size : SIZES) {
+                        check(camera, rel, size, division);
                     }
                 }
             }
+        }
+    }
+
+    /** Values where the quotient lands on a whole tile, which is where an inexact division bites. */
+    @Test
+    void aDivisionAnUlpOffStaysInTheTile() {
+        for (Division division : Division.values()) {
+            for (int size : new int[]{3, 7, 1000, 1024}) {
+                for (int k = -3; k <= 3; k++) {
+                    for (double camera : new double[]{k * size + 0.0, 16_777_216.0 + k * size, -29_999_000.0 + k * size}) {
+                        check(camera, 0f, size, division);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void check(double camera, float rel, int size, Division division) {
+        double world = camera + rel;
+        float[] got = tiled(camera, rel, size, division);
+        double tolerance = 4 * Math.ulp((float) (size + Math.abs(rel) + 1));
+        String at = "camera " + camera + " + " + rel + ", size " + size + ", " + division;
+        assertTrue(got[0] >= 0f && got[0] < size, at + ": position " + got[0] + " out of [0, size)");
+        double fraction = world - Math.floor(world);
+        double gotFraction = got[0] - Math.floor(got[0]);
+        double apart = Math.abs(fraction - gotFraction);
+        assertTrue(Math.min(apart, 1 - apart) <= tolerance, at + ": position " + got[0] + " keeps the fraction "
+                + fraction);
+        // the tile is a float, built from the camera's tile: whole and exact while both are under 2^24, i.e.
+        // everywhere for a size of 2 or more
+        if (Math.abs(world / size) < 16_777_216 && Math.abs(Math.floor(camera) / size) < 16_777_216) {
+            assertEquals(Math.floor(got[1]), got[1], 0, at + ": tile " + got[1] + " is whole");
+            // tile * size + position is the world position, exactly (no wrap ambiguity this way)
+            assertEquals(world, (double) got[1] * size + got[0], tolerance, at);
+        } else {
+            assertEquals(1, size, at + ": only a size of 1 has tiles past 2^24");
         }
     }
 
@@ -69,7 +95,7 @@ class FarPositionPrecisionTest {
         float oldPosition = world - 1024f * (float) Math.floor(world / 1024f);
         double truth = Math.floorMod((long) Math.floor(camera + rel), 1024L) + ((camera + rel) - Math.floor(camera + rel));
         assertTrue(Math.abs(oldPosition - truth) > 0.4, "the old path is off by " + Math.abs(oldPosition - truth));
-        float[] tiled = tiled(camera, rel, 1024);
+        float[] tiled = tiled(camera, rel, 1024, Division.EXACT);
         assertEquals(truth, tiled[0], 1e-3);
 
         // and a graph that took World and subtracted the camera again, for a camera-relative value, lost the
@@ -106,17 +132,28 @@ class FarPositionPrecisionTest {
         assertEquals(TiledWorldPositionNode.MAX_SIZE, TiledWorldPositionNode.clampSize(Integer.MAX_VALUE));
     }
 
-    /** One axis of the node's GLSL: {@code [position, tile]}. */
-    private static float[] tiled(double camera, float rel, int size) {
+    /**
+     * One axis of the node's GLSL, statement by statement as {@code FarPositionShaderGameTest} pins it:
+     * {@code [position, tile]}.
+     */
+    private static float[] tiled(double camera, float rel, int size, Division division) {
         int block = (int) Math.floor(camera);                 // kg_CameraBlockPosInt
         float offset = (float) (Math.floor(camera) - camera); // kg_CameraOffset
         int tiles = TiledWorldPositionNode.shiftTiles(size);
         int b = block + size * tiles;                         // ivec3 b = cam + ivec3(shift)
         float local = ((float) (b % size) - offset) + rel;    // vec3(b % size) - offset + rel
         float sizeF = (float) size;
-        float floorLocal = (float) Math.floor(local / sizeF);
-        float position = local - sizeF * floorLocal;          // mod(local, size)
-        float tile = (float) (b / size - tiles) + floorLocal;  // vec3(b / size - tiles) + floor(local / size)
+        float quotient = switch (division) {
+            case EXACT -> local / sizeF;
+            case RECIPROCAL -> local * (1f / sizeF);
+            case ULP_BELOW -> Math.nextDown(local / sizeF);
+            case ULP_ABOVE -> Math.nextUp(local / sizeF);
+        };
+        float whole = (float) Math.floor(quotient);           // floor(local / size)
+        float rest = local - whole * sizeF;                   // local - whole * size
+        float step = (rest >= sizeF ? 1f : 0f) + (rest >= 0f ? 1f : 0f) - 1f; // step(size, rest) + step(0, rest) - 1
+        float position = rest - step * sizeF;                 // rest - step * size
+        float tile = ((float) (b / size - tiles) + whole) + step; // vec3(b / size - tiles) + whole + step
         return new float[]{position, tile};
     }
 }

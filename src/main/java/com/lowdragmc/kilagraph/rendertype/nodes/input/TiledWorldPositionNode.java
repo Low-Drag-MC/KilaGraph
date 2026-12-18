@@ -79,9 +79,16 @@ public class TiledWorldPositionNode extends ShaderNode {
         // the vertex's distance into the camera block's tile: [0, size) + offset in its block + camera-relative
         ShaderExpr local = ctx.temp(GlslType.VEC3, "vec3(" + block.code() + " % " + size + ") - "
                 + ctx.cameraBlockOffset().code() + " + " + ctx.cameraRelativeWorldPosition().code());
-        ctx.output("position", new ShaderExpr("mod(" + local.code() + ", " + sizeF + ")", GlslType.VEC3));
-        ctx.output("tile", new ShaderExpr("(vec3(" + block.code() + " / " + size + " - " + tiles + ") + floor("
-                + local.code() + " / " + sizeF + "))", GlslType.VEC3));
+        ShaderExpr whole = ctx.temp(GlslType.VEC3, "floor(" + local.code() + " / " + sizeF + ")");
+        ShaderExpr rest = ctx.temp(GlslType.VEC3, local.code() + " - " + whole.code() + " * " + sizeF);
+        // A GPU may divide through a reciprocal, an ulp off: the floor is then one tile out and the rest a hair
+        // below 0 or at size. Step it back, so position is in [0, size) and tile agrees with it.
+        ShaderExpr step = ctx.temp(GlslType.VEC3,
+                "step(" + sizeF + ", " + rest.code() + ") + step(0.0, " + rest.code() + ") - 1.0");
+        ctx.output("position", new ShaderExpr("(" + rest.code() + " - " + step.code() + " * " + sizeF + ")",
+                GlslType.VEC3));
+        ctx.output("tile", new ShaderExpr("(vec3(" + block.code() + " / " + size + " - " + tiles + ") + "
+                + whole.code() + " + " + step.code() + ")", GlslType.VEC3));
     }
 
     @Override
@@ -95,7 +102,10 @@ public class TiledWorldPositionNode extends ShaderNode {
                 // size = 1024; shift = 1024 * 32769 (past the world border)
                 ivec3 b = kg_CameraBlockPosInt + ivec3(33555456);
                 vec3 p = vec3(b % 1024) - kg_CameraOffset + cameraRelativePos;
-                position = mod(p, 1024.0);
-                tile = vec3(b / 1024 - 32769) + floor(p / 1024.0);""";
+                vec3 t = floor(p / 1024.0);
+                vec3 r = p - t * 1024.0;
+                vec3 s = step(1024.0, r) + step(0.0, r) - 1.0; // a division an ulp off, stepped back
+                position = r - s * 1024.0;
+                tile = vec3(b / 1024 - 32769) + t + s;""";
     }
 }
