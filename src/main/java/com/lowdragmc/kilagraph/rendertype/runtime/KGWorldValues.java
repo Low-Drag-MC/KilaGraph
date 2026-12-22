@@ -23,7 +23,8 @@ import org.slf4j.Logger;
 
 /**
  * Computes the {@link WorldValue}s graphs read, each the first time it is asked for in a frame, so a value no graph
- * reads costs nothing. Without a level (an editor opened from the title screen) it is a dry noon.
+ * reads costs nothing (but the wetness, which has to be followed). Without a level (an editor opened from the title
+ * screen) it is a dry noon.
  *
  * <p>Computed here with a shader pack on too, by the rules Iris computes its own uniforms by
  * ({@code CommonUniforms}, {@code CelestialUniforms}, {@code WorldTimeUniforms}) and with the pack's sun path and
@@ -44,9 +45,10 @@ public final class KGWorldValues {
     private static final long[] COMPUTED = new long[WorldValue.values().length];
 
     private static long frame = 1;
+    private static long frameAt = System.nanoTime();
+    private static float frameSeconds;
     private static float wetness;
-    private static long wetnessAt;
-    // the level wetness was followed in; compared only, and let go of with the level
+    // the level wetness is followed in; compared only, and let go of with the level
     @Nullable
     private static ClientLevel wetnessLevel;
     private static boolean packBroken;
@@ -60,7 +62,25 @@ public final class KGWorldValues {
 
     private static void nextFrame() {
         frame++;
-        if (wetnessLevel != null && Minecraft.getInstance().level != wetnessLevel) wetnessLevel = null;
+        long now = System.nanoTime();
+        frameSeconds = (now - frameAt) * 1e-9f;
+        frameAt = now;
+        followRain(Minecraft.getInstance());
+    }
+
+    /**
+     * Moves the wetness towards the rain. Every frame, whoever reads it: what first shows after the rain has stopped is
+     * as wet as the ground around it. Starts at what the rain is as a level is joined.
+     */
+    private static void followRain(Minecraft mc) {
+        ClientLevel level = mc.level;
+        float rain = rain(level, mc.getTimer().getGameTimeDeltaPartialTick(false));
+        if (level == null || level != wetnessLevel) {
+            wetness = rain;
+            wetnessLevel = level;
+        } else if (wetness != rain) {
+            wetness = follow(wetness, rain, halfLives()[rain > wetness ? 0 : 1] * 0.1f, frameSeconds);
+        }
     }
 
     /** The value's components now; an integer one as a float. Not to be changed. */
@@ -97,7 +117,7 @@ public final class KGWorldValues {
             }
             case RAIN -> of(rain(level, partial));
             case THUNDER -> of(level == null ? 0f : saturate(level.getThunderLevel(partial)));
-            case WETNESS -> of(wetness(level, rain(level, partial)));
+            case WETNESS -> of(wetness);
             case EYE_LIGHT -> {
                 Entity camera = mc.getCameraEntity();
                 if (level == null || camera == null) yield new float[]{0f, 1f};
@@ -121,7 +141,8 @@ public final class KGWorldValues {
                 yield of(effect == null ? 0f : effect.getBlendFactor((LivingEntity) mc.getCameraEntity(), partial));
             }
             case BRIGHTNESS -> of(mc.options.gamma().get().floatValue());
-            case FRAME_TIME -> of(mc.getTimer().getRealtimeDeltaTicks() / 20f);
+            // vanilla's own count is in milliseconds, and gives up on a long frame
+            case FRAME_TIME -> of(frameSeconds);
             case FRAME_COUNT -> of(frame % FRAME_COUNT_WRAP);
         };
     }
@@ -170,23 +191,6 @@ public final class KGWorldValues {
 
     private static float rain(@Nullable ClientLevel level, float partial) {
         return level == null ? 0f : saturate(level.getRainLevel(partial));
-    }
-
-    /**
-     * Wetness, moved towards the rain by the time since it was last asked for. Starts at what the rain is, on the
-     * first ask in a level.
-     */
-    private static float wetness(@Nullable ClientLevel level, float rain) {
-        long now = System.nanoTime();
-        if (level == null || level != wetnessLevel) {
-            wetness = rain;
-        } else {
-            float[] halfLives = halfLives();
-            wetness = follow(wetness, rain, halfLives[rain > wetness ? 0 : 1] * 0.1f, (now - wetnessAt) * 1e-9f);
-        }
-        wetnessLevel = level;
-        wetnessAt = now;
-        return wetness;
     }
 
     /** {@code from} after {@code seconds} of halving its distance to {@code to} every {@code halfLife} seconds. */

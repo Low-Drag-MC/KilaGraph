@@ -45,7 +45,7 @@ class KGWorldValuesTest {
         }
     }
 
-    /** Following does not depend on how often it is asked: a graph on screen now and then sees the same wetness. */
+    /** Following does not depend on how long the frames are. */
     @Test
     void wetnessHalvesTheDistance() {
         assertEquals(0.5f, KGWorldValues.follow(0f, 1f, 60f, 60f), 1e-6f);
