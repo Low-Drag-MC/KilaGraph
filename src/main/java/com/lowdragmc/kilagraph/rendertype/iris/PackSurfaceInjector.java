@@ -319,16 +319,15 @@ public final class PackSurfaceInjector {
             // black adds nothing to the colour, but a pack writes its other buffers for every pixel drawn
             definitions.append("    if (kgv_strength < 1.0 / 512.0) ").append(CUT).append(" = true;\n");
         } else if (output == PackSurfaceOutput.SURFACE_AND_EMISSION) {
-            // LabPBR glows in the albedo's colour, so that turns into the glow's as far as it glows
-            if (surface.setsEmissiveness()) {
-                // near black the glow has no hue left to give
-                definitions.append("    kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), ")
-                        .append("clamp(kg_s.emission, 0.0, 1.0) * min(kgv_strength * 32.0, 1.0));\n");
-            } else {
-                definitions.append("    kg_s.albedo = kg_s.albedo * (1.0 - min(kgv_strength, 1.0)) ")
-                        .append("+ kgv_glow / max(kgv_strength, 1.0);\n")
-                        .append("    kg_s.emission = kgv_strength;\n");
-            }
+            // LabPBR's strength is a linear one, a colour is not; near black the glow has no hue left to give
+            definitions.append("    float kgv_share = ").append(surface.setsEmissiveness()
+                            ? "sqrt(clamp(kg_s.emission, 0.0, 1.0)) * min(kgv_strength * 32.0, 1.0)"
+                            : "min(kgv_strength, 1.0)").append(";\n");
+            // it glows in the albedo's colour, so that turns into the glow's well before all of it glows: what is left
+            // of a white one would glow white
+            definitions.append("    kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), ")
+                    .append("kgv_share * (2.0 - kgv_share));\n");
+            if (!surface.setsEmissiveness()) definitions.append("    kg_s.emission = kgv_share * kgv_share;\n");
         }
         if (cuts) definitions.append("    if (").append(CUT).append(") kg_s.alpha = 0.0;\n");
         definitions.append("}\n");

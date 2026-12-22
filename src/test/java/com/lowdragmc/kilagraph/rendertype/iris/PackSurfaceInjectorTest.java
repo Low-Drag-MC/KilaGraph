@@ -474,8 +474,8 @@ class PackSurfaceInjectorTest {
     void anEmissivenessBlockSetsTheStrengthOfTheGlow() {
         String host = body(injector(surface(FRAGMENT_SOURCE, true))
                 .fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source(), "void kg_surfaceHost()");
-        assertTrue(host.contains("kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), "
-                + "clamp(kg_s.emission, 0.0, 1.0) * min(kgv_strength * 32.0, 1.0));"), host);
+        assertTrue(host.contains("float kgv_share = sqrt(clamp(kg_s.emission, 0.0, 1.0)) "
+                + "* min(kgv_strength * 32.0, 1.0);"), host);
         assertFalse(host.contains("kg_s.emission ="), host);
         assertNotEquals(surface(FRAGMENT_SOURCE, true).contentHash(), surface(FRAGMENT_SOURCE, false).contentHash());
     }
@@ -485,9 +485,10 @@ class PackSurfaceInjectorTest {
         String out = injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source();
         assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.albedo, kg_s.alpha);\n}"), out);
         String host = body(out, "void kg_surfaceHost()");
-        assertTrue(host.contains("kg_s.albedo = kg_s.albedo * (1.0 - min(kgv_strength, 1.0)) "
-                + "+ kgv_glow / max(kgv_strength, 1.0);"), host);
-        assertTrue(host.contains("kg_s.emission = kgv_strength;"), host);
+        assertTrue(host.contains("float kgv_share = min(kgv_strength, 1.0);"), host);
+        assertTrue(host.contains("kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), "
+                + "kgv_share * (2.0 - kgv_share));"), host);
+        assertTrue(host.contains("kg_s.emission = kgv_share * kgv_share;"), host);
         assertFalse(host.contains("discard"), "all of the surface is drawn, glowing or not");
         assertFalse(injector(surface(false)).fragment(PACK_FSH).source().contains("kgv_glow"));
     }
