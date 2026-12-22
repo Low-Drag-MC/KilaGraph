@@ -38,7 +38,7 @@ import java.util.Map;
  * {@link #apply} their full value set before their own draw — which this does (every field, every
  * sampler), so values never leak between materials.</p>
  */
-public final class KGMaterialValues {
+public final class KGMaterialValues implements SurfaceValues {
 
     /** EXPOSED-variable uniform fields (name -> type), set each draw from {@link #values}. */
     private final List<MaterialUniformLayout.Field> materialFields;
@@ -170,8 +170,23 @@ public final class KGMaterialValues {
      * The current components of uniform {@code uniformName} (a layout field name), or null if never set. The array
      * itself, possibly shared with the compiled graph's defaults: never modify it.
      */
+    @Override
     public float @Nullable [] value(String uniformName) {
         return values.get(uniformName);
+    }
+
+    @Override
+    public int texture(String sampler) {
+        return Minecraft.getInstance().getTextureManager().getTexture(sampler(sampler).texture()).getId();
+    }
+
+    @Override
+    public KGSamplerGl.GlSampler sampling(String sampler) {
+        return KGSamplerGl.params(sampler(sampler));
+    }
+
+    private SamplerDefault sampler(String sampler) {
+        return samplerBindings.getOrDefault(sampler, SamplerDefault.missing());
     }
 
     /** Sampler uniform name -> its current texture + params (read-only view). */

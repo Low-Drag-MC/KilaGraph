@@ -4,15 +4,16 @@ import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.CurveGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.GradientGlsl;
-import com.lowdragmc.kilagraph.rendertype.compiler.KGSamplerGl;
 import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
-import com.lowdragmc.kilagraph.rendertype.compiler.SamplerDefault;
+import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGBuiltinUniforms;
-import com.lowdragmc.kilagraph.rendertype.runtime.KGMaterialValues;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGSamplerBinder;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGWorldValues;
+import com.lowdragmc.kilagraph.rendertype.runtime.SurfaceValues;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.irisshaders.iris.gl.IrisRenderSystem;
+import net.irisshaders.iris.pathways.HandRenderer;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
@@ -22,7 +23,9 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.FloatBuffer;
@@ -32,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * A pack variant drawing a {@link CompiledSurface}, with what the variant needs beyond Iris's own setup: the
@@ -43,6 +47,10 @@ import java.util.Set;
  * The values are the whole of it: the graph's defaults come from them ({@code KGMaterialValues} bakes them). Several
  * draws after one bind, each with its own {@code apply()} and {@code clear()} (Iris's batched rendering), keep the
  * textures' sampler objects: {@link #applied} puts them back.</p>
+ *
+ * <p>What a host's own code in the surface reads ({@code ShaderGraphCompiler.hostPrelude}) is the host's to set, after
+ * {@link #bind}: its uniforms by {@link #uniformLocation}, its buffer textures by {@link #bindBufferTexture}. It keeps
+ * the locations it looked up in {@link #hostState}.</p>
  *
  * <p>Texture units: the overlay and lightmap ({@code Sampler1} / {@code Sampler2}) read the units Iris binds them to
  * (1 and 2). The material's own textures take the top units, from {@code min(GL_MAX_TEXTURE_IMAGE_UNITS, 128) - 1}
@@ -64,7 +72,7 @@ public final class PackSurfaceProgram {
 
     private record Texture(String sampler, int unit) {}
 
-    private record Bound(int location, String name) {}
+    private record Bound(int location, String name, @Nullable WorldValue world) {}
 
     // the program bind() last gave a material's textures, for applied(); render thread
     @Nullable
@@ -79,6 +87,10 @@ public final class PackSurfaceProgram {
     private final List<Bound> builtins = new ArrayList<>();
     // the sampler object bind() put on each of the textures' units
     private int[] samplerObjects = new int[0];
+    // the host's samplers (its own code's): it binds what they read
+    private final Map<String, Integer> hostUnits = new LinkedHashMap<>();
+    @Nullable
+    private Object hostState;
 
     private PackSurfaceProgram(ShaderInstance shader, boolean shadow) {
         this.shader = shader;
@@ -122,7 +134,7 @@ public final class PackSurfaceProgram {
             PackSurfaceBuiltins.Builtin builtin = PackSurfaceBuiltins.get(name);
             if (builtin == null || builtin.source() != PackSurfaceBuiltins.Source.BOUND) continue;
             int location = GlStateManager._glGetUniformLocation(program, builtin.glsl());
-            if (location != -1) out.builtins.add(new Bound(location, name));
+            if (location != -1) out.builtins.add(new Bound(location, name, WorldValue.byUniform(name)));
         }
 
         List<String> own = new ArrayList<>();
@@ -136,19 +148,27 @@ public final class PackSurfaceProgram {
                 default -> top.add(sampler);
             }
         }
+        List<String> host = new ArrayList<>();
+        for (String sampler : surface.hostSamplers()) {
+            if (GlStateManager._glGetUniformLocation(program, sampler) != -1) host.add(sampler);
+        }
         int maxUnits = Math.min(GlStateManager._getInteger(GL20.GL_MAX_TEXTURE_IMAGE_UNITS), GLSTATE_TRACKED_UNITS);
         int packUnits = 0;
         for (Map.Entry<String, Integer> active : ActiveUniforms.samplers(program).entrySet()) {
-            if (!own.contains(active.getKey()) && !RESERVED_SAMPLERS.contains(active.getKey())) {
+            String name = active.getKey();
+            if (!own.contains(name) && !host.contains(name) && !RESERVED_SAMPLERS.contains(name)) {
                 packUnits += active.getValue();
             }
         }
-        if (RESERVED_UNITS + packUnits + top.size() > maxUnits) {
+        int needed = top.size() + host.size();
+        if (RESERVED_UNITS + packUnits + needed > maxUnits) {
             return new Created(null, "not enough texture units: the pack's program takes "
-                    + (RESERVED_UNITS + packUnits) + ", the material needs " + top.size() + " more, the driver has "
+                    + (RESERVED_UNITS + packUnits) + ", the material needs " + needed + " more, the driver has "
                     + maxUnits);
         }
-        for (int i = 0; i < top.size(); i++) out.textures.add(new Texture(top.get(i), maxUnits - 1 - i));
+        int unit = maxUnits - 1;
+        for (String sampler : top) out.textures.add(new Texture(sampler, unit--));
+        for (String sampler : host) out.hostUnits.put(sampler, unit--);
         out.samplerObjects = new int[out.textures.size()];
 
         // Sampler uniforms are program state: set once. Iris never sets ours (it queues only its own).
@@ -157,6 +177,8 @@ public final class PackSurfaceProgram {
         for (Texture texture : out.textures) {
             GlStateManager._glUniform1i(GlStateManager._glGetUniformLocation(program, texture.sampler()), texture.unit());
         }
+        out.hostUnits.forEach((sampler, on) ->
+                GlStateManager._glUniform1i(GlStateManager._glGetUniformLocation(program, sampler), on));
         GlStateManager._glUseProgram(previous);
         return new Created(out, null);
     }
@@ -175,33 +197,59 @@ public final class PackSurfaceProgram {
      * Makes the variant the current program and gives it {@code values}' uniforms and textures and the current
      * pass's built-ins. Render thread, before the shader's {@code apply()}.
      */
-    public void bind(KGMaterialValues values) {
+    public void bind(SurfaceValues values) {
         RenderSystem.assertOnRenderThread();
         GlStateManager._glUseProgram(program);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            for (Field field : fields) upload(field, value(values, field.name()), stack);
+            // the values carry the graph's defaults, so nothing falls back here: a program is shared by every surface
+            // with the same content, which need not have the same defaults
+            for (Field field : fields) upload(field.location(), field.type(), values.value(field.name()), stack);
             for (Member member : members) {
-                float[] v = value(values, member.field());
+                float[] v = values.value(member.field());
                 GL20.glUniform4f(member.location(), at(v, member.offset()), at(v, member.offset() + 1),
                         at(v, member.offset() + 2), at(v, member.offset() + 3));
             }
             for (Bound builtin : builtins) uploadBuiltin(builtin, stack);
         }
         bound = textures.isEmpty() ? null : this;
-        if (textures.isEmpty()) return;
-        var textureManager = Minecraft.getInstance().getTextureManager();
-        Map<String, SamplerDefault> samplers = values.samplers();
         for (int i = 0; i < textures.size(); i++) {
             Texture texture = textures.get(i);
             if (texture.unit() <= 2) continue; // Iris binds the overlay and lightmap in apply()
-            SamplerDefault def = samplers.getOrDefault(texture.sampler(), SamplerDefault.missing());
             // Iris's own binds: they keep GlStateManager's per-unit record right with and without DSA, and Iris's
             // clear() takes the sampler object off again
-            IrisRenderSystem.bindTextureToUnit(GL11.GL_TEXTURE_2D, texture.unit(),
-                    textureManager.getTexture(def.texture()).getId());
-            samplerObjects[i] = KGSamplerBinder.samplerObject(KGSamplerGl.params(def));
+            IrisRenderSystem.bindTextureToUnit(GL11.GL_TEXTURE_2D, texture.unit(), values.texture(texture.sampler()));
+            samplerObjects[i] = KGSamplerBinder.samplerObject(values.sampling(texture.sampler()));
             IrisRenderSystem.bindSamplerToUnit(texture.unit(), samplerObjects[i]);
         }
+    }
+
+    /** Where the variant has the uniform {@code name}, or -1. For what the host's own code declares; look it up once. */
+    public int uniformLocation(String name) {
+        return GlStateManager._glGetUniformLocation(program, name);
+    }
+
+    /**
+     * What a host keeps with this program ({@link #uniformLocation}s it looked up), made by {@code make} the first time.
+     * One host draws a surface, so there is one of them.
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T hostState(Function<PackSurfaceProgram, T> make) {
+        if (hostState == null) hostState = make.apply(this);
+        return (T) hostState;
+    }
+
+    /**
+     * Puts the buffer texture {@code id} where the host's own {@code samplerBuffer} {@code sampler}
+     * ({@code ShaderGraphCompiler.hostSamplers}) reads it; nothing when the variant does not read it. Another target
+     * than the 2D textures Minecraft and Iris track, so it stays there and disturbs none of theirs.
+     */
+    public void bindBufferTexture(String sampler, int id) {
+        Integer unit = hostUnits.get(sampler);
+        if (unit == null) return;
+        int active = GlStateManager._getActiveTexture();
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+        GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, id);
+        GlStateManager._activeTexture(active);
     }
 
     /**
@@ -230,15 +278,8 @@ public final class PackSurfaceProgram {
         }
     }
 
-    // the values carry the graph's defaults (KGMaterialValues bakes them), so nothing falls back here: a program is
-    // shared by every surface with the same content, which need not have the same defaults
-    private static float @Nullable [] value(KGMaterialValues values, String name) {
-        return values.value(name);
-    }
-
-    private static void upload(Field field, float @Nullable [] v, MemoryStack stack) {
-        int location = field.location();
-        switch (field.type()) {
+    private static void upload(int location, GlslType type, float @Nullable [] v, MemoryStack stack) {
+        switch (type) {
             case FLOAT -> GL20.glUniform1f(location, at(v, 0));
             case INT, BOOL -> GL20.glUniform1i(location, (int) at(v, 0));
             case VEC2 -> GL20.glUniform2f(location, at(v, 0), at(v, 1));
@@ -255,6 +296,10 @@ public final class PackSurfaceProgram {
 
     private void uploadBuiltin(Bound builtin, MemoryStack stack) {
         int location = builtin.location();
+        if (builtin.world() != null) {
+            upload(location, builtin.world().type(), KGWorldValues.get(builtin.world()), stack);
+            return;
+        }
         switch (builtin.name()) {
             case "GameTime" -> GL20.glUniform1f(location, RenderSystem.getShaderGameTime());
             case "ScreenSize" -> {
@@ -284,11 +329,14 @@ public final class PackSurfaceProgram {
     }
 
     /**
-     * The view of the pass this variant draws in. Not {@code RenderSystem}'s model-view: a host that draws with its
-     * own model matrix folds it in there, and the shadow pass draws with the shadow view.
+     * The view of the pass this variant draws in: the shadow pass's, or the level's as Iris captured it. In the hand,
+     * which has none (the arm is placed in front of the camera, whatever it looks at), {@code RenderSystem}'s, as
+     * without a pack.
      */
     private Matrix4fc viewMatrix() {
-        return shadow ? ShadowRenderer.MODELVIEW : CapturedRenderingState.INSTANCE.getGbufferModelView();
+        if (shadow) return ShadowRenderer.MODELVIEW;
+        return HandRenderer.INSTANCE.isActive() ? RenderSystem.getModelViewMatrix()
+                : CapturedRenderingState.INSTANCE.getGbufferModelView();
     }
 
     private static void uniform(int location, @Nullable Vector3f v) {

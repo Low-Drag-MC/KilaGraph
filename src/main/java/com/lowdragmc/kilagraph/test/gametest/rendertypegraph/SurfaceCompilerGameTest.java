@@ -3,12 +3,16 @@ package com.lowdragmc.kilagraph.test.gametest.rendertypegraph;
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.editor.RenderTypeGraphResource;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.compiler.ShaderStage;
+import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
+import com.lowdragmc.kilagraph.rendertype.format.KGVertexElements;
 import com.lowdragmc.kilagraph.rendertype.iris.PackSurfaceBuiltins;
 import com.lowdragmc.kilagraph.rendertype.nodes.fog.ApplyFogNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
@@ -26,6 +30,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VaryingCustomVec4Block;
 import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.RenderEnvironmentSwitchNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.scene.WorldEnvironmentNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphLogger;
@@ -38,6 +43,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -518,6 +524,137 @@ public final class SurfaceCompilerGameTest {
             }
         }.compile().fragmentSource();
         assertTrue(helper, "the host's answer", hosted.contains("host_seenFront") && !hosted.contains("gl_FrontFacing"));
+        helper.succeed();
+    }
+
+    /** Each value of World Environment has its own port type and uniform, the same one in both environments. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void worldEnvironmentReadsOneUniform(GameTestHelper helper) {
+        for (WorldValue value : WorldValue.values()) {
+            RenderTypeGraph graph = new RenderTypeGraph();
+            NodeModel node = addNode(graph, WorldEnvironmentNode.class);
+            setOption(node, "value", value.id());
+            var out = node.getOutputsById().get("out");
+            assertEq(helper, value + ": the port has the value's type", value.type(), GlslType.of(out.getDataTypeHandle()));
+            emissionFrom(graph, node, "out");
+            CompiledShaderGraph program = compile(graph);
+            CompiledSurface surface = surface(graph);
+            assertEq(helper, value + ": the program's uniform", value.type(), program.builtinUniforms().get(value.uniform()));
+            assertEq(helper, value + ": the surface's", value.type(), surface.fragmentBuiltins().get(value.uniform()));
+            assertTrue(helper, value + ": and no other", program.builtinUniforms().keySet().stream()
+                    .filter(name -> name.startsWith(WorldValue.UNIFORM_PREFIX)).count() == 1);
+        }
+        helper.succeed();
+    }
+
+    // ---- what the pack is handed ----------------------------------------------------------------
+
+    /** An opaque graph's alpha shows nothing, so a pack that discards below 0.1 must not get it; a blended one's is
+     *  what it is drawn with. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void onlyABlendedSurfaceHandsItsAlphaOn(GameTestHelper helper) {
+        for (BlendMode blend : List.of(BlendMode.OPAQUE, BlendMode.TRANSLUCENT, BlendMode.ADDITIVE)) {
+            RenderTypeGraph graph = lit(new RenderTypeGraph());
+            var s = graph.getSettings();
+            graph.setSettings(new RenderTypeGraph.Settings(s.vertexFormatElements(), s.vertexFormatMode(), blend,
+                    s.depthTest(), s.depthWrite(), s.cull(), s.outputTarget(), s.affectsOutline(), s.sortOnUpload())
+                    .withShadingModel(s.shadingModel()));
+            String fsh = surface(graph).fragmentSource();
+            assertTrue(helper, blend + ": " + fsh, fsh.contains(blend == BlendMode.OPAQUE
+                    ? "kg_s.alpha = 1.0;" : "kg_s.alpha = kg_alpha;"));
+        }
+        helper.succeed();
+    }
+
+    /** The surface says whether it has an emission colour at all, so a host can skip the pass that draws it. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void surfaceSaysWhetherItEmits(GameTestHelper helper) {
+        RenderTypeGraph dark = lit(new RenderTypeGraph());
+        assertFalse(helper, "no Emission block", surface(dark).emitsColor());
+        RenderTypeGraph glowing = lit(new RenderTypeGraph());
+        emissionFrom(glowing, vec3(glowing, 0.25f, 0.5f, 0.75f), "out");
+        assertTrue(helper, "with one", surface(glowing).emitsColor());
+        RenderTypeGraph unlit = new RenderTypeGraph();
+        emissionFrom(unlit, vec3(unlit, 0.25f, 0.5f, 0.75f), "out");
+        assertFalse(helper, "an unlit graph's is in its colour", surface(unlit).emitsColor());
+        helper.succeed();
+    }
+
+    /** A host whose vertices are laid out its own way: it declares its data, reads the program's inputs in its own
+     *  code, places the vertex in the program's space, and draws the emission itself. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void hostAddsItsOwnDataToASurface(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        emissionFrom(graph, vec3(graph, 0.25f, 0.5f, 0.75f), "out");
+        class Host extends ShaderGraphCompiler {
+            Host(RenderTypeGraph graph) {
+                super(graph);
+            }
+
+            @Override
+            protected String hostPrelude(ShaderStage stage) {
+                return stage == ShaderStage.VERTEX ? "uniform samplerBuffer host_Rows;\nvec3 host_normal;\n"
+                        : "uniform float host_Cutoff;\n";
+            }
+
+            @Override
+            protected Collection<String> hostSamplers() {
+                return List.of("host_Rows");
+            }
+
+            @Override
+            protected String vertexPrologue() {
+                return "    host_normal = " + attributeRef(KGVertexElements.get("normal")) + ";\n";
+            }
+
+            @Override
+            protected ShaderExpr surfacePosition() {
+                return new ShaderExpr("host_place(kg_in_Position)", GlslType.VEC3);
+            }
+
+            @Override
+            protected ShaderExpr surfaceVertexNormal() {
+                return new ShaderExpr("host_normal", GlslType.VEC3);
+            }
+
+            @Override
+            protected String fragmentEpilogue() {
+                return "    if (kg_alpha < host_Cutoff) discard;\n";
+            }
+
+            @Override
+            protected String surfaceAlpha() {
+                return "max(kg_alpha, host_Cutoff)";
+            }
+
+            @Override
+            protected boolean hostDrawsEmission() {
+                return true;
+            }
+        }
+        CompiledSurface surface = new Host(graph).compileSurface();
+        String vsh = surface.vertexSource();
+        String fsh = surface.fragmentSource();
+        assertEq(helper, "its sampler is listed", List.of("host_Rows"), surface.hostSamplers());
+        assertTrue(helper, "its declarations", vsh.contains("uniform samplerBuffer host_Rows;")
+                && fsh.contains("uniform float host_Cutoff;"));
+        assertEq(helper, "an input only its own code reads is one the program sets", "vec3",
+                surface.vertexInputs().get("kg_in_Normal"));
+        assertTrue(helper, "declared before the code that reads it",
+                vsh.indexOf("vec3 kg_in_Normal;") < vsh.indexOf("host_normal = kg_in_Normal;"));
+        assertTrue(helper, "it places the vertex", vsh.contains("kg_outPosition = host_place(kg_in_Position);")
+                && vsh.contains("kg_outNormal = host_normal;"));
+        assertTrue(helper, "it cuts before the surface is handed on",
+                fsh.indexOf("host_Cutoff) discard;") < fsh.indexOf("kg_s.albedo = ")
+                        && fsh.contains("kg_s.alpha = max(kg_alpha, host_Cutoff);"));
+        assertTrue(helper, "the pack makes nothing glow", fsh.contains("kg_s.emission = 0.0;")
+                && !fsh.contains("kg_s.emissionColor = vec3(0.0);"));
+        assertFalse(helper, "another surface than without the host",
+                surface.contentHash().equals(surface(graph).contentHash()));
         helper.succeed();
     }
 }

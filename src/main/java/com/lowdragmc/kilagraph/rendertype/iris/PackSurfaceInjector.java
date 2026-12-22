@@ -254,13 +254,20 @@ public final class PackSurfaceInjector {
         return varying.replaceFirst("^kg_v_", "kg_vv_");
     }
 
+    /** The fragment stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}. */
+    public Result fragment(String patched) {
+        return fragment(patched, PackSurfaceOutput.SURFACE);
+    }
+
     /**
      * The fragment stage of a variant.
      *
      * @param patched the pack program's fragment stage as Iris patched it
+     * @param output  what the pack is given as the surface
      * @throws IllegalArgumentException if the stage has no single {@code main()}
      */
-    public Result fragment(String patched) {
+    public Result fragment(String patched, PackSurfaceOutput output) {
+        boolean emission = output == PackSurfaceOutput.EMISSION;
         var forwarded = PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet());
         var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
         String source = renameReads(redirect.source(), "iris_ColorModulator", "vec4(1.0)");
@@ -279,9 +286,16 @@ public final class PackSurfaceInjector {
         definitions.append(surface.fragmentSource());
         definitions.append(CompiledSurface.STRUCT_NAME).append(" kg_s;\n");
         definitions.append("void ").append(SURFACE_HOST).append("() {\n    kg_s = ")
-                .append(CompiledSurface.SURFACE_FUNCTION).append("();\n}\n");
+                .append(CompiledSurface.SURFACE_FUNCTION).append("();\n");
+        if (emission) {
+            // black adds nothing to the colour, but a pack writes its other buffers for every pixel drawn
+            definitions.append("    if (max(kg_s.emissionColor.r, max(kg_s.emissionColor.g, kg_s.emissionColor.b))")
+                    .append(" < 1.0 / 512.0) discard;\n");
+        }
+        definitions.append("}\n");
         definitions.append("vec4 ").append(READS.get(Role.ALBEDO)).append("(vec2 kgv_uv) {\n")
-                .append("    return vec4(kg_s.albedo, kg_s.alpha);\n}\n");
+                .append("    return vec4(kg_s.").append(emission ? "emissionColor" : "albedo")
+                .append(", kg_s.alpha);\n}\n");
         // LabPBR: normal xy in 0..1 with AO and height; smoothness, F0 (metal = 255), porosity or SSS, emission < 255
         definitions.append("vec4 ").append(READS.get(Role.NORMALS)).append("(vec2 kgv_uv) {\n")
                 .append("    return vec4(normalize(kg_s.normal).xy * 0.5 + 0.5, kg_s.ao, kg_s.height);\n}\n");

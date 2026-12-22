@@ -153,12 +153,12 @@ class PackSurfaceInjectorTest {
         inputs.put("kg_in_Position", "vec3");
         inputs.put("kg_in_UV2", "ivec2");
         inputs.put("kg_in_Tangent", "vec4");
-        return new CompiledSurface(VERTEX_SOURCE, FRAGMENT_SOURCE, vertexIncludes, List.of(),
+        return new CompiledSurface(VERTEX_SOURCE, FRAGMENT_SOURCE, List.of(), vertexIncludes, List.of(),
                 vertexBuiltins, map("ModelViewMat", GlslType.MAT4, "ModelOffset", GlslType.VEC3,
                 "FogStart", GlslType.FLOAT),
                 inputs, map("kg_v_uv0", GlslType.VEC2, "kg_v_color", GlslType.VEC4, "kg_v_fog", GlslType.FLOAT),
                 new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(), null, errors, unsupported,
-                List.of(), false, false, sceneColor, false, displaces, displaces, false);
+                List.of(), false, false, sceneColor, false, displaces, displaces, false, true);
     }
 
     private static CompiledSurface surface(boolean displaces) {
@@ -398,6 +398,16 @@ class PackSurfaceInjectorTest {
             assertTrue(out.indexOf("vec4 " + function + "(ivec2 kgv_texel, int kgv_lod) {")
                     > out.indexOf("void main()"), function);
         }
+    }
+
+    @Test
+    void emissionOutputIsTheEmissionColourWhereThereIsAny() {
+        String out = injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.EMISSION).source();
+        assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.emissionColor, kg_s.alpha);\n}"),
+                out);
+        String host = body(out, "void kg_surfaceHost()");
+        assertTrue(host.contains("kg_s = kg_surface();"), host);
+        assertTrue(host.contains("kg_s.emissionColor.b)) < 1.0 / 512.0) discard;"), host);
     }
 
     // ---- refusals -------------------------------------------------------------------------------

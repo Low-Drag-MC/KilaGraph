@@ -2,15 +2,10 @@ package com.lowdragmc.kilagraph.rendertype.iris;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
-import com.lowdragmc.kilagraph.rendertype.runtime.KGMaterialValues;
+import com.lowdragmc.kilagraph.rendertype.runtime.SurfaceValues;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
-import net.irisshaders.iris.Iris;
-import net.irisshaders.iris.pathways.HandRenderer;
-import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.pipeline.programs.ShaderKey;
-import net.irisshaders.iris.shadows.ShadowRenderer;
-import net.irisshaders.iris.vertices.ImmediateState;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -18,15 +13,12 @@ import org.slf4j.Logger;
 
 /**
  * What a graph material's render type draws with while a shader pack draws the level: the variant of the program the
- * pack draws a vanilla entity with in the same pass, so the pack lights, shadows and fogs it like its own entities.
- * Where it gets none (the variant is still being built, the hand, a surface no pack can draw), the material's own
- * program is used, which Iris lets write nothing there.
+ * pack draws a vanilla entity with in the same pass ({@link PackSurfaceKeys}), so the pack lights, shadows and fogs it
+ * like its own entities. Where it gets none (the variant is still being built, a surface no pack can draw), the
+ * material's own program is used, which Iris lets write nothing there.
  *
- * <p>The pass picks the program as Iris picks it for vanilla's entity shaders ({@code MixinGameRenderer}): the shadow
- * program in the shadow pass, otherwise the entity programs while the level is drawn into its main target. A lit
- * graph takes the solid program when opaque and the translucent one otherwise; an unlit one the glowing eyes, with
- * the render type's own blend rather than the eyes' additive one. Unlike Iris, a block entity's renderer drawing it
- * gets these entity programs too, not the pack's block programs (no variants are built from those yet).</p>
+ * <p>An unlit graph takes the glowing eyes' program with the render type's own blend rather than the eyes' additive
+ * one.</p>
  *
  * <p>Render thread. Links against Iris: only touch it when Iris is installed.</p>
  */
@@ -40,8 +32,7 @@ public final class PackRenderType {
     private static String broken;
 
     private final CompiledSurface surface;
-    private final boolean lit;
-    private final RenderTypeGraph.Settings.BlendMode blend;
+    private final PackSurfaceKeys.Kind kind;
     @Nullable
     private PackSurface pack;
     // the program the last shader() handed out, for the uniform step of the same draw
@@ -51,17 +42,13 @@ public final class PackRenderType {
 
     public PackRenderType(CompiledSurface surface) {
         this.surface = surface;
-        this.lit = surface.settings().isLit();
-        this.blend = surface.settings().blend();
+        this.kind = kind(surface.settings());
     }
 
-    /** The key Iris's programs are picked by, for a graph drawn in the shadow pass or the level. */
-    static ShaderKey key(boolean shadowPass, boolean lit, RenderTypeGraph.Settings.BlendMode blend) {
-        if (shadowPass) return ShaderKey.SHADOW_ENTITIES_CUTOUT;
-        // vanilla's eyes render type gets ENTITIES_EYES: no alpha cut but zero, so a soft edge keeps its fade
-        if (!lit) return ShaderKey.ENTITIES_EYES;
-        return blend == RenderTypeGraph.Settings.BlendMode.OPAQUE ? ShaderKey.ENTITIES_SOLID
-                : ShaderKey.ENTITIES_TRANSLUCENT;
+    static PackSurfaceKeys.Kind kind(RenderTypeGraph.Settings settings) {
+        if (!settings.isLit()) return PackSurfaceKeys.Kind.UNLIT;
+        return settings.blend() == RenderTypeGraph.Settings.BlendMode.OPAQUE ? PackSurfaceKeys.Kind.LIT
+                : PackSurfaceKeys.Kind.LIT_TRANSLUCENT;
     }
 
     /**
@@ -74,7 +61,7 @@ public final class PackRenderType {
         if (released || broken != null) return null;
         ShaderKey key;
         try {
-            key = currentKey();
+            key = PackSurfaceKeys.current(kind);
         } catch (LinkageError e) {
             // an Iris whose internals moved: drawing the material must not throw every frame
             broken = e.toString();
@@ -82,26 +69,16 @@ public final class PackRenderType {
             return null;
         }
         if (key == null) return null;
-        if (pack == null) pack = PackSurface.of(surface, !lit);
+        if (pack == null) pack = PackSurface.of(surface, kind == PackSurfaceKeys.Kind.UNLIT);
         drawing = pack.program(key);
         return drawing == null ? null : drawing.shader();
-    }
-
-    @Nullable
-    private ShaderKey currentKey() {
-        if (ImmediateState.bypass) return null;
-        if (!(Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline)) return null;
-        if (ShadowRenderer.ACTIVE) return key(true, lit, blend);
-        // the hand has programs of its own, which no variant is built from
-        if (HandRenderer.INSTANCE.isActive() || !pipeline.shouldOverrideShaders()) return null;
-        return key(false, lit, blend);
     }
 
     /**
      * Gives the program {@link #shader} handed out the material's values, if it is the one about to draw. False when
      * the material's own program draws.
      */
-    public boolean bind(KGMaterialValues values) {
+    public boolean bind(SurfaceValues values) {
         if (drawing == null || RenderSystem.getShader() != drawing.shader()) return false;
         drawing.bind(values);
         return true;

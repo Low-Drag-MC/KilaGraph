@@ -23,6 +23,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableScope;
 import com.mojang.logging.LogUtils;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -288,12 +289,13 @@ public class ShaderGraphCompiler {
         String surface = surfaceFill(out, fragmentEpilogue());
 
         current = vertex;
-        line(CompiledSurface.OUT_POSITION + " = " + convert(modelPosition(), GlslType.VEC3).code() + ";");
-        line(CompiledSurface.OUT_NORMAL + " = " + convert(modelNormal(), GlslType.VEC3).code() + ";");
+        line(CompiledSurface.OUT_POSITION + " = " + convert(surfacePosition(), GlslType.VEC3).code() + ";");
+        line(CompiledSurface.OUT_NORMAL + " = " + convert(surfaceVertexNormal(), GlslType.VEC3).code() + ";");
 
+        String vertexSource = assembleSurfaceVertex();
+        String fragmentSource = assembleSurfaceFragment(surface);
         return new CompiledSurface(
-                assembleSurfaceVertex(),
-                assembleSurfaceFragment(surface),
+                vertexSource, fragmentSource, List.copyOf(hostSamplers()),
                 List.copyOf(vertex.includes), List.copyOf(fragment.includes),
                 ordered(vertex.builtinUniforms), ordered(fragment.builtinUniforms),
                 ordered(surfaceVertexInputs), surfaceVaryings(),
@@ -301,7 +303,8 @@ public class ShaderGraphCompiler {
                 new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
                 graph.getSettings(), new ArrayList<>(stageErrors.values()), List.copyOf(unsupported),
                 new ArrayList<>(missingAttributes), usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
-                displacedPosition != null, displacedNormal != null, tangentBasisDegraded);
+                displacedPosition != null, displacedNormal != null, tangentBasisDegraded,
+                isLit() && out.emission != null);
     }
 
     /**
@@ -466,7 +469,7 @@ public class ShaderGraphCompiler {
         sb.append(epilogue);
         sb.append("    kg_Surface kg_s;\n");
         sb.append("    kg_s.albedo = kg_baseColor;\n");
-        sb.append("    kg_s.alpha = kg_alpha;\n");
+        sb.append("    kg_s.alpha = ").append(surfaceAlpha()).append(";\n");
         sb.append("    kg_s.normal = ").append(normal != null ? normal.code() : "vec3(0.0, 0.0, 1.0)").append(";\n");
         sb.append("    kg_s.smoothness = ").append(lit ? orDefault(out.smoothness, "0.0") : "0.0").append(";\n");
         sb.append("    kg_s.metallic = ").append(lit ? orDefault(out.metallic, "0.0") : "0.0").append(";\n");
@@ -478,6 +481,7 @@ public class ShaderGraphCompiler {
         sb.append("    kg_s.emissionColor = ").append(emissionColor).append(";\n");
         String emission = !lit ? "0.0"
                 : out.emissiveness != null ? out.emissiveness.code()
+                : hostDrawsEmission() ? "0.0"
                 : "max(kg_s.emissionColor.r, max(kg_s.emissionColor.g, kg_s.emissionColor.b))";
         sb.append("    kg_s.emission = ").append(emission).append(";\n");
         return sb.toString();
@@ -485,6 +489,43 @@ public class ShaderGraphCompiler {
 
     private static String orDefault(@Nullable ShaderExpr value, String fallback) {
         return value != null ? value.code() : fallback;
+    }
+
+    /**
+     * The alpha a surface compile hands the pack, given the graph's final {@code kg_alpha}: 1 for an opaque graph, whose
+     * alpha shows nothing. A pack's shadow, hand and block programs discard below 0.1 whatever is drawn with them, so
+     * an opaque surface with a low alpha would lose its shadow, or vanish in the hand. A host whose materials choose the
+     * blend overrides this.
+     */
+    protected String surfaceAlpha() {
+        return graph.getSettings().blend() == RenderTypeGraph.Settings.BlendMode.OPAQUE ? "1.0" : "kg_alpha";
+    }
+
+    /**
+     * Whether the host draws a lit surface's {@code emissionColor} itself, over what the pack lit (a program built for
+     * {@code PackSurfaceOutput.EMISSION}). The strength the surface hands the pack is then the Emissiveness block's
+     * alone: a pack can only make the surface glow in its own albedo's colour, which over the host's would be a second
+     * glow. Default: no, so without that block the emission colour's brightest channel is the strength.
+     */
+    protected boolean hostDrawsEmission() {
+        return false;
+    }
+
+    /**
+     * Where a surface compile tells the pack's program the vertex is ({@link CompiledSurface#OUT_POSITION}), in the
+     * space of that program's own position attribute. Default: {@link #modelPosition()}. A host whose attribute is in
+     * another space than its {@link #modelPosition()} overrides this.
+     */
+    protected ShaderExpr surfacePosition() {
+        return modelPosition();
+    }
+
+    /**
+     * The normal a surface compile hands the pack's program ({@link CompiledSurface#OUT_NORMAL}), in the space of that
+     * program's own normal attribute: see {@link #surfacePosition()}. Default: {@link #modelNormal()}.
+     */
+    protected ShaderExpr surfaceVertexNormal() {
+        return modelNormal();
     }
 
     /**
@@ -501,9 +542,20 @@ public class ShaderGraphCompiler {
      * Declarations a host adds to a stage that the graph's own cannot express (an include laying out the host's
      * per-draw data, buffer samplers, arrays, {@code #define}s), emitted after the graph's uniforms and varyings and
      * before its helper functions, in both the program and the surface compile. Default: none.
+     *
+     * <p>A surface's go into the pack's program with the graph's code, so they are named to collide with nothing of a
+     * pack's (a prefix of the host's own), and its samplers are listed in {@link #hostSamplers()}.</p>
      */
     protected String hostPrelude(ShaderStage stage) {
         return "";
+    }
+
+    /**
+     * The samplers {@link #hostPrelude} declares in a surface compile, of any type: each gets a texture unit in the
+     * pack's program, which the host binds itself. Asked once both stages compiled. Default: none.
+     */
+    protected Collection<String> hostSamplers() {
+        return List.of();
     }
 
     /**
@@ -704,11 +756,11 @@ public class ShaderGraphCompiler {
     protected ShaderExpr meshNormal() {
         return varyingInput("kg_worldNormal", GlslType.VEC3,
                 () -> {
-                    useBuiltinUniform("ModelViewMat", GlslType.MAT4);
+                    String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
                     // modelNormal(): a driven Normal block feeds the world normal (Fresnel etc.) too.
                     ShaderExpr n = modelNormal();
                     ShaderExpr iView = transformField("IViewMat", GlslType.MAT4); // view -> world (rotation)
-                    return new ShaderExpr("normalize(mat3(" + iView.code() + ") * mat3(ModelViewMat) * "
+                    return new ShaderExpr("normalize(mat3(" + iView.code() + ") * mat3(" + mv + ") * "
                             + n.code() + ")", GlslType.VEC3);
                 },
                 // The preview mesh's own (object-space) normal, interpolated. The preview camera looks down
@@ -728,9 +780,9 @@ public class ShaderGraphCompiler {
     protected ShaderExpr meshViewDir() {
         return varyingInput("kg_worldViewDir", GlslType.VEC3,
                 () -> {
-                    useBuiltinUniform("ModelViewMat", GlslType.MAT4);
+                    String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
                     ShaderExpr iView = transformField("IViewMat", GlslType.MAT4); // view -> world (rotation)
-                    String viewPos = "(ModelViewMat * vec4(" + modelPosition().code() + ", 1.0)).xyz";
+                    String viewPos = "(" + mv + " * vec4(" + modelPosition().code() + ", 1.0)).xyz";
                     return new ShaderExpr("normalize(mat3(" + iView.code() + ") * (-" + viewPos + "))",
                             GlslType.VEC3);
                 },
@@ -2123,6 +2175,9 @@ public class ShaderGraphCompiler {
      * The program it goes into adds the includes, built-in uniforms and varyings ({@link CompiledSurface}).
      */
     private String assembleSurfaceVertex() {
+        // first: either may read a vertex input, which is declared below
+        String prelude = hostPrelude(ShaderStage.VERTEX);
+        String prologue = vertexPrologue();
         StringBuilder sb = new StringBuilder();
         appendStructDecls(sb, vertex);
         String uniforms = layout.declareGlsl();
@@ -2132,10 +2187,10 @@ public class ShaderGraphCompiler {
         }
         sb.append("vec3 ").append(CompiledSurface.OUT_POSITION).append(";\n");
         sb.append("vec3 ").append(CompiledSurface.OUT_NORMAL).append(";\n");
-        sb.append(hostPrelude(ShaderStage.VERTEX));
+        sb.append(prelude);
         appendFunctions(sb, vertex);
         sb.append("\nvoid ").append(CompiledSurface.VERTEX_FUNCTION).append("() {\n");
-        sb.append(vertexPrologue());
+        sb.append(prologue);
         sb.append(vertex.body).append("}\n");
         return sb.toString();
     }

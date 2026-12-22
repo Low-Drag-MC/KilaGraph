@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.pipeline.programs.ShaderKey;
 import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import net.irisshaders.iris.vertices.IrisVertexFormats;
@@ -17,6 +18,7 @@ import org.slf4j.Logger;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -45,7 +47,7 @@ public final class PackSurface {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     // bump when the injection changes, so no program built by an older one is reused under the same name
-    private static final String VERSION = "kilagraph:pack_surface/1";
+    private static final String VERSION = "kilagraph:pack_surface/2";
     // the vertex attributes Iris's patch renames to iris_<name>
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
 
@@ -53,7 +55,10 @@ public final class PackSurface {
     // unreleased surfaces by content hash: the variants of a hash are freed when the last one is released
     private static final Map<Long, Integer> USERS = new HashMap<>();
 
+    private static final int KEYS = ShaderKey.values().length;
+
     private final CompiledSurface surface;
+    private final PackSurfaceOutput output;
     @Nullable
     private final PackSurfaceInjector injector;
     @Nullable
@@ -61,11 +66,16 @@ public final class PackSurface {
     private final long hash;
     private final boolean ownBlend;
     private final Map<ShaderKey, PackVariantSpec> specs = new EnumMap<>(ShaderKey.class);
+    // the final answers for each key (a program, or why there is none) in the pipeline whose serial this is: a host asks
+    // several times per draw, and only a build still running needs asking about again
+    private final PackSurfaceProgram.Created[] answers = new PackSurfaceProgram.Created[KEYS];
+    private int answersSerial;
     private boolean released;
 
-    private PackSurface(CompiledSurface surface, @Nullable PackSurfaceInjector injector, @Nullable String unsupported,
-                        long hash, boolean ownBlend) {
+    private PackSurface(CompiledSurface surface, PackSurfaceOutput output, @Nullable PackSurfaceInjector injector,
+                        @Nullable String unsupported, long hash, boolean ownBlend) {
         this.surface = surface;
+        this.output = output;
         this.injector = injector;
         this.unsupported = unsupported;
         this.hash = hash;
@@ -73,46 +83,45 @@ public final class PackSurface {
         if (unsupported == null) USERS.merge(hash, 1, Integer::sum);
     }
 
-    /** Reads the surface's {@code #moj_import}s from the resource manager; its programs take the pack's blend. */
+    /** Its programs draw the surface, with the pack's blend. */
     public static PackSurface of(CompiledSurface surface) {
         return of(surface, false);
+    }
+
+    /** Its programs draw the surface. See {@link #of(CompiledSurface, PackSurfaceOutput, boolean)}. */
+    public static PackSurface of(CompiledSurface surface, boolean ownBlend) {
+        return of(surface, PackSurfaceOutput.SURFACE, ownBlend);
     }
 
     /**
      * Reads the surface's {@code #moj_import}s from the resource manager.
      *
+     * @param output   what the pack is given as the surface; one surface drawn both ways takes one of these each
      * @param ownBlend whether the programs outside the shadow pass draw with the blend the draw sets up, rather than
      *                 the one the pack (or Iris, for the kind of program) gives them: additive, for the glowing eyes
      *                 an unlit surface is drawn with. The shadow pass keeps the pack's.
      */
-    public static PackSurface of(CompiledSurface surface, boolean ownBlend) {
-        return of(surface, PackSurface::readInclude, ownBlend);
+    public static PackSurface of(CompiledSurface surface, PackSurfaceOutput output, boolean ownBlend) {
+        return of(surface, output, ownBlend, PackSurface::readInclude);
     }
 
     /** @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none */
-    public static PackSurface of(CompiledSurface surface, Function<String, String> includes) {
-        return of(surface, includes, false);
-    }
-
-    /**
-     * @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none
-     * @param ownBlend see {@link #of(CompiledSurface, boolean)}
-     */
-    public static PackSurface of(CompiledSurface surface, Function<String, String> includes, boolean ownBlend) {
+    public static PackSurface of(CompiledSurface surface, PackSurfaceOutput output, boolean ownBlend,
+                                 Function<String, String> includes) {
         RenderSystem.assertOnRenderThread();
         String unsupported = PackSurfaceInjector.unsupportedReason(surface);
-        if (unsupported != null) return new PackSurface(surface, null, unsupported, 0, ownBlend);
+        if (unsupported != null) return new PackSurface(surface, output, null, unsupported, 0, ownBlend);
         StringBuilder content = new StringBuilder(VERSION).append('\n').append(surface.contentHash()).append('\n')
-                .append(ownBlend ? "own blend" : "pack blend").append('\n');
+                .append(output).append('\n').append(ownBlend ? "own blend" : "pack blend").append('\n');
         try {
             var injector = new PackSurfaceInjector(surface, path -> {
                 String source = includes.apply(path);
                 content.append(path).append('\n').append(source).append('\0');
                 return source;
             });
-            return new PackSurface(surface, injector, null, PackVariantNames.hash64(content), ownBlend);
+            return new PackSurface(surface, output, injector, null, PackVariantNames.hash64(content), ownBlend);
         } catch (RuntimeException e) {
-            return new PackSurface(surface, null, "cannot inline the graph's includes: " + e.getMessage(), 0,
+            return new PackSurface(surface, output, null, "cannot inline the graph's includes: " + e.getMessage(), 0,
                     ownBlend);
         }
     }
@@ -125,11 +134,21 @@ public final class PackSurface {
         RenderSystem.assertOnRenderThread();
         if (released) return;
         released = true;
+        Arrays.fill(answers, null);
         if (unsupported != null) return;
         if (USERS.merge(hash, -1, Integer::sum) > 0) return;
         USERS.remove(hash);
         PROGRAMS.remove(hash, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
         PackVariants.release(hash);
+    }
+
+    /**
+     * Moves every time a variant's program is deleted because its last surface was {@linkplain #release released}. GL
+     * hands a deleted program's name out again, so what a host keeps by program name is stale once this moves, as it is
+     * once Iris replaces its pipelines.
+     */
+    public static int releases() {
+        return PackVariants.releases();
     }
 
     /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
@@ -154,8 +173,27 @@ public final class PackSurface {
     @Nullable
     public PackSurfaceProgram program(ShaderKey key) {
         if (unsupported != null) return null;
-        PackVariant variant = PackVariants.request(key, spec(key));
-        return variant.ready() ? created(variant, key).program() : null;
+        checkLive();
+        var pipelines = Iris.getPipelineManager();
+        if (!(pipelines.getPipelineNullable() instanceof IrisRenderingPipeline pipeline)) return null;
+        int serial = PROGRAMS.table(pipeline, pipelines.getVersionCounterForSodiumShaderReload()).serial();
+        if (serial != answersSerial) {
+            Arrays.fill(answers, null);
+            answersSerial = serial;
+        }
+        PackSurfaceProgram.Created answer = answers[key.ordinal()];
+        if (answer == null) {
+            PackVariant variant = PackVariants.request(key, spec(key));
+            if (variant.ready()) {
+                answer = created(variant, key);
+            } else if (variant.status() == PackVariant.Status.FAILED) {
+                answer = new PackSurfaceProgram.Created(null, variant.error());
+            } else {
+                return null;
+            }
+            answers[key.ordinal()] = answer;
+        }
+        return answer.program();
     }
 
     private void checkLive() {
@@ -205,12 +243,13 @@ public final class PackSurface {
         return specs.computeIfAbsent(key, k -> {
             Set<String> attributes = attributes(k);
             PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
-            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, stages, attributes),
+            PackSurfaceOutput output = this.output;
+            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, output, stages, attributes),
                     ownBlend && !k.isShadow());
         });
     }
 
-    private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector,
+    private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector, PackSurfaceOutput output,
                                                         Map<PatchShaderType, String> stages, Set<String> attributes) {
         if (stages.get(PatchShaderType.TESS_CONTROL) != null || stages.get(PatchShaderType.TESS_EVAL) != null) {
             throw new IllegalStateException("the pack's program has tessellation stages");
@@ -220,7 +259,7 @@ public final class PackSurface {
                 injector.vertex(Objects.requireNonNull(stages.get(PatchShaderType.VERTEX)), attributes,
                         geometry != null).source());
         if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
-        var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)));
+        var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)), output);
         if (!fragment.residualReads().isEmpty()) {
             LOGGER.debug("[KilaGraph] pack reads left on its own textures: {}", fragment.residualReads());
         }

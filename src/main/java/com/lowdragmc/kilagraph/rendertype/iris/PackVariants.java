@@ -79,6 +79,7 @@ public final class PackVariants {
     private static String hooksBroken;
     @Nullable
     private static Boolean parallelCompile;
+    private static int releases;
 
     private PackVariants() {}
 
@@ -150,6 +151,16 @@ public final class PackVariants {
             slot.release();
         }
         PENDING.removeIf(slot -> slot.build == null);
+    }
+
+    /** How many built variants {@link #release} has deleted: see {@link PackSurface#releases()}. */
+    static int releases() {
+        return releases;
+    }
+
+    /** How many variants are being built now, in every live pipeline. */
+    public static int pending() {
+        return PENDING.size();
     }
 
     /** Why no variant can be built right now, or null if one can. */
@@ -560,6 +571,7 @@ public final class PackVariants {
             // closes the stages too, Iris's extra ones included (MixinProgramManager)
             shader.close();
             pipeline = null;
+            releases++;
         }
     }
 

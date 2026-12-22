@@ -31,16 +31,19 @@ import java.util.UUID;
  *                           {@code void kg_vertex()}
  * @param fragmentSource     structs, material uniforms, {@link #STRUCT}, the host's prelude, helper functions and
  *                           {@code kg_Surface kg_surface()}
+ * @param hostSamplers       the samplers the host's prelude declares ({@link ShaderGraphCompiler#hostSamplers()})
  * @param vertexInputs       the {@code kg_in_*} globals the vertex source reads: name -> GLSL type
  * @param varyings           GLSL identifier ({@code kg_v_*}) -> type
  * @param unsupportedBlocks  blocks a pack's program cannot honour (the clip-space Position block): a host draws a graph
  *                           with any of these its own way
  * @param displacesPosition  whether a Position block moves the vertex ({@link #OUT_POSITION} differs from the input)
  * @param displacesNormal    whether a Normal block turns the vertex normal
+ * @param emitsColor         whether a lit graph has an Emission block, so {@code emissionColor} is not always black
  */
 public record CompiledSurface(
         String vertexSource,
         String fragmentSource,
+        List<String> hostSamplers,
         List<String> vertexIncludes,
         List<String> fragmentIncludes,
         Map<String, GlslType> vertexBuiltins,
@@ -62,7 +65,8 @@ public record CompiledSurface(
         boolean usesSceneDepth,
         boolean displacesPosition,
         boolean displacesNormal,
-        boolean tangentBasisDegraded) {
+        boolean tangentBasisDegraded,
+        boolean emitsColor) {
 
     /** Prefix of the vertex inputs: {@code kg_in_} + the vertex element's attribute name. */
     public static final String INPUT_PREFIX = "kg_in_";
@@ -129,14 +133,14 @@ public record CompiledSurface(
     }
 
     /**
-     * A hash of everything that decides the GLSL a host builds from this: the sources, includes, built-ins, inputs and
-     * varyings. Two surfaces with the same hash compile to the same program.
+     * A hash of everything that decides the GLSL a host builds from this: the sources, samplers, includes, built-ins,
+     * inputs and varyings. Two surfaces with the same hash compile to the same program.
      */
     public String contentHash() {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (Object part : List.of(vertexSource, fragmentSource, vertexIncludes, fragmentIncludes, vertexBuiltins,
-                    fragmentBuiltins, vertexInputs, varyings)) {
+            for (Object part : List.of(vertexSource, fragmentSource, hostSamplers, vertexIncludes, fragmentIncludes,
+                    vertexBuiltins, fragmentBuiltins, vertexInputs, varyings)) {
                 digest.update(part.toString().getBytes(StandardCharsets.UTF_8));
                 digest.update((byte) 0);
             }
