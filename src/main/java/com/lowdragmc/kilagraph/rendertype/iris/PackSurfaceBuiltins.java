@@ -60,6 +60,7 @@ public final class PackSurfaceBuiltins {
         bound("kg_ViewMat", GlslType.MAT4, "kg_ViewMat");
         bound("kg_IViewMat", GlslType.MAT4, "kg_IViewMat");
         bound("kg_CameraBlockPos", GlslType.VEC3, "kg_CameraBlockPos");
+        bound("kg_CameraBlockPosInt", GlslType.IVEC3, "kg_CameraBlockPosInt");
         bound("kg_CameraOffset", GlslType.VEC3, "kg_CameraOffset");
     }
 

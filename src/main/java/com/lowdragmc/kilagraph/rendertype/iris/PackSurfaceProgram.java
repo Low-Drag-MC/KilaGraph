@@ -270,6 +270,10 @@ public final class PackSurfaceProgram {
                 var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                 GL20.glUniform3f(location, (float) Math.floor(p.x), (float) Math.floor(p.y), (float) Math.floor(p.z));
             }
+            case "kg_CameraBlockPosInt" -> {
+                var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+                GL20.glUniform3i(location, (int) Math.floor(p.x), (int) Math.floor(p.y), (int) Math.floor(p.z));
+            }
             case "kg_CameraOffset" -> {
                 var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                 GL20.glUniform3f(location, (float) (Math.floor(p.x) - p.x), (float) (Math.floor(p.y) - p.y),

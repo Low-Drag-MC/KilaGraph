@@ -104,6 +104,7 @@ public final class ShaderGoldenGameTest {
         List<String> failures = new ArrayList<>();
         int compiled = 0;
         Set<String> compiledNodes = new HashSet<>();
+        Set<String> fixedFog = new HashSet<>();
         for (int i = 0; i < cases.size(); i++) {
             CompoundTag c = cases.getCompound(i);
             if (c.getCompound("result").contains("fsh")) {
@@ -117,6 +118,11 @@ public final class ShaderGoldenGameTest {
             }
             CompoundTag actual = compileCase(cls, c.getCompound("options"), c.getString("port"), c.getString("target"));
             CompoundTag expected = c.getCompound("result");
+            if (callsMissingFogFunction(expected)) {
+                fixedFog.add(c.getString("node"));
+                if (callsMissingFogFunction(actual)) failures.add(caseName(c) + ": calls a fog function 1.21.1 lacks");
+                continue;
+            }
             if (!expected.equals(actual)) failures.add(caseName(c) + ": " + firstDifference(expected, actual));
         }
         // a fixture of mostly incompatible or failed cases would compare nothing
@@ -125,6 +131,9 @@ public final class ShaderGoldenGameTest {
         }
         if (!compiledNodes.containsAll(List.of("rt_position", "rt_transform", "rt_camera", "rt_globals_ubo"))) {
             failures.add("the position and camera nodes are missing from " + file + ": " + compiledNodes);
+        }
+        if (!fixedFog.equals(Set.of("rt_frag_spherical_distance", "rt_frag_cylindrical_distance"))) {
+            failures.add("nodes excused for a fog function 1.21.1 lacks: " + fixedFog);
         }
         // every pin of every node, in order: an output added to an old node shows up here even when the GLSL of
         // the old outputs does not change
@@ -198,7 +207,7 @@ public final class ShaderGoldenGameTest {
     }
 
     /** Every combination of the node's choice and boolean options; other options keep their default. */
-    private static List<CompoundTag> optionCombinations(Class<? extends Node> cls) {
+    static List<CompoundTag> optionCombinations(Class<? extends Node> cls) {
         NodeModel model = addNode(new RenderTypeGraph(), cls);
         Node node = model instanceof ICustomNodeModel custom ? custom.getNode() : null;
         Map<String, List<Tag>> axes = new LinkedHashMap<>();
@@ -247,7 +256,7 @@ public final class ShaderGoldenGameTest {
         return out;
     }
 
-    private static List<String> outputPorts(Class<? extends Node> cls, CompoundTag options) {
+    static List<String> outputPorts(Class<? extends Node> cls, CompoundTag options) {
         NodeModel model = addNode(new RenderTypeGraph(), cls);
         applyOptions(model, options);
         List<String> ids = new ArrayList<>();
@@ -284,7 +293,8 @@ public final class ShaderGoldenGameTest {
             fields.put("fsh", c.fragmentSource());
             fields.put("manifest", KGShaderManifest.json(c, "golden"));
             fields.put("stageErrors", c.stageErrors().stream().map(StageError::message).sorted().toList().toString());
-            fields.put("settings", String.valueOf(c.settings()));
+            // the shading model came after the fixture; a graph without one is unlit
+            fields.put("settings", String.valueOf(c.settings()).replace(", shadingModel=UNLIT]", "]"));
             fields.put("fields", c.layout().fields().toString() + c.layout().samplers());
             fields.put("samplerDefaults", c.samplerDefaults().toString());
             fields.put("flags", "overlay=" + c.usesOverlay() + " lightmap=" + c.usesLightmap()
@@ -297,6 +307,13 @@ public final class ShaderGoldenGameTest {
             r.putString("exception", e.getClass().getName());
         }
         return r;
+    }
+
+    /** The two fog distance nodes called functions of 1.21.5's {@code fog.glsl}, so what v21.1.0.19 wrote for them
+     *  never compiled; they are fixed since and have no old output to match. */
+    private static boolean callsMissingFogFunction(CompoundTag result) {
+        String vsh = result.getString("vsh");
+        return vsh.contains("fog_spherical_distance(") || vsh.contains("fog_cylindrical_distance(");
     }
 
     private static String numberUids(String text, Map<String, String> uids) {
@@ -312,14 +329,14 @@ public final class ShaderGoldenGameTest {
         return sb.toString();
     }
 
-    private static void applyOptions(NodeModel model, CompoundTag options) {
+    static void applyOptions(NodeModel model, CompoundTag options) {
         for (String id : options.getAllKeys()) setOption(model, id, fromTag(options.get(id)));
     }
 
     // ---- helpers
 
     /** The shader nodes a material graph offers, by registered id. Stage blocks and contexts are the sinks, not cases. */
-    private static Map<String, Class<? extends Node>> nodesById() {
+    static Map<String, Class<? extends Node>> nodesById() {
         Map<String, Class<? extends Node>> out = new TreeMap<>();
         List<Class<? extends Node>> classes = new ArrayList<>(RenderTypeGraph.NODE_REGISTRY.getNodeClasses());
         classes.sort(Comparator.comparing(Class::getName));

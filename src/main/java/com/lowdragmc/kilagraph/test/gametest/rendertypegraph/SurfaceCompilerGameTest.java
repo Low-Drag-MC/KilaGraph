@@ -9,6 +9,7 @@ import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.iris.PackSurfaceBuiltins;
 import com.lowdragmc.kilagraph.rendertype.nodes.fog.ApplyFogNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissionBlock;
@@ -25,6 +26,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VaryingCustomVec4Block;
 import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.RenderEnvironmentSwitchNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphLogger;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
@@ -37,6 +39,8 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -426,6 +430,45 @@ public final class SurfaceCompilerGameTest {
         assertTrue(helper, "listed", surface.unsupportedBlocks().contains(position.getUid()));
         assertFalse(helper, "not drawable", surface.isDrawable());
         assertFalse(helper, "never written", surface.vertexSource().contains("gl_Position"));
+        helper.succeed();
+    }
+
+    /** Every built-in value any node reads, whatever its options, has a source in a pack's program: without one a
+     *  graph with that node gets no variant and is not drawn. */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    @PrefixGameTestTemplate(false)
+    public static void everyNodesBuiltinsHaveASourceUnderAPack(GameTestHelper helper) {
+        Set<String> read = new TreeSet<>();
+        Set<String> missing = new TreeSet<>();
+        for (var entry : ShaderGoldenGameTest.nodesById().entrySet()) {
+            for (CompoundTag options : ShaderGoldenGameTest.optionCombinations(entry.getValue())) {
+                for (String port : ShaderGoldenGameTest.outputPorts(entry.getValue(), options)) {
+                    for (boolean vertex : new boolean[]{false, true}) {
+                        RenderTypeGraph graph = new RenderTypeGraph();
+                        NodeModel node = addNode(graph, entry.getValue());
+                        ShaderGoldenGameTest.applyOptions(node, options);
+                        NodeModel sink = vertex
+                                ? addBlock(graph, graph.getVertexStageModel(), VertexModelPositionBlock.class)
+                                : addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class);
+                        var in = sink.getInputsById().get(vertex ? "position" : "color");
+                        var out = node.getOutputsById().get(port);
+                        if (out == null || !graph.graphModel.isCompatiblePort(out, in)) continue;
+                        wire(graph, in, out);
+                        CompiledSurface surface = surface(graph);
+                        for (var builtins : List.of(surface.vertexBuiltins(), surface.fragmentBuiltins())) {
+                            for (String name : builtins.keySet()) {
+                                read.add(name);
+                                if (PackSurfaceBuiltins.get(name) == null) missing.add(entry.getKey() + " reads " + name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(helper, "no source for " + missing, missing.isEmpty());
+        // the walk reached the nodes that read the camera and the matrices
+        assertTrue(helper, "read only " + read, read.containsAll(List.of("ModelViewMat", "ProjMat", "GameTime",
+                "kg_IViewMat", "kg_CameraBlockPos", "kg_CameraBlockPosInt", "kg_CameraOffset")));
         helper.succeed();
     }
 

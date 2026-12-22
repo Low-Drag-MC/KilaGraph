@@ -270,6 +270,14 @@ class PackSurfaceInjectorTest {
     }
 
     @Test
+    void integerCameraBlockIsDeclaredAsItsOwnType() {
+        var surface = surface(false, map("kg_CameraBlockPosInt", GlslType.IVEC3), List.of(), false, List.of(), List.of());
+        assertNull(PackSurfaceInjector.unsupportedReason(surface));
+        String out = injector(surface).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        assertEquals(1, count(out, "uniform ivec3 kg_CameraBlockPosInt;"), out);
+    }
+
+    @Test
     void includesAreInlinedOnceRenamedAndWithoutVersion() {
         var surface = surface(false, map(), List.of("minecraft:fog.glsl", "minecraft:fog.glsl"), false, List.of(),
                 List.of());
