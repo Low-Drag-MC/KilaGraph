@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -167,7 +168,17 @@ class PackSurfaceInjectorTest {
                 inputs, map("kg_v_uv0", GlslType.VEC2, "kg_v_color", GlslType.VEC4, "kg_v_fog", GlslType.FLOAT),
                 new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(),
                 Settings.defaults().withShadingModel(shading), errors, unsupported,
-                List.of(), false, false, sceneColor, false, displaces, displaces, false, true);
+                List.of(), false, false, sceneColor, false, displaces, displaces, false, true, false);
+    }
+
+    private static CompiledSurface surface(String fragmentSource, boolean setsEmissiveness) {
+        CompiledSurface of = surface(false);
+        return new CompiledSurface(of.vertexSource(), fragmentSource, of.hostSamplers(), of.vertexIncludes(),
+                of.fragmentIncludes(), of.vertexBuiltins(), of.fragmentBuiltins(), of.vertexInputs(), of.varyings(),
+                of.layout(), of.uniformDefaults(), of.samplerDefaults(), of.uniformFields(), of.variableSamplers(),
+                of.settings(), of.stageErrors(), of.unsupportedBlocks(), of.missingAttributes(), of.usesOverlay(),
+                of.usesLightmap(), of.usesSceneColor(), of.usesSceneDepth(), of.displacesPosition(),
+                of.displacesNormal(), of.tangentBasisDegraded(), of.emitsColor(), setsEmissiveness);
     }
 
     private static CompiledSurface surface(boolean displaces) {
@@ -244,11 +255,13 @@ class PackSurfaceInjectorTest {
         assertTrue(lit.vertex(pack, ENTITY_ATTRIBUTES, false).source()
                 .contains("light = vec2(iris_UV2) / 256.0;"));
         for (String out : List.of(unlit.vertex(pack, ENTITY_ATTRIBUTES, false).source(),
-                lit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.EMISSION).source())) {
+                lit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.EMISSION, false).source())) {
             assertTrue(out.contains("light = vec2(ivec2(240)) / 256.0;"), out);
             assertTrue(body(out, "void kg_vertexHost()").contains("kg_in_UV2 = ivec2(iris_UV2);"),
                     "the graph itself reads the real light");
         }
+        assertTrue(unlit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.SURFACE, true).source()
+                .contains("light = vec2(iris_UV2) / 256.0;"), "no lamp to a pack that voxelises its shadow pass");
     }
 
     @Test
@@ -433,7 +446,50 @@ class PackSurfaceInjectorTest {
                 out);
         String host = body(out, "void kg_surfaceHost()");
         assertTrue(host.contains("kg_s = kg_surface();"), host);
-        assertTrue(host.contains("kg_s.emissionColor.b)) < 1.0 / 512.0) discard;"), host);
+        assertTrue(host.contains("if (kgv_strength < 1.0 / 512.0) kgv_cut = true;"), host);
+        assertTrue(body(out, "void main()").endsWith("if (kgv_cut) discard;"), out);
+    }
+
+    /** A pixel gone before the pack's code would leave those beside it without derivatives there. */
+    @Test
+    void whatTheGraphDiscardsGoesAfterThePacksCode() {
+        String cut = FRAGMENT_SOURCE.replace("    kg_Surface kg_s;\n",
+                "    // discard below it\n    if (f_0.a < 0.5) discard;\n    kg_Surface kg_s;\n");
+        String out = injector(surface(cut, false)).fragment(PACK_FSH).source();
+        assertTrue(out.contains("bool kgv_cut = false;\n"), out);
+        assertTrue(out.indexOf("bool kgv_cut = false;\n") < out.indexOf("if (f_0.a < 0.5) kgv_cut = true;"), out);
+        assertTrue(body(out, "void kg_surfaceHost()").endsWith("if (kgv_cut) kg_s.alpha = 0.0;"), out);
+        assertTrue(body(out, "void kgv_packMain()").startsWith("\n\tfloat iris_vertexColorAlpha"), out);
+        assertEquals("\n    kg_surfaceHost();\n    kgv_packMain();\n    if (kgv_cut) discard;",
+                body(out, "void main()"));
+        assertTrue(out.trim().endsWith("if (kgv_cut) discard;\n}"), "main() after all it calls: " + out);
+        assertEquals(1, count(out, "discard;"));
+
+        // one that discards nothing leaves the depth test where it is
+        String whole = injector(surface(false)).fragment(PACK_FSH).source();
+        assertFalse(whole.contains("discard") || whole.contains("kgv_cut") || whole.contains("kgv_packMain"), whole);
+    }
+
+    @Test
+    void anEmissivenessBlockSetsTheStrengthOfTheGlow() {
+        String host = body(injector(surface(FRAGMENT_SOURCE, true))
+                .fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source(), "void kg_surfaceHost()");
+        assertTrue(host.contains("kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), "
+                + "clamp(kg_s.emission, 0.0, 1.0) * min(kgv_strength * 32.0, 1.0));"), host);
+        assertFalse(host.contains("kg_s.emission ="), host);
+        assertNotEquals(surface(FRAGMENT_SOURCE, true).contentHash(), surface(FRAGMENT_SOURCE, false).contentHash());
+    }
+
+    @Test
+    void theSurfaceCanCarryItsEmissionColour() {
+        String out = injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source();
+        assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.albedo, kg_s.alpha);\n}"), out);
+        String host = body(out, "void kg_surfaceHost()");
+        assertTrue(host.contains("kg_s.albedo = kg_s.albedo * (1.0 - min(kgv_strength, 1.0)) "
+                + "+ kgv_glow / max(kgv_strength, 1.0);"), host);
+        assertTrue(host.contains("kg_s.emission = kgv_strength;"), host);
+        assertFalse(host.contains("discard"), "all of the surface is drawn, glowing or not");
+        assertFalse(injector(surface(false)).fragment(PACK_FSH).source().contains("kgv_glow"));
     }
 
     // ---- refusals -------------------------------------------------------------------------------

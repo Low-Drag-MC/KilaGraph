@@ -1,5 +1,6 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
+import com.lowdragmc.kilagraph.mixin.iris.BlendModeOverrideAccessor;
 import com.lowdragmc.kilagraph.mixin.iris.IrisRenderingPipelineAccessor;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.shaders.Program;
@@ -7,6 +8,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.blending.AlphaTest;
+import net.irisshaders.iris.gl.blending.BlendMode;
+import net.irisshaders.iris.gl.blending.BlendModeOverride;
 import net.irisshaders.iris.gl.program.IrisProgramTypes;
 import net.irisshaders.iris.gl.state.ShaderAttributeInputs;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
@@ -16,6 +19,7 @@ import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import net.irisshaders.iris.pipeline.transform.TransformPatcher;
 import net.irisshaders.iris.shaderpack.loading.ProgramId;
 import net.irisshaders.iris.shaderpack.programs.ProgramSource;
+import net.irisshaders.iris.shaderpack.properties.ProgramDirectives;
 import net.minecraft.Util;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
@@ -30,6 +34,7 @@ import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +89,9 @@ public final class PackVariants {
     @Nullable
     private static Boolean parallelCompile;
     private static int releases;
+    // replaces()' answers in the pipeline whose serial this is
+    private static final Map<ShaderKey, Boolean> REPLACES = new EnumMap<>(ShaderKey.class);
+    private static int replacesSerial;
 
     private PackVariants() {}
 
@@ -177,6 +185,46 @@ public final class PackVariants {
             return disable("KilaGraph's IrisRenderingPipeline mixin did not apply (unsupported Iris version?)").error();
         }
         return null;
+    }
+
+    /**
+     * Whether the pack in use draws {@code key}'s program in the place of what is there, by the blend it gives the
+     * program or Iris does, rather than adding to it. False with no pack, and for a program drawn with the draw's own
+     * blend. Answered once per pipeline.
+     */
+    static boolean replaces(ShaderKey key) {
+        RenderSystem.assertOnRenderThread();
+        if (unavailableReason() != null) return false;
+        var pipelines = Iris.getPipelineManager();
+        IrisRenderingPipeline pipeline = (IrisRenderingPipeline) Objects.requireNonNull(pipelines.getPipelineNullable());
+        int serial = CACHE.table(pipeline, pipelines.getVersionCounterForSodiumShaderReload()).serial();
+        if (serial != replacesSerial) {
+            REPLACES.clear();
+            replacesSerial = serial;
+        }
+        return REPLACES.computeIfAbsent(key, k -> ((IrisRenderingPipelineAccessor) pipeline).kilagraph$resolver()
+                .resolve(k.getProgram())
+                .map(source -> replaces(source.getDirectives(), k))
+                .orElse(false));
+    }
+
+    private static boolean replaces(ProgramDirectives directives, ShaderKey key) {
+        // of its buffers, the first drawn to is the colour's
+        int[] drawn = directives.getDrawBuffers();
+        for (var buffer : directives.getBufferBlendOverrides()) {
+            if (drawn.length > 0 && buffer.index() == drawn[0]) return !adds(buffer.blendMode());
+        }
+        BlendModeOverride blend = directives.getBlendModeOverride().orElse(key.getProgram().getBlendModeOverride());
+        if (blend == null) return false;
+        if (!(blend instanceof BlendModeOverrideAccessor access)) {
+            LOGGER.warn("[KilaGraph] cannot read the blend of {} (unsupported Iris version?): taken to add", key);
+            return false;
+        }
+        return !adds(access.kilagraph$blendMode());
+    }
+
+    private static boolean adds(@Nullable BlendMode mode) {
+        return mode != null && mode.dstRgb() == GL11.GL_ONE;
     }
 
     private static Slot slot(ShaderKey key, PackVariantSpec spec) {

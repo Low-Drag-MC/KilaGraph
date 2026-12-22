@@ -1421,7 +1421,7 @@
   "kg.node.rt_fragment_emission.desc.1": "在基础色之上叠加光。它在 Base Color 写入之后应用，因此不受该块自身运算的影响。",
   "kg.node.rt_fragment_emission.in.color": "要叠加的颜色。不做裁剪；大于 1 的值只在能读取过亮输出的管线中才有意义。",
   "kg.node.rt_fragment_emission.example.1": "Fresnel 接 Multiply 乘上一个颜色再接 Emission，就得到在黑暗中依然发光的边缘光。",
-  "kg.node.rt_fragment_emission.note.1": "受光的图里自发光在打光和加雾之后才加上，所以在暗处也亮。开了光影包时，没有自发光强度块的话，取它最亮的通道作为发光强度。",
+  "kg.node.rt_fragment_emission.note.1": "受光的图里自发光在打光和加雾之后才加上，所以在暗处也亮。开了光影包时，表面按这个颜色发光，强度是它最亮的通道；有自发光强度块时由那个块定。看起来有多亮由光影包决定。",
 
   "kg.node.rt_fragment_normal.tooltip": "受光的图用来打光的表面法线，开不开光影包都有用。",
   "kg.node.rt_fragment_normal.desc.1": "表面打光用的法线，让平坦的面也能表现出凹凸的细节。没开光影包时它驱动原版风格的光照；开了光影包时由光影包用它打光。",
@@ -1465,8 +1465,8 @@
   "kg.node.rt_fragment_sss.note.1": "只对开了光影包时受光的图有效；缺失时默认为 0。",
   "kg.node.rt_fragment_sss.note.2": "与 Porosity 共用同一通道；两个块都存在时以本节点为准。",
 
-  "kg.node.rt_fragment_emissiveness.tooltip": "受光的图的表面发光强度（0..1），发光颜色取自基础色。只在开了光影包时有效。",
-  "kg.node.rt_fragment_emissiveness.desc.1": "表面发光的强度。发光颜色取自基础色，因为 LabPBR 格式本身不携带独立的自发光颜色。",
+  "kg.node.rt_fragment_emissiveness.tooltip": "受光的图的表面发光强度（0..1）。只在开了光影包时有效。",
+  "kg.node.rt_fragment_emissiveness.desc.1": "表面发光的强度。有 Emission 块时发光颜色取自那个块，没有时取自基础色。",
   "kg.node.rt_fragment_emissiveness.desc.2": "没有它时，光影包取 Emission 块最亮的通道作为发光强度。",
   "kg.node.rt_fragment_emissiveness.in.emissiveness": "0 为不发光，1 为完全发光。",
   "kg.node.rt_fragment_emissiveness.note.1": "只对开了光影包时受光的图有效；没开光影包请用 Emission 块。",

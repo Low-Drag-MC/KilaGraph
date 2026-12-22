@@ -62,7 +62,11 @@ public final class PackRenderType {
         try {
             ShaderKey key = PackSurfaceKeys.current(kind);
             if (key == null) return null;
-            if (pack == null) pack = PackSurface.of(surface, kind == PackSurfaceKeys.Kind.UNLIT);
+            if (pack == null) {
+                // one draw per render type: no pass of its own for the glow
+                pack = PackSurface.of(surface, surface.emitsColor() ? PackSurfaceOutput.SURFACE_AND_EMISSION
+                        : PackSurfaceOutput.SURFACE, kind == PackSurfaceKeys.Kind.UNLIT);
+            }
             drawing = pack.program(key);
         } catch (LinkageError e) {
             broken(e);

@@ -47,7 +47,7 @@ public final class PackSurface {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     // bump when the injection changes, so no program built by an older one is reused under the same name
-    private static final String VERSION = "kilagraph:pack_surface/2";
+    private static final String VERSION = "kilagraph:pack_surface/3";
     // the vertex attributes Iris's patch renames to iris_<name>
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
 
@@ -151,6 +151,16 @@ public final class PackSurface {
         return PackVariants.releases();
     }
 
+    /**
+     * Whether the pack in use puts what its glowing eyes' program draws in the place of what is there, rather than
+     * adding it: one whose buffers hold data yet to be lit. A {@link PackSurfaceOutput#EMISSION} pass would black out
+     * there what it only faintly glows over, so a host draws {@link PackSurfaceOutput#SURFACE_AND_EMISSION} instead.
+     * False with no pack. Render thread.
+     */
+    public static boolean replacesUnderGlow() {
+        return PackVariants.replaces(ShaderKey.ENTITIES_EYES);
+    }
+
     /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
     static void validate() {
         PROGRAMS.validate(Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
@@ -244,20 +254,22 @@ public final class PackSurface {
             Set<String> attributes = attributes(k);
             PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
             PackSurfaceOutput output = this.output;
-            return new PackVariantSpec(hash, k.isShadow(), stages -> rewrite(injector, output, stages, attributes),
-                    ownBlend && !k.isShadow());
+            boolean shadow = k.isShadow();
+            return new PackVariantSpec(hash, shadow,
+                    stages -> rewrite(injector, output, shadow, stages, attributes), ownBlend && !shadow);
         });
     }
 
     private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector, PackSurfaceOutput output,
-                                                        Map<PatchShaderType, String> stages, Set<String> attributes) {
+                                                        boolean shadow, Map<PatchShaderType, String> stages,
+                                                        Set<String> attributes) {
         if (stages.get(PatchShaderType.TESS_CONTROL) != null || stages.get(PatchShaderType.TESS_EVAL) != null) {
             throw new IllegalStateException("the pack's program has tessellation stages");
         }
         String geometry = stages.get(PatchShaderType.GEOMETRY);
         stages.put(PatchShaderType.VERTEX,
                 injector.vertex(Objects.requireNonNull(stages.get(PatchShaderType.VERTEX)), attributes,
-                        geometry != null, output).source());
+                        geometry != null, output, shadow).source());
         if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
         var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)), output);
         if (!fragment.residualReads().isEmpty()) {

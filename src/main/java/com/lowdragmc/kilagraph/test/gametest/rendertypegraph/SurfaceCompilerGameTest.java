@@ -385,11 +385,13 @@ public final class SurfaceCompilerGameTest {
         assertFalse(helper, "a lit graph keeps emission out of the albedo", litFsh.contains("kg_baseColor += "));
         assertTrue(helper, "and hands it on as the glow colour", litFsh.contains("vec3(0.25, 0.5, 0.75)")
                 && litFsh.contains("kg_s.emissionColor = ") && !litFsh.contains("kg_s.emissionColor = vec3(0.0);"));
-        assertTrue(helper, "its strength from the brightest channel", litFsh.contains("kg_s.emission = max("));
+        assertTrue(helper, "its strength from the brightest channel", litFsh.contains("kg_s.emission = max(")
+                && !surface(litGraph).setsEmissiveness());
         NodeModel strength = addBlock(litGraph, litGraph.getFragmentStageModel(), FragmentEmissivenessBlock.class);
         setInputConstant(strength, "emissiveness", 0.375f);
         assertTrue(helper, "unless Emissiveness says",
-                surface(litGraph).fragmentSource().contains("kg_s.emission = 0.375;"));
+                surface(litGraph).fragmentSource().contains("kg_s.emission = 0.375;")
+                        && surface(litGraph).setsEmissiveness());
         helper.succeed();
     }
 

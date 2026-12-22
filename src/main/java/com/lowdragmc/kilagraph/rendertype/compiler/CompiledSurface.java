@@ -25,7 +25,8 @@ import java.util.UUID;
  * <p>Then, in the vertex {@code main()}, before anything reads its attributes: each {@link #vertexInputs} global set
  * from its own attribute, {@code kg_vertex();}, and its position / normal reads replaced by {@link #OUT_POSITION} /
  * {@link #OUT_NORMAL}. In the fragment {@code main()}, first: {@code kg_Surface kg_s = kg_surface();}, which discards
- * below the graph's cutoff, and its texture reads answered from {@code kg_s}.</p>
+ * below the graph's cutoff (a host whose program takes derivatives after it puts that off till its end), and its
+ * texture reads answered from {@code kg_s}.</p>
  *
  * @param vertexSource       structs, material uniforms, inputs and results, the host's prelude, helper functions and
  *                           {@code void kg_vertex()}
@@ -39,6 +40,8 @@ import java.util.UUID;
  * @param displacesPosition  whether a Position block moves the vertex ({@link #OUT_POSITION} differs from the input)
  * @param displacesNormal    whether a Normal block turns the vertex normal
  * @param emitsColor         whether a lit graph has an Emission block, so {@code emissionColor} is not always black
+ * @param setsEmissiveness   whether a lit graph has an Emissiveness block, whose strength {@code emission} then is
+ *                           whatever the emission colour
  */
 public record CompiledSurface(
         String vertexSource,
@@ -66,7 +69,8 @@ public record CompiledSurface(
         boolean displacesPosition,
         boolean displacesNormal,
         boolean tangentBasisDegraded,
-        boolean emitsColor) {
+        boolean emitsColor,
+        boolean setsEmissiveness) {
 
     /** Prefix of the vertex inputs: {@code kg_in_} + the vertex element's attribute name. */
     public static final String INPUT_PREFIX = "kg_in_";
@@ -134,14 +138,14 @@ public record CompiledSurface(
 
     /**
      * A hash of everything that decides the GLSL a host builds from this: the sources, samplers, includes, built-ins,
-     * inputs and varyings, and whether it is lit, by which a host picks the light it hands a pack. Two surfaces with the
-     * same hash compile to the same program.
+     * inputs and varyings, and whether it is lit and has a glow strength of its own, by which a host picks the light and
+     * the glow it hands a pack. Two surfaces with the same hash compile to the same program.
      */
     public String contentHash() {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             for (Object part : List.of(vertexSource, fragmentSource, hostSamplers, vertexIncludes, fragmentIncludes,
-                    vertexBuiltins, fragmentBuiltins, vertexInputs, varyings, settings.isLit())) {
+                    vertexBuiltins, fragmentBuiltins, vertexInputs, varyings, settings.isLit(), setsEmissiveness)) {
                 digest.update(part.toString().getBytes(StandardCharsets.UTF_8));
                 digest.update((byte) 0);
             }

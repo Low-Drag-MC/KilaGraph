@@ -1422,7 +1422,7 @@
   "kg.node.rt_fragment_emission.desc.1": "Adds light on top of the base color. It is applied after Base Color is written, so it is unaffected by that block's own math.",
   "kg.node.rt_fragment_emission.in.color": "The color to add. Not clamped; values above 1 only matter in a pipeline that reads over-bright output.",
   "kg.node.rt_fragment_emission.example.1": "Fresnel into Multiply with a color, then into Emission, gives a glowing rim that survives darkness.",
-  "kg.node.rt_fragment_emission.note.1": "In a lit graph the emission is added after lighting and fog, so it stays bright in the dark. With a shader pack its brightest channel becomes the glow strength unless an Emissiveness block sets one.",
+  "kg.node.rt_fragment_emission.note.1": "In a lit graph the emission is added after lighting and fog, so it stays bright in the dark. With a shader pack the surface glows in this color, as strongly as its brightest channel unless an Emissiveness block sets the strength; how bright that looks is up to the pack.",
 
   "kg.node.rt_fragment_normal.tooltip": "The surface normal a lit graph is lit with, with or without a shader pack.",
   "kg.node.rt_fragment_normal.desc.1": "The normal the surface is lit with, so a flat face can carry the detail of a bumpy one. Without a shader pack it drives the vanilla-style lighting; with one the pack lights with it.",
@@ -1466,8 +1466,8 @@
   "kg.node.rt_fragment_sss.note.1": "Lit graphs with a shader pack only; defaults to 0 when absent.",
   "kg.node.rt_fragment_sss.note.2": "Shares a channel with Porosity, and wins when both blocks are present.",
 
-  "kg.node.rt_fragment_emissiveness.tooltip": "Glow strength of a lit graph's surface (0..1); the glow takes the base color. Used with a shader pack only.",
-  "kg.node.rt_fragment_emissiveness.desc.1": "How strongly the surface glows. The glow takes its color from the base color, because the LabPBR format carries no separate emission color.",
+  "kg.node.rt_fragment_emissiveness.tooltip": "Glow strength of a lit graph's surface (0..1). Used with a shader pack only.",
+  "kg.node.rt_fragment_emissiveness.desc.1": "How strongly the surface glows. The glow takes the color of the Emission block where there is one, and the base color otherwise.",
   "kg.node.rt_fragment_emissiveness.desc.2": "Without it, a shader pack takes the glow strength from the Emission block's brightest channel.",
   "kg.node.rt_fragment_emissiveness.in.emissiveness": "0 for no glow, 1 for full glow.",
   "kg.node.rt_fragment_emissiveness.note.1": "Lit graphs with a shader pack only; without a pack use the Emission block.",

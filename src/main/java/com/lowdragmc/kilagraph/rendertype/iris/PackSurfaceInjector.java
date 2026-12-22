@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,13 +29,14 @@ import java.util.regex.Pattern;
  * program's attributes and runs {@code kg_vertex()}; when the graph moves the vertex or turns its normal, the pack's
  * reads of the position / normal attribute read the graph's results instead. The pack's vertex colour and colour
  * modulator read 1: the graph sees the real vertex colour, as data, and applies {@code ColorModulator} itself. What no
- * light reaches, an unlit surface or a glow, is at full light to the pack in the same way, and at its own to the
- * graph.</p>
+ * light reaches, an unlit surface or a glow, is at full light to the pack in the same way, except in a shadow program,
+ * and at its own to the graph.</p>
  *
- * <p>Fragment stage: {@code main()} starts with {@value #SURFACE_HOST}{@code ()}, which evaluates the surface once,
- * discarding below the graph's cutoff; then the pack's reads of its albedo / normal-map / specular-map samplers return
- * the surface's values, the maps encoded LabPBR. The code a shadow program needs is the same, so its vertex is placed
- * exactly where the gbuffer program places it.</p>
+ * <p>Fragment stage: {@code main()} starts with {@value #SURFACE_HOST}{@code ()}, which evaluates the surface once;
+ * then the pack's reads of its albedo / normal-map / specular-map samplers return the surface's values, the maps
+ * encoded LabPBR. A pixel the graph discards has an alpha of 0 for the pack, as a texture's hole has, and goes after
+ * the pack's code: gone before it, the pixels beside it would have no derivatives left to take there. The code a shadow
+ * program needs is the same, so its vertex is placed exactly where the gbuffer program places it.</p>
  *
  * <p>The graph's code goes at the end of each stage, where everything the pack declares is in scope; only forward
  * declarations and missing attribute inputs go after the header. The built-in names the graph uses
@@ -61,6 +63,10 @@ public final class PackSurfaceInjector {
             "UV2", new Attribute("iris_UV2", "ivec2"),
             "Normal", new Attribute("iris_Normal", "vec3"),
             "Tangent", new Attribute("at_tangent", "vec4"));
+    /** Set for a pixel the graph discards. */
+    private static final String CUT = "kgv_cut";
+    /** The pack's {@code main()}, where one of ours calls it. */
+    private static final String PACK_MAIN = "kgv_packMain";
     private static final String INCLUDE_PREFIX = "kgi_";
     private static final Pattern MAIN = Pattern.compile("(?m)^[ \\t]*void\\s+main\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{");
     private static final Pattern DECLARATION = Pattern.compile("^\\s*(?:layout\\s*\\([^)]*\\)\\s*)?"
@@ -115,9 +121,9 @@ public final class PackSurfaceInjector {
         return null;
     }
 
-    /** The vertex stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}. */
+    /** The vertex stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}, not into a shadow map. */
     public Result vertex(String patched, Set<String> attributes, boolean geometry) {
-        return vertex(patched, attributes, geometry, PackSurfaceOutput.SURFACE);
+        return vertex(patched, attributes, geometry, PackSurfaceOutput.SURFACE, false);
     }
 
     /**
@@ -128,11 +134,14 @@ public final class PackSurfaceInjector {
      *                   {@code at_tangent}, ...): an input the pack does not declare is declared if it is one of these
      * @param geometry   whether the program has a geometry stage, which then hands the varyings on ({@link #geometry})
      * @param output     what the pack is given as the surface
+     * @param shadow     whether it is a shadow program, which reads the real light: a pack may take what is at full
+     *                   light there for a lamp, and put it among the lights it traces
      * @throws IllegalArgumentException if the stage has no single {@code main()}, or the format lacks an input
      */
-    public Result vertex(String patched, Set<String> attributes, boolean geometry, PackSurfaceOutput output) {
+    public Result vertex(String patched, Set<String> attributes, boolean geometry, PackSurfaceOutput output,
+                         boolean shadow) {
         String source = patched;
-        if (!surface.settings().isLit() || output == PackSurfaceOutput.EMISSION) {
+        if (!shadow && (!surface.settings().isLit() || output == PackSurfaceOutput.EMISSION)) {
             source = renameReads(source, "iris_UV2", "ivec2(240)");
         }
         if (surface.displacesPosition()) source = renameReads(source, "iris_Position", HOST_POSITION + "()");
@@ -283,7 +292,10 @@ public final class PackSurfaceInjector {
         var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
         String source = renameReads(redirect.source(), "iris_ColorModulator", "vec4(1.0)");
         Map<String, Integer> residual = PackSamplerRewriter.residualReads(source, READS.keySet());
-        source = callAtTopOfMain(source, SURFACE_HOST + "();");
+        String graph = renameReads(surface.fragmentSource(), "discard", CUT + " = true");
+        // only then: a program that may discard has no early depth test
+        boolean cuts = emission || !graph.equals(surface.fragmentSource());
+        source = cuts ? renameMain(source, PACK_MAIN) : callAtTopOfMain(source, SURFACE_HOST + "();");
 
         StringBuilder header = new StringBuilder(MARKER).append('\n');
         header.append("void ").append(SURFACE_HOST).append("();\n");
@@ -294,15 +306,31 @@ public final class PackSurfaceInjector {
                 patched);
         definitions.append(fragmentIncludes);
         definitions.append(surface.varyingDeclarations(ShaderStage.FRAGMENT, false));
-        definitions.append(surface.fragmentSource());
+        if (cuts) definitions.append("bool ").append(CUT).append(" = false;\n");
+        definitions.append(graph);
         definitions.append(CompiledSurface.STRUCT_NAME).append(" kg_s;\n");
         definitions.append("void ").append(SURFACE_HOST).append("() {\n    kg_s = ")
                 .append(CompiledSurface.SURFACE_FUNCTION).append("();\n");
+        if (output != PackSurfaceOutput.SURFACE) {
+            definitions.append("    vec3 kgv_glow = max(kg_s.emissionColor, vec3(0.0));\n")
+                    .append("    float kgv_strength = max(kgv_glow.r, max(kgv_glow.g, kgv_glow.b));\n");
+        }
         if (emission) {
             // black adds nothing to the colour, but a pack writes its other buffers for every pixel drawn
-            definitions.append("    if (max(kg_s.emissionColor.r, max(kg_s.emissionColor.g, kg_s.emissionColor.b))")
-                    .append(" < 1.0 / 512.0) discard;\n");
+            definitions.append("    if (kgv_strength < 1.0 / 512.0) ").append(CUT).append(" = true;\n");
+        } else if (output == PackSurfaceOutput.SURFACE_AND_EMISSION) {
+            // LabPBR glows in the albedo's colour, so that turns into the glow's as far as it glows
+            if (surface.setsEmissiveness()) {
+                // near black the glow has no hue left to give
+                definitions.append("    kg_s.albedo = mix(kg_s.albedo, kgv_glow / max(kgv_strength, 1.0e-4), ")
+                        .append("clamp(kg_s.emission, 0.0, 1.0) * min(kgv_strength * 32.0, 1.0));\n");
+            } else {
+                definitions.append("    kg_s.albedo = kg_s.albedo * (1.0 - min(kgv_strength, 1.0)) ")
+                        .append("+ kgv_glow / max(kgv_strength, 1.0);\n")
+                        .append("    kg_s.emission = kgv_strength;\n");
+            }
         }
+        if (cuts) definitions.append("    if (").append(CUT).append(") kg_s.alpha = 0.0;\n");
         definitions.append("}\n");
         definitions.append("vec4 ").append(READS.get(Role.ALBEDO)).append("(vec2 kgv_uv) {\n")
                 .append("    return vec4(kg_s.").append(emission ? "emissionColor" : "albedo")
@@ -320,6 +348,10 @@ public final class PackSurfaceInjector {
                 .append("            min(clamp(kg_s.emission, 0.0, 1.0), 254.0 / 255.0));\n}\n");
         READS.values().forEach(function -> definitions.append(PackSamplerRewriter.argumentOverloads(function)));
         closeDefinitions(definitions, defined);
+        if (cuts) {
+            definitions.append("void main() {\n    ").append(SURFACE_HOST).append("();\n    ").append(PACK_MAIN)
+                    .append("();\n    if (").append(CUT).append(") discard;\n}\n");
+        }
         return new Result(PackSamplerRewriter.inject(source, header.toString(), definitions.toString()),
                 redirect.sites(), forwarded.clones(), residual);
     }
@@ -398,16 +430,28 @@ public final class PackSurfaceInjector {
 
     /** Inserts {@code statement} as the first statement of the stage's {@code main()}. */
     static String callAtTopOfMain(String source, String statement) {
+        int at = mainOf(source).end();
+        return source.substring(0, at) + "\n\t" + statement + source.substring(at);
+    }
+
+    /** Gives the stage's {@code main()} another name, for one of ours to call it by. */
+    static String renameMain(String source, String name) {
+        MatchResult main = mainOf(source);
+        return source.substring(0, main.start()) + "void " + name + "() {" + source.substring(main.end());
+    }
+
+    /** Where the stage's {@code main()} is defined, up to its opening brace. */
+    private static MatchResult mainOf(String source) {
         BitSet comments = PackSamplerRewriter.comments(source);
         Matcher m = MAIN.matcher(source);
-        int at = -1;
+        MatchResult main = null;
         while (m.find()) {
             if (comments.get(m.start())) continue;
-            if (at >= 0) throw new IllegalArgumentException("the stage defines main() more than once");
-            at = m.end();
+            if (main != null) throw new IllegalArgumentException("the stage defines main() more than once");
+            main = m.toMatchResult();
         }
-        if (at < 0) throw new IllegalArgumentException("the stage has no main()");
-        return source.substring(0, at) + "\n\t" + statement + source.substring(at);
+        if (main == null) throw new IllegalArgumentException("the stage has no main()");
+        return main;
     }
 
     /**

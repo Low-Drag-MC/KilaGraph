@@ -326,7 +326,7 @@ public class ShaderGraphCompiler {
                 graph.getSettings(), new ArrayList<>(stageErrors.values()), List.copyOf(unsupported),
                 new ArrayList<>(missingAttributes), usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
                 displacedPosition != null, displacedNormal != null, tangentBasisDegraded,
-                isLit() && out.emission != null);
+                isLit() && out.emission != null, isLit() && out.emissiveness != null);
     }
 
     /**
