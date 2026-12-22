@@ -857,6 +857,11 @@ public class ShaderGraphCompiler {
         return displacedPosition != null;
     }
 
+    /** Whether a driven Normal block replaced the mesh normal (see {@link #modelNormal()}). */
+    protected boolean isNormalDisplaced() {
+        return displacedNormal != null;
+    }
+
     /**
      * {@code gl_Position} when no position block drives it: the standard MVP transform of {@link #modelPosition()}
      * (matching block.vsh, which transforms Position + ModelOffset). A host whose own shaders draw the same geometry
