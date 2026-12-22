@@ -58,8 +58,8 @@ public final class PackSurfaceKeys {
         return switch (pass) {
             case SHADOW -> ShaderKey.SHADOW_ENTITIES_CUTOUT;
             case SHADOW_BLOCK_ENTITIES -> ShaderKey.SHADOW_BLOCK;
-            // vanilla's eyes render type gets ENTITIES_EYES in every pass: no alpha cut but zero, so a soft edge keeps
-            // its fade
+            // unlit is the eyes' program in every pass but the shadow's, block entities and hands included (whose own
+            // programs would light it): no alpha cut but zero, so a soft edge keeps its fade
             case LEVEL -> switch (kind) {
                 case LIT -> ShaderKey.ENTITIES_SOLID;
                 case LIT_TRANSLUCENT -> ShaderKey.ENTITIES_TRANSLUCENT;

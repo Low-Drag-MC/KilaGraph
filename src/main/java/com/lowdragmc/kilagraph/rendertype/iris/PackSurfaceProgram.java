@@ -13,7 +13,6 @@ import com.lowdragmc.kilagraph.rendertype.runtime.SurfaceValues;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.irisshaders.iris.gl.IrisRenderSystem;
-import net.irisshaders.iris.pathways.HandRenderer;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
@@ -329,14 +328,12 @@ public final class PackSurfaceProgram {
     }
 
     /**
-     * The view of the pass this variant draws in: the shadow pass's, or the level's as Iris captured it. In the hand,
-     * which has none (the arm is placed in front of the camera, whatever it looks at), {@code RenderSystem}'s, as
-     * without a pack.
+     * The view of the pass this variant draws in: the shadow pass's, or the level's as Iris captured it. The hands' too:
+     * Iris draws them with the camera's rotation in no matrix, so what stands in the world is behind the level's view,
+     * which the same bobbing is in.
      */
     private Matrix4fc viewMatrix() {
-        if (shadow) return ShadowRenderer.MODELVIEW;
-        return HandRenderer.INSTANCE.isActive() ? RenderSystem.getModelViewMatrix()
-                : CapturedRenderingState.INSTANCE.getGbufferModelView();
+        return shadow ? ShadowRenderer.MODELVIEW : CapturedRenderingState.INSTANCE.getGbufferModelView();
     }
 
     private static void uniform(int location, @Nullable Vector3f v) {
