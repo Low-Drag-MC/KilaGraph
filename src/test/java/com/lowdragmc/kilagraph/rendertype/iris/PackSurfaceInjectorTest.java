@@ -1,5 +1,6 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
@@ -147,6 +148,13 @@ class PackSurfaceInjectorTest {
     private static CompiledSurface surface(boolean displaces, Map<String, GlslType> vertexBuiltins,
                                            List<String> vertexIncludes, boolean sceneColor, List<UUID> unsupported,
                                            List<StageError> errors) {
+        return surface(Settings.ShadingModel.LIT, displaces, vertexBuiltins, vertexIncludes, sceneColor, unsupported,
+                errors);
+    }
+
+    private static CompiledSurface surface(Settings.ShadingModel shading, boolean displaces,
+                                           Map<String, GlslType> vertexBuiltins, List<String> vertexIncludes,
+                                           boolean sceneColor, List<UUID> unsupported, List<StageError> errors) {
         Map<String, String> inputs = new LinkedHashMap<>();
         inputs.put("kg_in_UV0", "vec2");
         inputs.put("kg_in_Color", "vec4");
@@ -157,7 +165,8 @@ class PackSurfaceInjectorTest {
                 vertexBuiltins, map("ModelViewMat", GlslType.MAT4, "ModelOffset", GlslType.VEC3,
                 "FogStart", GlslType.FLOAT),
                 inputs, map("kg_v_uv0", GlslType.VEC2, "kg_v_color", GlslType.VEC4, "kg_v_fog", GlslType.FLOAT),
-                new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(), null, errors, unsupported,
+                new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(),
+                Settings.defaults().withShadingModel(shading), errors, unsupported,
                 List.of(), false, false, sceneColor, false, displaces, displaces, false, true);
     }
 
@@ -223,6 +232,23 @@ class PackSurfaceInjectorTest {
         assertTrue(out.contains("vec4(iris_Position, 1.0f)"), out);
         assertFalse(out.contains("kg_hostPosition"), out);
         assertFalse(out.contains("kg_hostNormal"), out);
+    }
+
+    @Test
+    void packReadsFullLightWhereNoLightReaches() {
+        String pack = PACK_VSH.replace("\tnormal = ", "\tlight = vec2(iris_UV2) / 256.0;\n\tnormal = ")
+                .replace("out vec3 normal;", "out vec3 normal;\nout vec2 light;");
+        var lit = injector(surface(false));
+        var unlit = injector(surface(Settings.ShadingModel.UNLIT, false, map("ColorModulator", GlslType.VEC4,
+                "GameTime", GlslType.FLOAT), List.of("minecraft:fog.glsl"), false, List.of(), List.of()));
+        assertTrue(lit.vertex(pack, ENTITY_ATTRIBUTES, false).source()
+                .contains("light = vec2(iris_UV2) / 256.0;"));
+        for (String out : List.of(unlit.vertex(pack, ENTITY_ATTRIBUTES, false).source(),
+                lit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.EMISSION).source())) {
+            assertTrue(out.contains("light = vec2(ivec2(240)) / 256.0;"), out);
+            assertTrue(body(out, "void kg_vertexHost()").contains("kg_in_UV2 = ivec2(iris_UV2);"),
+                    "the graph itself reads the real light");
+        }
     }
 
     @Test

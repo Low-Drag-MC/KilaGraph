@@ -257,7 +257,7 @@ public final class PackSurface {
         String geometry = stages.get(PatchShaderType.GEOMETRY);
         stages.put(PatchShaderType.VERTEX,
                 injector.vertex(Objects.requireNonNull(stages.get(PatchShaderType.VERTEX)), attributes,
-                        geometry != null).source());
+                        geometry != null, output).source());
         if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
         var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)), output);
         if (!fragment.residualReads().isEmpty()) {

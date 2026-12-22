@@ -27,7 +27,9 @@ import java.util.regex.Pattern;
  * <p>Vertex stage: {@code main()} starts with {@value #VERTEX_HOST}{@code ()}, which sets the graph's inputs from the
  * program's attributes and runs {@code kg_vertex()}; when the graph moves the vertex or turns its normal, the pack's
  * reads of the position / normal attribute read the graph's results instead. The pack's vertex colour and colour
- * modulator read 1: the graph sees the real vertex colour, as data, and applies {@code ColorModulator} itself.</p>
+ * modulator read 1: the graph sees the real vertex colour, as data, and applies {@code ColorModulator} itself. What no
+ * light reaches, an unlit surface or a glow, is at full light to the pack in the same way, and at its own to the
+ * graph.</p>
  *
  * <p>Fragment stage: {@code main()} starts with {@value #SURFACE_HOST}{@code ()}, which evaluates the surface once,
  * discarding below the graph's cutoff; then the pack's reads of its albedo / normal-map / specular-map samplers return
@@ -113,6 +115,11 @@ public final class PackSurfaceInjector {
         return null;
     }
 
+    /** The vertex stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}. */
+    public Result vertex(String patched, Set<String> attributes, boolean geometry) {
+        return vertex(patched, attributes, geometry, PackSurfaceOutput.SURFACE);
+    }
+
     /**
      * The vertex stage of a variant.
      *
@@ -120,10 +127,14 @@ public final class PackSurfaceInjector {
      * @param attributes the attributes the program's vertex format binds, by name ({@code iris_Position},
      *                   {@code at_tangent}, ...): an input the pack does not declare is declared if it is one of these
      * @param geometry   whether the program has a geometry stage, which then hands the varyings on ({@link #geometry})
+     * @param output     what the pack is given as the surface
      * @throws IllegalArgumentException if the stage has no single {@code main()}, or the format lacks an input
      */
-    public Result vertex(String patched, Set<String> attributes, boolean geometry) {
+    public Result vertex(String patched, Set<String> attributes, boolean geometry, PackSurfaceOutput output) {
         String source = patched;
+        if (!surface.settings().isLit() || output == PackSurfaceOutput.EMISSION) {
+            source = renameReads(source, "iris_UV2", "ivec2(240)");
+        }
         if (surface.displacesPosition()) source = renameReads(source, "iris_Position", HOST_POSITION + "()");
         if (surface.displacesNormal()) source = renameReads(source, "iris_Normal", HOST_NORMAL + "()");
         source = renameReads(source, "iris_Color", "vec4(1.0)");
