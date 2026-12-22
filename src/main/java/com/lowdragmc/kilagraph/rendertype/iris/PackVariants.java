@@ -49,12 +49,16 @@ import java.util.concurrent.RejectedExecutionException;
  * {@code ExtendedShader}: Iris gives it the pack program's framebuffers, samplers, uniforms, blend and alpha test,
  * draws it in the gbuffers / shadow map like the pack's own, and destroys it with the pipeline. Never close one.</p>
  *
- * <p>Built in steps so a frame never waits for the compiler: {@link #request} patches the sources (an LRU hit in
- * Iris) and rewrites them on a background thread; {@link #pump}, once per frame, hands rewritten stages to the driver,
- * which compiles them, and links them once in the background, where {@code KHR/ARB_parallel_shader_compile} is
- * supported; then it links the ones the driver is done with through Iris, which picks the compiled stages up from
- * vanilla's stage cache by the variant's name. Iris's link waits for the driver; the background link has the result
- * in the driver's cache by then. A geometry stage Iris compiles itself, synchronously.</p>
+ * <p>Built in steps so a frame waits for the compiler as little as it can: {@link #request} patches the sources (an
+ * LRU hit in Iris) and rewrites them on a background thread; {@link #pump}, once per frame, hands rewritten stages to
+ * the driver, which compiles and links them in the background, where {@code KHR/ARB_parallel_shader_compile} is
+ * supported; then it has Iris make its shader of the ones the driver is done with, taking that program, or linking the
+ * compiled stages, which it picks up from vanilla's stage cache by the variant's name. A geometry stage Iris compiles
+ * itself, synchronously.</p>
+ *
+ * <p>What is left to wait for: a program the driver has not in its cache from an earlier run it finishes for whoever
+ * first asks about it, however long after it reports the link complete (NVIDIA: 0.2 s of 0.9 for the entity program of
+ * a large pack, a few ms for the glowing eyes'). Once per graph and pack on a machine.</p>
  *
  * <p>Links against Iris: only touch it when Iris is installed ({@code LDLib2.isIrisLoaded()}).</p>
  */
@@ -394,7 +398,7 @@ public final class PackVariants {
         int readFramebuffer = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         String prelinked = "none";
         if (build.prelink != 0) {
-            // done by now (compiled() waited for it): asking does not wait
+            // the first question about the program: where the driver does what it left for now (class doc)
             if (GL20.glGetProgrami(build.prelink, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
                 // the ShaderInstance that takes it attaches the stages again
                 GL20.glDetachShader(build.prelink, build.vertex);
