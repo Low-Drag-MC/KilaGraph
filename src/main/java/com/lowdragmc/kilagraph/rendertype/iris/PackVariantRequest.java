@@ -1,11 +1,13 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
 import net.irisshaders.iris.gl.blending.BlendModeOverride;
+import net.irisshaders.iris.gl.blending.BufferBlendInformation;
 import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -27,6 +29,7 @@ public final class PackVariantRequest {
     private final Runnable dropPrecompiled;
     private boolean hookRan;
     private boolean blendHookRan;
+    private boolean bufferBlendHookRan;
     private boolean mismatched;
     /** A program linked in the background from the precompiled stages, for Iris to take instead of its own; or 0. */
     private int linked;
@@ -128,6 +131,15 @@ public final class PackVariantRequest {
         return spec.ownBlend() ? null : iris;
     }
 
+    /**
+     * The blends of single buffers to build the variant with, given the pack's. When it draws with the draw's own, only
+     * the buffers the pack never blends are left: those hold data rather than colour.
+     */
+    public List<BufferBlendInformation> bufferBlends(List<BufferBlendInformation> pack) {
+        bufferBlendHookRan = true;
+        return spec.ownBlend() ? pack.stream().filter(blend -> blend.blendMode() == null).toList() : pack;
+    }
+
     boolean ownBlend() {
         return spec.ownBlend();
     }
@@ -136,8 +148,8 @@ public final class PackVariantRequest {
         return hookRan;
     }
 
-    boolean blendHookRan() {
-        return blendHookRan;
+    boolean blendHooksRan() {
+        return blendHookRan && bufferBlendHookRan;
     }
 
     /** Whether Iris patched other sources than the ones the stages were precompiled from. */

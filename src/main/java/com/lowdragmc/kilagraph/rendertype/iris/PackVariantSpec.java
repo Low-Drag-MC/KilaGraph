@@ -17,8 +17,8 @@ import java.util.function.UnaryOperator;
  * @param shadow   whether this spec is meant for a shadow key; must match the key it is built for
  * @param rewrite  the rewrite of the patched stages
  * @param ownBlend whether the program draws with the blend in place when it is applied (the draw's own) rather than
- *                 the one the pack sets for it, or Iris for its kind (additive, for the glowing eyes); the pack's
- *                 per-buffer blends still apply. Part of what {@code hash} covers.
+ *                 the ones the pack sets for it or for single buffers, or Iris for its kind (additive, for the glowing
+ *                 eyes); a buffer the pack never blends stays that way. Part of what {@code hash} covers.
  */
 public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite,
                               boolean ownBlend) {
