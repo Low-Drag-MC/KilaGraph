@@ -1,6 +1,7 @@
 package com.lowdragmc.kilagraph.rendertype.runtime;
 
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
@@ -19,8 +20,8 @@ import java.util.Map;
  * {@code ShaderInstance.setDefaultUniforms} inside {@code VertexBuffer.drawWithShader} from {@link RenderSystem} —
  * so they are deliberately NOT touched here (that's why this shrank from the raw-{@code ShaderProgram} version,
  * which had to push them all manually). This only computes the KG-managed values: {@code kg_Time},
- * {@code kg_<transform matrix>}, and {@code ModelOffset} (0 outside terrain rendering, which
- * {@code setDefaultUniforms} leaves alone). Uniforms the shader doesn't declare are skipped.</p>
+ * {@code kg_<transform matrix>}, the {@link WorldValue}s, and {@code ModelOffset} (0 outside terrain rendering,
+ * which {@code setDefaultUniforms} leaves alone). Uniforms the shader doesn't declare are skipped.</p>
  */
 public final class KGBuiltinUniforms {
 
@@ -63,9 +64,31 @@ public final class KGBuiltinUniforms {
                     var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                     u.set((float) (Math.floor(p.x) - p.x), (float) (Math.floor(p.y) - p.y), (float) (Math.floor(p.z) - p.z));
                 }
-                default -> { /* vanilla builtin (setDefaultUniforms) or EXPOSED material uniform (material) — skip */ }
+                default -> {
+                    WorldValue world = WorldValue.byUniform(name);
+                    // else a vanilla builtin (setDefaultUniforms) or EXPOSED material uniform (material) — skip
+                    if (world != null) bind(u, world);
+                }
             }
         }
+    }
+
+    private static void bind(Uniform u, WorldValue value) {
+        float[] v = KGWorldValues.get(value);
+        switch (value.type()) {
+            case INT -> u.set((int) v[0]);
+            case VEC2 -> u.set(v[0], v[1]);
+            case VEC3 -> u.set(v[0], v[1], v[2]);
+            default -> u.set(v[0]);
+        }
+    }
+
+    /**
+     * Whether {@link #bind} sets the built-in {@code name}, rather than vanilla's {@code setDefaultUniforms}. A host
+     * that draws with its own set-up binds these with {@link #bind} and may then set some to its own values.
+     */
+    public static boolean manages(String name) {
+        return name.startsWith("kg_") || name.equals("ModelOffset");
     }
 
     /** World time in seconds, wrapping every MC day (24000 ticks = 1200 s) to keep float precision — matches

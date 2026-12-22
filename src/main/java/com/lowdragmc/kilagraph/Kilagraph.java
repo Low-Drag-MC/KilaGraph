@@ -6,6 +6,7 @@ import com.lowdragmc.kilagraph.graph.ui.KGUITypeHandles;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.iris.PackVariantFrames;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGWorldValues;
 import com.lowdragmc.kilagraph.rendertype.runtime.SceneCaptureHandler;
 import com.lowdragmc.lowdraglib2.LDLib2;
 import com.lowdragmc.lowdraglib2.syncdata.AccessorRegistries;
@@ -64,6 +65,8 @@ public class Kilagraph {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             // Capture the opaque scene colour/depth (for Scene Color/Depth nodes), gated by demand.
             SceneCaptureHandler.init();
+            // Starts a new frame for the world values graphs read (World Environment node).
+            KGWorldValues.init();
             // Links shader-pack program variants once the driver has compiled them (see PackVariants).
             if (LDLib2.isIrisLoaded()) PackVariantFrames.init();
         }

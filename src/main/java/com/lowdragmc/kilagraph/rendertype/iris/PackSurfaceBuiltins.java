@@ -1,6 +1,7 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
@@ -62,6 +63,7 @@ public final class PackSurfaceBuiltins {
         bound("kg_CameraBlockPos", GlslType.VEC3, "kg_CameraBlockPos");
         bound("kg_CameraBlockPosInt", GlslType.IVEC3, "kg_CameraBlockPosInt");
         bound("kg_CameraOffset", GlslType.VEC3, "kg_CameraOffset");
+        for (WorldValue value : WorldValue.values()) bound(value.uniform(), value.type(), value.uniform());
     }
 
     private PackSurfaceBuiltins() {}
