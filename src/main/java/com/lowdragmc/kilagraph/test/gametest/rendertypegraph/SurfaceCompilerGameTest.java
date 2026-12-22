@@ -35,13 +35,18 @@ import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphLogger;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableScope;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.joml.Vector2f;
 
 import java.util.Collection;
 import java.util.List;
@@ -334,6 +339,28 @@ public final class SurfaceCompilerGameTest {
         assertTrue(helper, "the default network's uv crosses as a varying", !surface.varyings().isEmpty());
         assertTrue(helper, "drawable", surface.isDrawable());
         assertEq(helper, "the same graph hashes the same", surface.contentHash(), surface(graph).contentHash());
+        assertFalse(helper, "an unlit one is another, whatever its source", surface(new RenderTypeGraph()).contentHash()
+                .equals(surface(lit(new RenderTypeGraph())).contentHash()));
+        helper.succeed();
+    }
+
+    /** A variable named as something the generated source declares is still read as the variable. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void variablesKeepOffTheCompilersNames(GameTestHelper helper) {
+        for (String name : List.of("alpha", "s", "surface", "Time")) {
+            RenderTypeGraph graph = lit(new RenderTypeGraph());
+            var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(
+                    name, TypeHandles.FLOAT, 0.5f, VariableKind.INPUT);
+            variable.setScope(VariableScope.EXPOSED);
+            var node = graph.graphModel.createVariableNode(variable, new Vector2f(), null, null);
+            NodeModel smoothness = addBlock(graph, graph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+            wire(graph, smoothness.getInputsById().get("smoothness"), node.getOutputPort());
+            CompiledSurface surface = surface(graph);
+            String uniform = "kg_" + name + "_1";
+            assertEq(helper, "the uniform of '" + name + "'", uniform, surface.uniformFields().get(name).name());
+            assertTrue(helper, "it is declared", surface.fragmentSource().contains("uniform float " + uniform + ";"));
+        }
         helper.succeed();
     }
 

@@ -134,13 +134,14 @@ public record CompiledSurface(
 
     /**
      * A hash of everything that decides the GLSL a host builds from this: the sources, samplers, includes, built-ins,
-     * inputs and varyings. Two surfaces with the same hash compile to the same program.
+     * inputs and varyings, and whether it is lit, by which a host picks the light it hands a pack. Two surfaces with the
+     * same hash compile to the same program.
      */
     public String contentHash() {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             for (Object part : List.of(vertexSource, fragmentSource, hostSamplers, vertexIncludes, fragmentIncludes,
-                    vertexBuiltins, fragmentBuiltins, vertexInputs, varyings)) {
+                    vertexBuiltins, fragmentBuiltins, vertexInputs, varyings, settings.isLit())) {
                 digest.update(part.toString().getBytes(StandardCharsets.UTF_8));
                 digest.update((byte) 0);
             }

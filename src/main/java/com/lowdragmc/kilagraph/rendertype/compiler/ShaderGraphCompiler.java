@@ -114,6 +114,28 @@ public class ShaderGraphCompiler {
 
     /** Sampler name for an unconnected Sampler2D fallback — bound to the MC missing-texture. */
     public static final String MISSING_SAMPLER = "kg_MissingSampler";
+
+    /**
+     * What the compiler, the nodes and a pack's program with a graph in it name {@code kg_*} themselves: a variable
+     * called {@code Time}, {@code alpha} or {@code surface} is not to be taken for one of them.
+     */
+    private static final Set<String> OWN_NAMES = Set.of(
+            // built-in uniforms
+            "kg_Time", "kg_ViewMat", "kg_IViewMat", "kg_IModelViewMat", "kg_IProjMat", "kg_CameraBlockPos",
+            "kg_CameraBlockPosInt", "kg_CameraOffset", MISSING_SAMPLER,
+            // what a stage computes or passes on
+            "kg_baseColor", "kg_alpha", "kg_modelPos", "kg_objectNormal", "kg_objectTangent", "kg_vertexNormal",
+            "kg_vertexPos", "kg_worldNormal", "kg_worldViewDir", "kg_vertexId", "kg_instanceId", "kg_lightmapColor",
+            // a surface compile's, and the injector's
+            "kg_Surface", "kg_s", "kg_surface", "kg_surfaceHost", "kg_vertex", "kg_vertexHost", "kg_outPosition",
+            "kg_outNormal", "kg_hostPosition", "kg_hostNormal", "kg_readAlbedo", "kg_readNormals", "kg_readSpecular",
+            "kg_gsAt", "kg_gsVertex", "kg_emitVertex",
+            // functions
+            "kg_gradientDefault", "kg_sampleGradient", "kg_curveDefault", "kg_sampleCurve", "kg_gradientDir",
+            "kg_valueNoise", "kg_voronoi", "kg_voronoiRandom", "kg_dither", "kg_hsv2rgb", "kg_rgb2hsv",
+            "kg_rgbToLms", "kg_lmsToRgb", "kg_parallaxOffset", "kg_parallaxOcclusion", "kg_sdRoundedPolygon",
+            "kg_tangentFrameFromNormal", "kg_tangentFrameFromUv", "kg_camera_near", "kg_camera_far",
+            "kg_eye_depth", "kg_eye_from_ndcz", "kg_linear01_depth");
     /** Whether an OverlayTextureNode referenced {@code Sampler1} (so the pipeline must enable overlay). */
     private boolean usesOverlay;
     /** Whether a LightMapTextureNode referenced {@code Sampler2} (so the pipeline must enable lightmap). */
@@ -1031,16 +1053,16 @@ public class ShaderGraphCompiler {
             ShaderExpr b = hoist(GlslType.VEC3, "(cross(" + n.code() + ", " + t.code() + ")" + sign + ")");
             return new TangentBasis(t, b, n);
         }
-        return meshTangentBasis(n, tangentFramePosition());
+        return meshTangentBasis(n, this::tangentFramePosition);
     }
 
     /**
      * A tangent frame around the unit normal {@code n} for a mesh with no tangents: along the mesh uv, from the
      * screen-space gradients of {@code position}, which is in {@code n}'s space; in the vertex stage, or without a uv,
      * one turned any way round the normal. A host whose space for a {@link #buildTangentBasis} is not the object's
-     * calls it with that space's normal and position.
+     * calls it with that space's normal and position, asked for only where it is read.
      */
-    protected TangentBasis meshTangentBasis(ShaderExpr n, ShaderExpr position) {
+    protected TangentBasis meshTangentBasis(ShaderExpr n, Supplier<ShaderExpr> position) {
         ShaderExpr t = hoist(GlslType.VEC3, "vec3(0.0)");
         ShaderExpr b = hoist(GlslType.VEC3, "vec3(0.0)");
         addFunction(TangentGlsl.FROM_NORMAL_NAME, TangentGlsl.FROM_NORMAL); // the uv frame's fallback: first
@@ -1050,7 +1072,7 @@ public class ShaderGraphCompiler {
         // frame would be degenerate, so fall through to tier 3.
         if (isFragmentStage() && hasAttribute(KGVertexElements.UV0)) {
             addFunction(TangentGlsl.FROM_UV_NAME, TangentGlsl.FROM_UV);
-            line(TangentGlsl.FROM_UV_NAME + "(" + n.code() + ", " + position.code() + ", "
+            line(TangentGlsl.FROM_UV_NAME + "(" + n.code() + ", " + position.get().code() + ", "
                     + meshUv().code() + ", " + t.code() + ", " + b.code() + ");");
             return new TangentBasis(t, b, n);
         }
@@ -1867,7 +1889,8 @@ public class ShaderGraphCompiler {
     /**
      * The unique GLSL identifier (uniform field / sampler name) for a variable, namespaced with a
      * {@code kg_} prefix so it can never collide with builtin samplers (Sampler0/1/2) or UBO names.
-     * Stable per variable declaration uid; distinct sanitized collisions get a numeric suffix.
+     * Stable per variable declaration uid; distinct sanitized collisions, and one with a name of the compiler's own
+     * ({@link #OWN_NAMES}), get a numeric suffix.
      */
     private String variableUniformName(IVariable variable) {
         UUID uid = (variable instanceof VariableDeclarationModelBase vd) ? vd.getUid() : null;
@@ -1877,7 +1900,7 @@ public class ShaderGraphCompiler {
         }
         String base = ("kg_" + sanitizeIdentifier(variable.getName())).replaceAll("_+", "_");
         String name = base;
-        for (int i = 1; usedVariableNames.contains(name); i++) {
+        for (int i = 1; usedVariableNames.contains(name) || OWN_NAMES.contains(name); i++) {
             name = base + "_" + i;
         }
         usedVariableNames.add(name);
