@@ -27,7 +27,7 @@ public final class PackRenderType {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    // why the pass cannot be told apart on this Iris, once it is known; render thread
+    // why this Iris does not draw them, once it is known; render thread
     @Nullable
     private static String broken;
 
@@ -59,19 +59,22 @@ public final class PackRenderType {
     public ShaderInstance shader() {
         drawing = null;
         if (released || broken != null) return null;
-        ShaderKey key;
         try {
-            key = PackSurfaceKeys.current(kind);
+            ShaderKey key = PackSurfaceKeys.current(kind);
+            if (key == null) return null;
+            if (pack == null) pack = PackSurface.of(surface, kind == PackSurfaceKeys.Kind.UNLIT);
+            drawing = pack.program(key);
         } catch (LinkageError e) {
-            // an Iris whose internals moved: drawing the material must not throw every frame
-            broken = e.toString();
-            LOGGER.error("[KilaGraph] render types draw with their own programs under shader packs: {}", broken);
-            return null;
+            broken(e);
         }
-        if (key == null) return null;
-        if (pack == null) pack = PackSurface.of(surface, kind == PackSurfaceKeys.Kind.UNLIT);
-        drawing = pack.program(key);
         return drawing == null ? null : drawing.shader();
+    }
+
+    // an Iris whose internals moved: drawing the material must not throw every frame
+    private void broken(LinkageError e) {
+        drawing = null;
+        broken = e.toString();
+        LOGGER.error("[KilaGraph] render types draw with their own programs under shader packs: {}", broken);
     }
 
     /**
@@ -80,7 +83,11 @@ public final class PackRenderType {
      */
     public boolean bind(SurfaceValues values) {
         if (drawing == null || RenderSystem.getShader() != drawing.shader()) return false;
-        drawing.bind(values);
+        try {
+            drawing.bind(values);
+        } catch (LinkageError e) {
+            broken(e);
+        }
         return true;
     }
 
