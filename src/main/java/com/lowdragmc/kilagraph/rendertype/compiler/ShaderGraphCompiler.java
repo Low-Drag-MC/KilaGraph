@@ -1031,7 +1031,16 @@ public class ShaderGraphCompiler {
             ShaderExpr b = hoist(GlslType.VEC3, "(cross(" + n.code() + ", " + t.code() + ")" + sign + ")");
             return new TangentBasis(t, b, n);
         }
+        return meshTangentBasis(n, tangentFramePosition());
+    }
 
+    /**
+     * A tangent frame around the unit normal {@code n} for a mesh with no tangents: along the mesh uv, from the
+     * screen-space gradients of {@code position}, which is in {@code n}'s space; in the vertex stage, or without a uv,
+     * one turned any way round the normal. A host whose space for a {@link #buildTangentBasis} is not the object's
+     * calls it with that space's normal and position.
+     */
+    protected TangentBasis meshTangentBasis(ShaderExpr n, ShaderExpr position) {
         ShaderExpr t = hoist(GlslType.VEC3, "vec3(0.0)");
         ShaderExpr b = hoist(GlslType.VEC3, "vec3(0.0)");
         addFunction(TangentGlsl.FROM_NORMAL_NAME, TangentGlsl.FROM_NORMAL); // the uv frame's fallback: first
@@ -1041,7 +1050,7 @@ public class ShaderGraphCompiler {
         // frame would be degenerate, so fall through to tier 3.
         if (isFragmentStage() && hasAttribute(KGVertexElements.UV0)) {
             addFunction(TangentGlsl.FROM_UV_NAME, TangentGlsl.FROM_UV);
-            line(TangentGlsl.FROM_UV_NAME + "(" + n.code() + ", " + tangentFramePosition().code() + ", "
+            line(TangentGlsl.FROM_UV_NAME + "(" + n.code() + ", " + position.code() + ", "
                     + meshUv().code() + ", " + t.code() + ", " + b.code() + ");");
             return new TangentBasis(t, b, n);
         }
@@ -1060,21 +1069,37 @@ public class ShaderGraphCompiler {
     /**
      * The tangent frame of the program the graph runs in, around the object-space normal {@code n}, or null to derive
      * one. In a surface compile: the host's {@code kg_in_Tangent} (xyz, handedness in w, in the vertex input's
-     * space), the bitangent {@code cross(T, N) * w} as shader packs build theirs from Iris's {@code at_tangent}.
+     * space): see {@link #packTangentBasis}.
      */
     @Nullable
     protected TangentBasis hostTangentBasis(ShaderExpr n) {
         if (!isSurfaceTarget()) {
             return null;
         }
+        return packTangentBasis(n, varyingInput("kg_objectTangent", GlslType.VEC4,
+                () -> new ShaderExpr(surfaceTangentInput(), GlslType.VEC4),
+                new ShaderExpr("vec4(1.0, 0.0, 0.0, 1.0)", GlslType.VEC4)));
+    }
+
+    /**
+     * The tangent of the program a surface is compiled for, as a vertex input: {@code kg_in_Tangent}, a vec4 (xyz not
+     * unit length, the bitangent's handedness in w), in the space of its normal attribute.
+     */
+    protected String surfaceTangentInput() {
         String name = CompiledSurface.INPUT_PREFIX + KGVertexElements.TANGENT_ATTRIB_NAME;
         surfaceVertexInputs.putIfAbsent(name, "vec4");
-        ShaderExpr raw = varyingInput("kg_objectTangent", GlslType.VEC4,
-                () -> new ShaderExpr(name, GlslType.VEC4),
-                new ShaderExpr("vec4(1.0, 0.0, 0.0, 1.0)", GlslType.VEC4));
-        ShaderExpr t = hoist(GlslType.VEC3, "normalize(" + raw.code() + ".xyz - " + n.code() + " * dot("
-                + n.code() + ", " + raw.code() + ".xyz))");
-        ShaderExpr b = hoist(GlslType.VEC3, "(cross(" + t.code() + ", " + n.code() + ") * sign(" + raw.code() + ".w))");
+        return name;
+    }
+
+    /**
+     * The frame of the unit normal {@code n} and a vec4 {@code tangent} as shader packs build theirs from Iris's {@code
+     * at_tangent}, the bitangent {@code cross(T, N) * w}: a normal turned into it is the one the pack reads back.
+     */
+    protected TangentBasis packTangentBasis(ShaderExpr n, ShaderExpr tangent) {
+        ShaderExpr t = hoist(GlslType.VEC3, "normalize(" + tangent.code() + ".xyz - " + n.code() + " * dot("
+                + n.code() + ", " + tangent.code() + ".xyz))");
+        ShaderExpr b = hoist(GlslType.VEC3,
+                "(cross(" + t.code() + ", " + n.code() + ") * sign(" + tangent.code() + ".w))");
         return new TangentBasis(t, b, n);
     }
 
@@ -1111,17 +1136,26 @@ public class ShaderGraphCompiler {
         TangentBasis cached = current.tangentBases.get(key);
         if (cached != null) return cached;
 
-        TangentBasis basis = switch (key) {
-            case "view" -> rotate(objectTangentBasis(), this::rotateObjectToView);
-            case "world" -> rotate(objectTangentBasis(), this::rotateObjectToWorld);
-            default /* object */ -> buildObjectTangentBasis();
-        };
+        TangentBasis basis = buildTangentBasis(key);
         current.tangentBases.put(key, basis);
         return basis;
     }
 
+    /**
+     * Builds {@link #tangentBasis}'s frame for a space, the first time the stage asks for it. The default turns the
+     * object's by the draw's matrices; a host whose object&rarr;world is not in them overrides it for the spaces it
+     * reaches another way.
+     */
+    protected TangentBasis buildTangentBasis(String space) {
+        return switch (space) {
+            case "view" -> rotate(objectTangentBasis(), this::rotateObjectToView);
+            case "world" -> rotate(objectTangentBasis(), this::rotateObjectToWorld);
+            default /* object */ -> buildObjectTangentBasis();
+        };
+    }
+
     /** Rotate every column of a basis by {@code rotation}, hoisting each so downstream readers share them. */
-    private TangentBasis rotate(TangentBasis basis, UnaryOperator<ShaderExpr> rotation) {
+    protected TangentBasis rotate(TangentBasis basis, UnaryOperator<ShaderExpr> rotation) {
         return new TangentBasis(
                 hoist(GlslType.VEC3, rotation.apply(basis.tangent()).code()),
                 hoist(GlslType.VEC3, rotation.apply(basis.bitangent()).code()),
