@@ -415,7 +415,7 @@ class PackSurfaceInjectorTest {
         String out = injector(surface(false)).fragment(PACK_FSH).source();
         assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.albedo, kg_s.alpha);\n}"));
         assertTrue(out.contains("return vec4(normalize(kg_s.normal).xy * 0.5 + 0.5, kg_s.ao, kg_s.height);"));
-        assertTrue(out.contains("kg_s.metallic >= 0.5 ? 1.0 : 0.04"), out);
+        assertTrue(out.contains("kg_s.metallic >= 0.5 ? 1.0 : min(kgv_gloss, 0.04)"), out);
         assertTrue(out.contains("min(clamp(kg_s.emission, 0.0, 1.0), 254.0 / 255.0)"), out);
         // every form a rewritten read may take is declared before the pack's code and defined after it
         for (String function : PackSurfaceInjector.READS.values()) {

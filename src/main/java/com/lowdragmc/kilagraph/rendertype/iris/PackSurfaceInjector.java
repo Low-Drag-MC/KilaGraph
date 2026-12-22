@@ -313,7 +313,10 @@ public final class PackSurfaceInjector {
         definitions.append("vec4 ").append(READS.get(Role.SPECULAR)).append("(vec2 kgv_uv) {\n")
                 .append("    float kgv_b = kg_s.sss > 0.0 ? (65.0 + clamp(kg_s.sss, 0.0, 1.0) * 190.0) / 255.0\n")
                 .append("            : clamp(kg_s.porosity, 0.0, 1.0) * (64.0 / 255.0);\n")
-                .append("    return vec4(clamp(kg_s.smoothness, 0.0, 1.0), kg_s.metallic >= 0.5 ? 1.0 : 0.04, kgv_b,\n")
+                .append("    float kgv_gloss = clamp(kg_s.smoothness, 0.0, 1.0);\n")
+                // none at all reads as no specular map does, which packs older than LabPBR tell by a green of 0
+                .append("    float kgv_f0 = kg_s.metallic >= 0.5 ? 1.0 : min(kgv_gloss, 0.04);\n")
+                .append("    return vec4(kgv_gloss, kgv_f0, kgv_b,\n")
                 .append("            min(clamp(kg_s.emission, 0.0, 1.0), 254.0 / 255.0));\n}\n");
         READS.values().forEach(function -> definitions.append(PackSamplerRewriter.argumentOverloads(function)));
         closeDefinitions(definitions, defined);

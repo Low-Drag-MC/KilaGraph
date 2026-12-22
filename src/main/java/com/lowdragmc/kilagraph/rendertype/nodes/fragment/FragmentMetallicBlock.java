@@ -21,6 +21,6 @@ public class FragmentMetallicBlock extends FragmentSurfaceScalarBlock {
 
     @Override
     public String glslExample() {
-        return "// LabPBR specular green: a metal or not\nspecular.g = metallic >= 0.5 ? 1.0 : 0.04;";
+        return "// LabPBR specular green: a metal or not\nspecular.g = metallic >= 0.5 ? 1.0 : min(smoothness, 0.04);";
     }
 }
