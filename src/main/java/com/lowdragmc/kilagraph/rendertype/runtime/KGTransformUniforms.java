@@ -42,11 +42,9 @@ import java.nio.ByteBuffer;
  *
  * <p>World here means <em>absolute world</em>: {@code world = IViewMat * view + cameraWorldPos}, with
  * {@code ViewMat} carrying only the camera rotation and {@code cameraWorldPos = CameraBlockPos - CameraOffset}.
- * The block is an integer, so whatever must stay exact past 16,777,216 blocks — where a float has no fractional
- * bits left — takes it as one and adds only the small parts in float (the Tiled World Position node), or never
- * adds it at all (the camera-relative space). Updated once per frame at {@code RenderType.draw} HEAD (before any
- * pass — {@code writeToBuffer} is illegal inside a pass) via {@link #prepareUpload()}; bound inside the
- * pass via {@link #slice()}.</p>
+ * The split keeps nodes exact past 16,777,216 blocks, where a float has no fractional bits left. Updated once
+ * per frame at {@code RenderType.draw} HEAD (before any pass — {@code writeToBuffer} is illegal inside a pass)
+ * via {@link #prepareUpload()}; bound inside the pass via {@link #slice()}.</p>
  *
  * <p><b>Camera source:</b> the object&harr;view matrix always comes from {@code RenderSystem} (set
  * correctly by whatever is rendering). The camera rotation + projection come from the live game camera in
@@ -153,10 +151,8 @@ public final class KGTransformUniforms {
         }
         projMat.invert(iProjMat);
         viewMat.invert(iViewMat);
-        // Camera position: every node that needs one reads this pair, in every compile mode. Always the main world
-        // camera's — a renderer publishing its own view through SceneCameraContext gives no position, so an
-        // off-screen scene's absolute world is offset by the player's camera. Same split as MC:
-        // CameraBlockPos = floor(camPos), CameraOffset = floor(camPos) - camPos (exact in double, tiny in float).
+        // Always the main world camera's: SceneCameraContext publishes no position, so an off-screen scene's
+        // absolute world is offset by the player's camera.
         var camPos = Minecraft.getInstance().gameRenderer.getMainCamera().position();
         camBlockX = (int) Math.floor(camPos.x);
         camBlockY = (int) Math.floor(camPos.y);

@@ -151,7 +151,6 @@ public final class VectorMathNodes {
             // max(lo, min(hi, v)), so an inverted range answers lo — the same resolution math_clamp
             // reaches, rather than the two nodes disagreeing about a nonsense input.
             map(ctx, v -> Math.max(lo, Math.min(hi, v)), () -> {
-                // the bounds of a far position are far too: read them again whole
                 double loD = ctx.getDouble("min", 0d);
                 double hiD = ctx.getDouble("max", 1d);
                 return v -> Math.max(loD, Math.min(hiD, v));

@@ -112,14 +112,12 @@ public final class KGGameTestHelpers {
         graph.graphModel.createWire(dst, src);
     }
 
-    /** The graph as it is saved to disk. */
     public static CompoundTag save(CustomGraphModelImpl model, HolderLookup.Provider provider) {
         var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, provider);
         model.serialize(out);
         return out.buildResult();
     }
 
-    /** Reads a {@link #save saved} graph into {@code model}. */
     public static void load(CustomGraphModelImpl model, CompoundTag saved, HolderLookup.Provider provider) {
         model.deserialize(TagValueInput.create(ProblemReporter.DISCARDING, provider, saved));
     }

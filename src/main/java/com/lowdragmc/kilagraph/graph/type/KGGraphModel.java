@@ -90,8 +90,8 @@ public class KGGraphModel extends CustomGraphModelImpl {
     }
 
     /**
-     * Created, as opposed to loaded or pasted: those rebuild the node from its saved tag and never pass
-     * through here. That difference is what {@link INewNodeDefaults} rests on.
+     * Loading and pasting rebuild a node from its saved tag and never pass through here, which is what
+     * {@link INewNodeDefaults} relies on.
      */
     @Override
     public AbstractNodeModel createNode(Class<?> nodeType, String nodeName, Vector2f position, @Nullable UUID uid,
@@ -103,9 +103,8 @@ public class KGGraphModel extends CustomGraphModelImpl {
     }
 
     /**
-     * The same for a block: {@code ContextNodeModel.insertBlock} is the only caller, and only a new block
-     * is inserted that way — a loaded or pasted context restores its blocks itself, and undo restores the
-     * whole graph from a snapshot.
+     * The same for a block: the only caller is {@code ContextNodeModel.insertBlock}, which loading, pasting
+     * and undo do not use.
      */
     @Override
     public void registerBlockNode(BlockNodeModel block) {
@@ -159,9 +158,8 @@ public class KGGraphModel extends CustomGraphModelImpl {
     }
 
     /**
-     * A pin that moved between float and double keeps what was typed into it: a {@code Vector3f}
-     * becomes a {@code Vector3d} of the same width (never another width), a {@code Float} a
-     * {@code Double}, and back. Anything else is dropped as before.
+     * A pin that moved between float and double keeps what was typed into it, at the same width. Anything
+     * else is dropped.
      */
     @Override
     public @Nullable Object adaptConstantValue(@Nullable Object value, TypeHandle dataTypeHandle) {

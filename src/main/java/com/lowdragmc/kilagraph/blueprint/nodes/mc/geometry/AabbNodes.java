@@ -99,7 +99,7 @@ public final class AabbNodes {
         @Override
         protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
             McConvert.positionPort(ctx, this, "center");
-            // the sizes after the centre, where they were when all of them were annotated
+            // dynamic so that they stay after the centre
             for (String id : SIZES) {
                 ctx.addOutputPort(id, KGTypeHandles.handleFor(double.class)).withDisplayName(pinLabel(id));
             }

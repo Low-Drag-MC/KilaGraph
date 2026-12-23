@@ -103,8 +103,8 @@ public class ShaderGraphCompiler {
     private final Map<UUID, String> variableNames = new HashMap<>();
     /** Texture node uid -> its allocated sampler uniform name. */
     private final Map<UUID, String> nodeSamplerNames = new HashMap<>();
-    /** The EXPOSED variables the host reads its own way ({@link #exposedVariable}), by declaration uid. In
-     *  {@link #injection} mode: the ones the main compile's material block therefore has no field for. */
+    /** The EXPOSED variables the host reads its own way ({@link #exposedVariable}), by declaration uid; in
+     *  {@link #injection} mode, only the ones the material block has no field for. */
     private final Set<UUID> hostedVariables = new LinkedHashSet<>();
     /** All GLSL identifiers already handed out to variables/constants, to keep them unique. */
     private final Set<String> usedVariableNames = new LinkedHashSet<>();
@@ -287,9 +287,8 @@ public class ShaderGraphCompiler {
             try {
                 // Pass THIS compile's finished layout so the snippet's KG_Material declaration matches the
                 // buffer the material will bind (full field list — see buildInjectionSnippet's javadoc).
-                // The base compiler, not the host's: a pack program has none of the inputs a host reads its own
-                // variables from, so those compile to their default there (see compileVariableNode). A variable
-                // it hosts in one stage only got a name, and a field, from the other.
+                // The base compiler, not the host's: a pack program has none of the host's inputs, so hosted
+                // variables compile to their default there. One hosted in a single stage still has a field.
                 ShaderGraphCompiler injector = new ShaderGraphCompiler(graph);
                 injector.hostedVariables.addAll(hostedVariables);
                 injector.hostedVariables.removeAll(variableNames.keySet());
@@ -419,7 +418,7 @@ public class ShaderGraphCompiler {
         // main-only sampler would just be inactive, and Sampler1/2 must never leak into the snippet).
         MaterialUniformLayout blockLayout = fullLayout != null ? fullLayout : layout;
         List<String> decls = new ArrayList<>();
-        // one shared list for the pack's fragment AND vertex source, so either stage needing a struct declares it
+        // the pack's fragment and vertex sources share this list
         if (blockLayout.hasGradientField() || fragment.usesGradient || vertex.usesGradient) decls.add(GradientGlsl.STRUCT);
         if (blockLayout.hasCurveField() || fragment.usesCurve || vertex.usesCurve) decls.add(CurveGlsl.STRUCT);
         if (!blockLayout.isEmpty()) decls.add(blockLayout.blockGlsl());
@@ -902,7 +901,6 @@ public class ShaderGraphCompiler {
         // Vertex-injection: the position is the kg_vpos/kg_vnormal function parameter — the pack's own
         // iris_Position attribute (its ModelOffset equivalent stays outside f, added by the pack's chain).
         if (injectionVertex) return new ShaderExpr("kg_pos", GlslType.VEC3);
-        // A node preview is all fragment: the position it can read is the preview mesh's, as a varying.
         if (preview && !injection) return new ShaderExpr("vPos", GlslType.VEC3);
         addInclude("minecraft:dynamictransforms.glsl");
         // A driven Position block replaces the mesh position for the WHOLE vsh — gl_Position, the fog
@@ -1016,13 +1014,12 @@ public class ShaderGraphCompiler {
     }
 
     /**
-     * World-space vertex position relative to the camera: world axes, camera at the origin — the view position
-     * un-rotated by {@code IViewMat}, without the camera position added. Every number in it is small, so unlike
+     * World-space vertex position relative to the camera. The camera position is never added, so unlike
      * {@link #worldSpacePosition()} it stays exact far from the world origin (a float has no fractional bits past
-     * 16,777,216). The Position node's "World (Camera Relative)" output.
+     * 16,777,216).
      *
-     * <p>Built on {@link #viewSpacePosition()}, so a pipeline that overrides that seam gets this one consistent with
-     * it — or, under injection, on the reconstructed view position, so nodes need no branch of their own.</p>
+     * <p>Built on {@link #viewSpacePosition()}, so a pipeline that overrides that seam stays consistent, or under
+     * injection on the reconstructed view position.</p>
      */
     protected ShaderExpr cameraRelativeWorldPosition() {
         ShaderExpr view = injection ? reconstructedViewPos() : viewSpacePosition();
@@ -1030,23 +1027,19 @@ public class ShaderGraphCompiler {
                 GlslType.VEC3);
     }
 
-    // ---- camera position: KG_Transforms' split pair, the same in every compile mode ------------
-    // CameraBlockPos = floor(camPos) as an ivec3 and CameraOffset = floor(camPos) - camPos, so that
-    // camPos = block - offset. Minecraft's own Globals block holds the same pair but is not reachable from a
-    // pack program; see KGTransformUniforms.
+    // Minecraft's own Globals block holds the same split pair, but a pack program cannot reach it.
 
-    /** The camera's block as an {@code ivec3} — exact at any distance from the origin, where the float
-     *  {@link #cameraWorldPos()} skips odd blocks past 16,777,216. */
+    /** {@code floor(camPos)}, as an {@code ivec3}. */
     protected ShaderExpr cameraBlockPosInt() {
         return transformField("CameraBlockPos", GlslType.IVEC3);
     }
 
-    /** {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
+    /** {@code floor(camPos) - camPos}, in (-1, 0]. */
     protected ShaderExpr cameraBlockOffset() {
         return transformField("CameraOffset", GlslType.VEC3);
     }
 
-    /** Absolute world camera position. A float: past 16,777,216 blocks out it has no fractional bits left. */
+    /** Absolute world camera position. */
     protected ShaderExpr cameraWorldPos() {
         return new ShaderExpr("(vec3(" + cameraBlockPosInt().code() + ") - " + cameraBlockOffset().code() + ")",
                 GlslType.VEC3);
@@ -1867,13 +1860,12 @@ public class ShaderGraphCompiler {
     }
 
     /**
-     * How the generated code reads an EXPOSED variable, for a host that supplies some of them per draw by other means
-     * than the material block (a value per drawn object, say). Null, the default, makes it a {@code KG_Material} field
-     * like any other; a variable answered here gets no field, default or name-lookup entry. Asked once per variable
-     * node per stage, from either stage ({@link #isFragmentStage()}).
+     * How the generated code reads an EXPOSED variable, for a host that supplies some of them by other means than the
+     * material block (a value per drawn object, say). Null, the default, makes it a {@code KG_Material} field; a
+     * variable answered here gets no field, default or name-lookup entry. Asked once per variable node per stage
+     * ({@link #isFragmentStage()}), a node preview's ({@link #isPreview()}) included; never for a sampler.
      *
-     * <p>Under an Iris shaderpack the graph runs inside the pack's program, which has none of the host's inputs: a
-     * variable answered here reads as its declared default there.</p>
+     * <p>Under an Iris shaderpack the host's inputs do not exist, so the variable reads as its declared default.</p>
      */
     @Nullable
     protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
@@ -1902,7 +1894,7 @@ public class ShaderGraphCompiler {
             scope = vd.getScope();
             uid = vd.getUid();
         }
-        // no field to read in the pack's program either: its default is baked below, like a LOCAL's
+        // no field to read: its default is baked below, like a LOCAL's
         if (injection && hostedVariables.contains(uid)) scope = VariableScope.LOCAL;
         Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
         for (PortModel outp : nm.getOutputsByDisplayOrder()) {
@@ -2203,8 +2195,7 @@ public class ShaderGraphCompiler {
         return layout;
     }
 
-    /** Handle and struct types, read where they are: a sampler cannot be copied into a temp and a gradient or curve
-     *  is too large to be worth it. */
+    /** Types read in place: a sampler cannot be copied into a temp, a gradient or curve is too large to be. */
     private static boolean isOpaque(GlslType type) {
         return type == GlslType.SAMPLER2D || type == GlslType.GRADIENT || type == GlslType.CURVE;
     }
@@ -2219,7 +2210,6 @@ public class ShaderGraphCompiler {
                 || from == GlslType.MAT4 || target == GlslType.MAT4) {
             return new ShaderExpr(code, target); // not convertible; keep code, retag
         }
-        // An integer block position read as a number: through vec3, then as any vec3 converts.
         if (from == GlslType.IVEC3) {
             from = GlslType.VEC3;
             code = "vec3(" + code + ")";

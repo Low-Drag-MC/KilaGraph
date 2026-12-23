@@ -87,9 +87,7 @@ public class FarPositionPixelScenario implements UIScenario {
                 });
     }
 
-    // ---- checks ----------------------------------------------------------------------------------
-
-    /** Proves the place is far enough: Position (world) minus the camera block is off by whole blocks here. */
+    /** Proves the place is far enough for the checks after it to mean something. */
     private static void absoluteIsCoarse(TestContext ctx) {
         Vec3 camera = cameraPosition();
         Bare b = bare();
@@ -108,13 +106,12 @@ public class FarPositionPixelScenario implements UIScenario {
         for (int size : new int[]{4, 16, 1000, TiledWorldPositionNode.DEFAULT_SIZE}) {
             for (Matrix4f turn : new Matrix4f[]{null, turned()}) {
                 String what = "size " + size + (turn == null ? "" : ", camera turned");
-                // position / size, straight into the colour
                 Bare position = bare();
                 NodeModel node = tiledNode(position, size);
                 wire(position.graph(), position.color(), scaled(position, node.getOutputsById().get("position"), 1f / size));
                 exact(ctx, what + ": position", position, turn, p -> new Vec3(
                         wrap(camera.x + p.x, size), wrap(camera.y + p.y, size), wrap(camera.z + p.z, size)).scale(1.0 / size));
-                // tile, counted from the camera's own: -1, 0, 1 become 0.25, 0.5, 0.75
+                // tiles counted from the camera's own: -1, 0, 1 become 0.25, 0.5, 0.75
                 Bare tile = bare();
                 node = tiledNode(tile, size);
                 Vector3f own = new Vector3f((float) Math.floor(camera.x / size), (float) Math.floor(camera.y / size),
@@ -138,7 +135,6 @@ public class FarPositionPixelScenario implements UIScenario {
             wire(b.graph(), b.color(), plus(b, scaled(b, position.getOutputsById().get("out"), 0.1f), new Vector3f(0.5f)));
             exact(ctx, "Position" + what, b, turn, centred);
 
-            // object -> camera relative -> view -> camera relative
             b = bare();
             NodeModel object = addNode(b.graph(), PositionNode.class);
             setOption(object, GeometrySpaces.OPTION, GeometrySpaces.OBJECT);
@@ -188,7 +184,6 @@ public class FarPositionPixelScenario implements UIScenario {
         }
     }
 
-    /** The seam a host fills in: "Tint" is red to everyone else, and to this host whatever it says. */
     private static void hostedVariable(TestContext ctx) {
         Bare b = exposedTint();
         var compiled = new Host(b.graph()).compile();
@@ -211,8 +206,6 @@ public class FarPositionPixelScenario implements UIScenario {
             return new ShaderExpr("vec3(0.25, 0.5, 0.75)", GlslType.VEC3);
         }
     }
-
-    // ---- building blocks ---------------------------------------------------------------------------
 
     private static NodeModel tiledNode(Bare b, int size) {
         NodeModel node = addNode(b.graph(), TiledWorldPositionNode.class);
@@ -249,7 +242,6 @@ public class FarPositionPixelScenario implements UIScenario {
         return v - Math.floor(v / size) * size;
     }
 
-    /** A camera looking somewhere other than straight ahead. */
     private static Matrix4f turned() {
         return new Matrix4f().rotateX(0.5f).rotateY(0.7f);
     }

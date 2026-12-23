@@ -11,13 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The shader math of the Tiled World Position node and the camera-relative position, replayed on the CPU in
- * the same float operations, in the same order, as the GLSL they compile to — far from the origin, where the
- * absolute world position the old path builds has no fractional bits left.
- *
- * <p>The camera is fed as {@code KGTransformUniforms} uploads it: {@code CameraBlockPos} = {@code floor(cam)} as
- * an integer, {@code CameraOffset} = {@code (float) (floor(cam) - cam)}, the vertex arriving as a float
- * camera-relative offset.</p>
+ * The shader math of the Tiled World Position node, replayed on the CPU in the same float operations, in the
+ * same order, as the GLSL it compiles to.
  */
 class FarPositionPrecisionTest {
 
@@ -30,8 +25,8 @@ class FarPositionPrecisionTest {
     private static final int[] SIZES = {1, 7, 16, 1000, 1024, 4096};
 
     /**
-     * How the GPU divides: correctly rounded, through a reciprocal (what drivers commonly do), or a full ulp
-     * below or above the true quotient — the worst GLSL allows a division to be, as far as the floor goes.
+     * How the GPU divides: correctly rounded, through a reciprocal as drivers commonly do, or a full ulp below or
+     * above.
      */
     private enum Division { EXACT, RECIPROCAL, ULP_BELOW, ULP_ABOVE }
 
@@ -48,7 +43,7 @@ class FarPositionPrecisionTest {
         }
     }
 
-    /** Values where the quotient lands on a whole tile, which is where an inexact division bites. */
+    /** Quotients that land on a whole tile, where an inexact division matters. */
     @Test
     void aDivisionAnUlpOffStaysInTheTile() {
         for (Division division : Division.values()) {
@@ -73,11 +68,9 @@ class FarPositionPrecisionTest {
         double apart = Math.abs(fraction - gotFraction);
         assertTrue(Math.min(apart, 1 - apart) <= tolerance, at + ": position " + got[0] + " keeps the fraction "
                 + fraction);
-        // the tile is a float, built from the camera's tile: whole and exact while both are under 2^24, i.e.
-        // everywhere for a size of 2 or more
+        // a tile past 2^24 does not fit a float, which only happens at a size of 1
         if (Math.abs(world / size) < 16_777_216 && Math.abs(Math.floor(camera) / size) < 16_777_216) {
             assertEquals(Math.floor(got[1]), got[1], 0, at + ": tile " + got[1] + " is whole");
-            // tile * size + position is the world position, exactly (no wrap ambiguity this way)
             assertEquals(world, (double) got[1] * size + got[0], tolerance, at);
         } else {
             assertEquals(1, size, at + ": only a size of 1 has tiles past 2^24");
@@ -86,7 +79,7 @@ class FarPositionPrecisionTest {
 
     @Test
     void theOldAbsolutePathIsWhatItFixes() {
-        // the same vertex through world = (block - offset) + rel, then mod: a float cannot hold 16,777,217.5
+        // world = (block - offset) + rel, then mod
         double camera = 16_777_217.5;
         float rel = 0.25f;
         int block = (int) Math.floor(camera);
@@ -98,8 +91,7 @@ class FarPositionPrecisionTest {
         float[] tiled = tiled(camera, rel, 1024, Division.EXACT);
         assertEquals(truth, tiled[0], 1e-3);
 
-        // and a graph that took World and subtracted the camera again, for a camera-relative value, lost the
-        // same quarter; the camera_relative space never adds the camera (its GLSL is pinned by a GameTest)
+        // and World minus the camera again
         float cam = (float) block - offset;
         float roundTrip = (rel + cam) - cam;
         assertTrue(Math.abs(roundTrip - rel) >= 0.25f, "far out World minus camera loses the quarter, got " + roundTrip);
@@ -133,8 +125,7 @@ class FarPositionPrecisionTest {
     }
 
     /**
-     * One axis of the node's GLSL, statement by statement as {@code FarPositionShaderGameTest} pins it:
-     * {@code [position, tile]}.
+     * One axis of the node's GLSL, as {@code FarPositionShaderGameTest} pins it: {@code [position, tile]}.
      */
     private static float[] tiled(double camera, float rel, int size, Division division) {
         int block = (int) Math.floor(camera);                 // kg_transforms.CameraBlockPos

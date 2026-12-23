@@ -144,7 +144,6 @@ final class NodeMetadata {
         return d.display.isEmpty() ? pinLabel(d.id) : Component.translatableWithFallback(d.display, d.display);
     }
 
-    /** The label of an undecorated annotated port with this id. */
     static Component pinLabel(String id) {
         return Component.translatableWithFallback(PIN_KEY + id, words(id));
     }

@@ -62,15 +62,10 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 
 /**
  * The GLSL every shader node produced in {@link #RELEASE}, the release before the camera-relative position
- * space and the tiled world position node.
- *
- * <p>The fixture was written by that release's code ({@code -Dkilagraph.golden.capture=true}): every
- * node, under every combination of its choice and boolean options, each output wired once into the
- * fragment emission and once into the vertex position. Each stored case is rebuilt from its stored
- * node id, options and port — new options and nodes are not in it — and its vertex and fragment GLSL,
- * the uniform blocks its pipeline binds, the snippet an Iris shaderpack is given and its stage errors must come out byte for byte as
- * they did. Each node's pins under each combination are kept too, so a pin added to an old node fails even
- * where the old outputs' GLSL is unchanged.</p>
+ * space and the tiled world position node: every node, under every combination of its choice and boolean
+ * options, each output wired once into the fragment emission and once into the vertex position. That
+ * release's own code wrote the fixture ({@code -Dkilagraph.golden.capture=true}), and what a case compiles
+ * to must match it byte for byte.
  */
 public final class ShaderGoldenGameTest {
     private static final String NODES_COMPILE_AS_BEFORE = "shader_golden_nodes_compile_as_before";
@@ -85,8 +80,7 @@ public final class ShaderGoldenGameTest {
     }
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** The release whose code wrote the fixture. Every Minecraft version generates its own GLSL, so each branch
-     *  keeps a fixture of its own last release. */
+    /** Every Minecraft version generates its own GLSL, so each branch has a fixture of its own release. */
     private static final String RELEASE = "v26_1_0_18";
     private static final String FILE = "shader_glsl_" + RELEASE + ".nbt";
     /** Past this many option combinations a node is varied one option at a time instead. */
@@ -143,8 +137,7 @@ public final class ShaderGoldenGameTest {
         if (!compiledNodes.containsAll(List.of("rt_position", "rt_transform", "rt_camera", "rt_globals_ubo"))) {
             failures.add("the position and camera nodes are missing from " + file + ": " + compiledNodes);
         }
-        // every pin of every node, in order: an output added to an old node shows up here even when the GLSL of
-        // the old outputs does not change
+        // an output added to an old node shows up here even when the old outputs' GLSL does not change
         ListTag pins = golden.getListOrEmpty("ports");
         for (int i = 0; i < pins.size(); i++) {
             CompoundTag p = pins.getCompoundOrEmpty(i);
@@ -167,9 +160,9 @@ public final class ShaderGoldenGameTest {
             "light.glsl", List.of(LightGlsl.FN_COMPUTE_LIGHT, LightGlsl.FN_MIX_LIGHT_SEPARATE, LightGlsl.FN_MIX_LIGHT));
 
     /**
-     * The two things the release got wrong, both GLSL that did not compile. Its shaderpack snippets used the gradient
-     * and curve structs in places without declaring them, and a stage importing {@code fog.glsl} or {@code light.glsl}
-     * could define that include's functions a second time.
+     * Applies the two fixes made since, both to GLSL that did not compile: a shaderpack snippet using the gradient or
+     * curve struct without declaring it, and a stage importing {@code fog.glsl} or {@code light.glsl} and defining
+     * that include's functions a second time.
      */
     private static CompoundTag corrected(CompoundTag result) {
         String injection = result.getStringOr("injection", "");
@@ -191,8 +184,6 @@ public final class ShaderGoldenGameTest {
         return out;
     }
 
-    // ---- capture
-
     private static CompoundTag capture(List<String> problems) {
         ListTag cases = new ListTag();
         ListTag pins = new ListTag();
@@ -207,7 +198,6 @@ public final class ShaderGoldenGameTest {
                 for (String port : outputPorts(cls, options)) {
                     for (String target : List.of(FRAGMENT, VERTEX)) {
                         CompoundTag result = compileCase(cls, options, port, target);
-                        // a fixture is only worth keeping if the compiler is deterministic for it
                         CompoundTag again = compileCase(cls, options, port, target);
                         CompoundTag c = new CompoundTag();
                         c.putString("node", entry.getKey());
@@ -229,7 +219,6 @@ public final class ShaderGoldenGameTest {
         return root;
     }
 
-    /** The node's pins but its options', in display order, each with its type. */
     private static String ports(Class<? extends Node> cls, CompoundTag options) {
         NodeModel model = addNode(new RenderTypeGraph(), cls);
         applyOptions(model, options);
@@ -302,8 +291,6 @@ public final class ShaderGoldenGameTest {
         return ids;
     }
 
-    // ---- one case
-
     private static CompoundTag compileCase(Class<? extends Node> cls, CompoundTag options, String port, String target) {
         CompoundTag r = new CompoundTag();
         try {
@@ -329,7 +316,6 @@ public final class ShaderGoldenGameTest {
             Map<String, String> fields = new LinkedHashMap<>();
             fields.put("vsh", c.vertexSource());
             fields.put("fsh", c.fragmentSource());
-            // what the pipeline declares and the material binds
             fields.put("blocks", "minecraft=" + c.builtinUniforms() + " kilagraph="
                     + c.uniformBlocks().stream().map(ShaderUniformBlock::uboName).sorted().toList());
             fields.put("injection", injection(c.injectionSnippet()));
@@ -340,7 +326,7 @@ public final class ShaderGoldenGameTest {
             fields.put("flags", "overlay=" + c.usesOverlay() + " lightmap=" + c.usesLightmap()
                     + " sceneColor=" + c.usesSceneColor() + " sceneDepth=" + c.usesSceneDepth()
                     + " tangentDegraded=" + c.tangentBasisDegraded() + " missing=" + c.missingAttributes());
-            // node uids are fresh each build and show up in names like kg_tex_<uid>: number them in order
+            // node uids are fresh each build and show up in names like kg_tex_<uid>
             Map<String, String> uids = new LinkedHashMap<>();
             fields.forEach((k, v) -> r.putString(k, numberUids(v, uids)));
         } catch (Exception e) {
@@ -349,7 +335,6 @@ public final class ShaderGoldenGameTest {
         return r;
     }
 
-    /** What an Iris shaderpack's entity program is given, or none when the graph can't run there. */
     private static String injection(InjectionSnippet snippet) {
         if (snippet == null) return "none";
         return String.join("\n", snippet.declarationUnits()) + "\n--functions\n" + String.join("\n", snippet.functions())
@@ -379,9 +364,7 @@ public final class ShaderGoldenGameTest {
         for (String id : options.keySet()) setOption(model, id, fromTag(options.get(id)));
     }
 
-    // ---- helpers
-
-    /** The shader nodes a material graph offers, by registered id. Stage blocks and contexts are the sinks, not cases. */
+    /** The shader nodes a material graph offers, by registered id. */
     private static Map<String, Class<? extends Node>> nodesById() {
         Map<String, Class<? extends Node>> out = new TreeMap<>();
         List<Class<? extends Node>> classes = new ArrayList<>(RenderTypeGraph.NODE_REGISTRY.getNodeClasses());
@@ -447,7 +430,6 @@ public final class ShaderGoldenGameTest {
         return Boolean.getBoolean("kilagraph.golden.capture");
     }
 
-    /** The project's own fixtures, found from the run directory up. */
     private static Path goldenDir() {
         Path dir = Path.of("").toAbsolutePath();
         while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) dir = dir.getParent();

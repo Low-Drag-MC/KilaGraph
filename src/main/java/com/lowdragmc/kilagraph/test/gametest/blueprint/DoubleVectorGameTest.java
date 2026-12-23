@@ -87,10 +87,7 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 /**
  * Double vectors: positions far from the origin that a float cannot hold.
  *
- * <p>The float side is held to what it was by {@link VectorGoldenGameTest}; this file checks what is
- * new — that a double goes through whole, that the double paths answer what the float ones would
- * for the same numbers, that a save keeps a double, and that a position node placed today starts at
- * double while one saved before keeps float.</p>
+ * <p>{@link VectorGoldenGameTest} holds the float side to what it was; this file checks what is new.</p>
  */
 public final class DoubleVectorGameTest {
     private static final String A_FAR_POSITION_STAYS_EXACT_THROUGH_THE_VECTOR_NODES = "double_vector_a_far_position_stays_exact_through_the_vector_nodes";
@@ -151,8 +148,6 @@ public final class DoubleVectorGameTest {
     private DoubleVectorGameTest() {
     }
 
-    // ---- exactness
-
     public static void aFarPositionStaysExactThroughTheVectorNodes(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
         NodeModel make = addNode(g, VectorNodes.Make.class);
@@ -170,7 +165,7 @@ public final class DoubleVectorGameTest {
         assertEq(helper, "y", 64.25, eval(g, split, "y"));
         assertEq(helper, "z", -29_999_999.375, eval(g, split, "z"));
 
-        // and the same graph in float cannot: the half and the quarter are gone at this distance
+        // the same graph in float
         setOption(make, VectorPrecision.OPTION, VectorPrecision.FLOAT);
         setInputConstant(add, "b", new Vector3f(0.25f, 0, 0.125f));
         Object x = eval(g, split, "x");
@@ -179,10 +174,6 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    /**
-     * A position block saved as float reads exactly what it always did — the game's double narrowed once —
-     * and the same block in double keeps every digit.
-     */
     public static void aPositionBlockReadsAFarEntityAtItsPrecision(GameTestHelper helper) {
         Entity pig = EntityType.PIG.create(helper.getLevel(), EntitySpawnReason.TRIGGERED);
         if (pig == null) {
@@ -209,9 +200,8 @@ public final class DoubleVectorGameTest {
     }
 
     /**
-     * The numbers that go with a far position — the bounds, the step, the scale — are far too, and arrive as
-     * doubles (from a Break of a double vector, say). The double path must not narrow them: at 20,000,000 a
-     * float steps by 2, so a 1-block range would be read 2 or 4 blocks wide.
+     * The bounds, step or scale that go with a far position are far too. At 20,000,000 a float steps by 2, so
+     * a narrowed 1-block range would be read 2 or 4 blocks wide.
      */
     public static void farScalarsStayWholeInTheDoublePath(GameTestHelper helper) {
         double lo = 20_000_000.25;
@@ -263,10 +253,7 @@ public final class DoubleVectorGameTest {
                 actual instanceof Double d && Math.abs(d - expected) < 1e-6);
     }
 
-    /**
-     * Every vector node, fed the same numbers as floats and as doubles, answers the same thing — in
-     * double where it promises to. This is what catches a double path copied wrong from its float one.
-     */
+    /** Catches a double path that differs from the float one it mirrors. */
     public static void everyVectorNodeAnswersInDoubleWhatItAnswersInFloat(GameTestHelper helper) {
         Random rnd = new Random(0x91_0091L);
         List<String> failures = new ArrayList<>();
@@ -319,11 +306,8 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    // ---- saving
-
     public static void aDoubleSurvivesASaveAndAFloatIsWrittenAsBefore(GameTestHelper helper) {
         var provider = Platform.getFrozenRegistry();
-        // the codec: a float vector is still a bare list, so no saved graph changes a byte
         Tag f = Vectors.CODEC.encodeStart(NbtOps.INSTANCE, new Vector3f(1.5f, 2f, 3f)).getOrThrow();
         assertTrue(helper, "a float vector is written as a list, got " + f, f instanceof ListTag);
         Tag d = Vectors.CODEC.encodeStart(NbtOps.INSTANCE, new Vector3d(FAR_X, 64.25, FAR_Z)).getOrThrow();
@@ -373,9 +357,8 @@ public final class DoubleVectorGameTest {
     }
 
     /**
-     * A VECTOR variable's initial value and a VECTOR constant node are read back by nothing but the
-     * type itself — no port builder ever hands them {@link Vectors#CODEC} — so any width, and double,
-     * has to survive on the type's codec. A Vector3 is written exactly as it always was.
+     * A VECTOR variable's initial value and a VECTOR constant node are read back with nothing but the type,
+     * so any width, and double, has to survive on the codec registered for the type.
      */
     public static void aVectorVariableOrConstantNodeKeepsAnyWidthThroughASave(GameTestHelper helper) {
         var provider = Platform.getFrozenRegistry();
@@ -408,7 +391,7 @@ public final class DoubleVectorGameTest {
             assertEq(helper, "constant node value", c.getValue(), node.getConstant().getValue());
         }
 
-        // what a Vector3 has always been written as, and read back on the type alone
+        // the form every saved graph already has
         var v3 = new TypeConstant();
         v3.init(KGTypeHandles.VECTOR);
         v3.setValue(new Vector3f(1.5f, -2.25f, 3.125f));
@@ -426,8 +409,6 @@ public final class DoubleVectorGameTest {
                 read != null && !read.isDeserializeFailed() && new Vector2f(1.5f, -2.25f).equals(read.getValue()));
         helper.succeed();
     }
-
-    // ---- wires and the option
 
     public static void anyVectorConnectsToAnyVectorAcrossPrecision(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
@@ -484,8 +465,6 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    // ---- position nodes: double when placed, as saved when loaded
-
     public static void aPositionNodeStartsDoubleWhenPlacedAndKeepsWhatWasSaved(GameTestHelper helper) {
         var provider = Platform.getFrozenRegistry();
         BlueprintGraph g = newGraph();
@@ -514,7 +493,6 @@ public final class DoubleVectorGameTest {
         assertEq(helper, "the block loads as DOUBLE", VectorPrecision.DOUBLE,
                 option((NodeModel) loaded.graphModel.getModel(block.getUid()), VectorPrecision.OPTION));
 
-        // a paste is a load too: a FLOAT node stays FLOAT
         var copy = g.graphModel.copyElements(List.of(keptFloat), provider);
         List<GraphElementModel> pasted = g.graphModel.pasteElements(copy, new Vector2f(40, 40));
         assertEq(helper, "one node pasted", 1, pasted.size());
@@ -525,7 +503,6 @@ public final class DoubleVectorGameTest {
 
     public static void positionNodesReadAndAnswerFarPositionsWhole(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
-        // a VEC3 position input fed a double: BlockPos.containing on the whole value
         NodeModel from = addNode(g, BlockPosNodes.FromVector.class);
         wire(g, from.getInputsById().get("in"),
                 valueSource(g.graphModel, "p", Vector3d.class, new Vector3d(FAR_X, 64.75, -20_000_000.5)));
@@ -540,7 +517,6 @@ public final class DoubleVectorGameTest {
         assertEq(helper, "a far box keeps its half-block corners",
                 new AABB(FAR_X, 0, FAR_Z, FAR_X + 1, 2, FAR_Z + 1), evaluate(g, corners.getOutputsById().get("out")));
 
-        // a placed BlockPos→vector answers the centre of a far block whole
         NodeModel to = addRegisteredNode(g, BlockPosNodes.ToVector.class);
         setInputConstant(to, "in", new BlockPos(29_999_999, 64, -29_999_999));
         assertEq(helper, "far block centre", new Vector3d(29_999_999.5, 64.5, -29_999_998.5),
@@ -551,7 +527,6 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    /** A far position typed into a Minecraft node's position input stays whole, through a save too. */
     public static void aFarPositionTypedIntoAMinecraftNodeStaysWhole(GameTestHelper helper) {
         var provider = Platform.getFrozenRegistry();
         // a float holds neither: x would round to 20000002 and z to -20000000
@@ -586,13 +561,6 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    // ---- variables hold the precision they are declared with
-
-    /**
-     * Set Variable stores what arrives as the variable's declared type, the way a pin of that type
-     * reads it: a vector at the declared precision and width, a number at the declared kind, anything
-     * as a String's text. A VECTOR variable takes whatever arrives.
-     */
     public static void setVariableStoresTheDeclaredType(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
         NodeModel far = addNode(g, VectorNodes.Make.class);
@@ -613,7 +581,6 @@ public final class DoubleVectorGameTest {
         setInputConstant(four, "y", 2d);
         setInputConstant(four, "z", 3d);
         setInputConstant(four, "w", 4d);
-        // lengths: a double out of a double vector, a float out of a float one, both in the numeric lane
         NodeModel farLength = lengthOf(g, far);
         NodeModel doubleLength = lengthOf(g, makeX(g, VectorPrecision.DOUBLE, 2.7));
         NodeModel floatLength = lengthOf(g, makeX(g, VectorPrecision.FLOAT, 5.9f));
@@ -648,7 +615,6 @@ public final class DoubleVectorGameTest {
             next = set.getOutputsById().get("next");
         }
 
-        // the variable-cell path and the name-keyed one it replaced store the same
         for (boolean cells : new boolean[]{true, false}) {
             GraphExecutor exec = new GraphExecutor(g);
             exec.setOptimisationEnabled(GraphExecutor.Opt.VARIABLE_CELLS, cells);
@@ -695,13 +661,12 @@ public final class DoubleVectorGameTest {
         return length;
     }
 
-    /** A subgraph's parameter is a variable too: a double vector bound to a Vector3 parameter arrives as floats. */
     public static void aSubgraphParameterHoldsItsDeclaredPrecision(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
         var fn = subgraphOf(g.graphModel);
         var param = (VariableDeclarationModelBase) fn.createVariable(
                 "p", KGTypeHandles.VEC3, new Vector3f(), VariableKind.INPUT);
-        // returned as VECTOR, which keeps whatever it is handed: what comes back is what the parameter held
+        // a VECTOR output keeps whatever it is handed, so it shows what the parameter held
         var result = (VariableDeclarationModelBase) fn.createVariable(
                 "r", KGTypeHandles.VECTOR, new Vector3f(), VariableKind.OUTPUT);
         fn.createWire(varNode(fn, result).getInputPort(), varNode(fn, param).getOutputPort());
@@ -719,15 +684,11 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    /**
-     * Number parameters too, both ways: a double bound to a Float parameter arrives as a Float, and a
-     * double written to an Int output parameter leaves as an Integer.
-     */
     public static void subgraphNumberParametersHoldTheirDeclaredType(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
         var fn = subgraphOf(g.graphModel);
         var asFloat = (VariableDeclarationModelBase) fn.createVariable("f", TypeHandles.FLOAT, 0f, VariableKind.INPUT);
-        // returned through a Number output, which any number already is: what comes back is what the parameter held
+        // a Number output keeps whatever it is handed, so it shows what the parameter held
         var held = (VariableDeclarationModelBase) fn.createVariable(
                 "held", TypeHandleHelpers.fromType(Number.class), null, VariableKind.OUTPUT);
         fn.createWire(varNode(fn, held).getInputPort(), varNode(fn, asFloat).getOutputPort());
@@ -748,10 +709,6 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    /**
-     * An exec call binds the same way as a data call: a double bound to a Float parameter arrives as a
-     * Float, read back through the call's output after the call returns.
-     */
     public static void anExecSubgraphCallBindsTheDeclaredNumberType(GameTestHelper helper) {
         BlueprintGraph g = newGraph();
         var fn = subgraphOf(g.graphModel);
@@ -801,12 +758,9 @@ public final class DoubleVectorGameTest {
         helper.succeed();
     }
 
-    // ---- helpers
-
     private static List<Class<? extends Node>> vectorNodes() {
         List<Class<? extends Node>> out = new ArrayList<>();
         for (Class<? extends Node> cls : BlueprintGraph.NODE_REGISTRY.getNodeClasses()) {
-            // the quaternion nodes too: Rotate Vector has a double path, and the rest must read a double vector
             if (cls.getName().startsWith("com.lowdragmc.kilagraph.blueprint.nodes.vector.")
                     || cls.getName().startsWith("com.lowdragmc.kilagraph.blueprint.nodes.quaternion.")) {
                 out.add(cls);
@@ -816,7 +770,7 @@ public final class DoubleVectorGameTest {
         return out;
     }
 
-    /** The default, then each value of each option on its own — Round's modes, Swizzle's masks, Flatten's axes, Concat's count. */
+    /** The default, then each value of each option on its own. */
     private static List<Map.Entry<String, Object>> variants(Class<? extends Node> cls) {
         List<Map.Entry<String, Object>> out = new ArrayList<>();
         out.add(null);
@@ -846,8 +800,8 @@ public final class DoubleVectorGameTest {
 
     /**
      * The same inputs on both nodes, as floats on one and as doubles on the other; false when the node takes
-     * no vector. The set picks the shape, so the edge branches run too: random, zero vectors, every vector
-     * equal, parallel, opposite, and zero or tiny numbers.
+     * no vector. {@code set} picks the shape: random, zero vectors, all equal, parallel, opposite, or zero and
+     * tiny numbers.
      */
     private static boolean fillInputs(NodeModel nf, NodeModel nd, int set, Random rnd) {
         int mode = set % 6;
@@ -890,7 +844,6 @@ public final class DoubleVectorGameTest {
                 setInputConstant(nf, id, i);
                 setInputConstant(nd, id, i);
             } else if (h.equals(KGTypeHandles.QUAT)) {
-                // the same rotation on both: a quaternion stays float either way
                 Quaternionf q = new Quaternionf().rotateXYZ(rnd.nextFloat() * 6f - 3f, rnd.nextFloat() * 6f - 3f,
                         rnd.nextFloat() * 6f - 3f);
                 setInputConstant(nf, id, new Quaternionf(q));
@@ -900,7 +853,6 @@ public final class DoubleVectorGameTest {
         return anyVector;
     }
 
-    /** Nodes whose vector and number outputs are float pins and stay float whatever arrives. */
     private static boolean fixedFloatOutputs(Class<? extends Node> cls) {
         return cls == VectorNodes.Cross.class || cls == VectorNodes.YawBetween.class
                 || cls.getSimpleName().equals("RotateAxis") || cls.getSimpleName().equals("ToRotation");

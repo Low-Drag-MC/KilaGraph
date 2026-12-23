@@ -289,18 +289,18 @@ public final class ShaderCompileContext {
         return compiler.cameraFar();
     }
 
-    /** Absolute world camera position, from {@code KG_Transforms}' precision-split pair. A float, so far from the
-     *  origin prefer {@link #cameraBlockPosInt()} and {@link #cameraBlockOffset()}, which stay exact. */
+    /** Absolute world camera position. Far from the origin prefer {@link #cameraBlockPosInt()} and
+     *  {@link #cameraBlockOffset()}, which stay exact. */
     public ShaderExpr cameraWorldPos() {
         return compiler.cameraWorldPos();
     }
 
-    /** The camera's block as an {@code ivec3} — exact at any distance from the origin. */
+    /** {@code floor(camPos)}, as an {@code ivec3}. */
     public ShaderExpr cameraBlockPosInt() {
         return compiler.cameraBlockPosInt();
     }
 
-    /** {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
+    /** {@code floor(camPos) - camPos}, in (-1, 0]. */
     public ShaderExpr cameraBlockOffset() {
         return compiler.cameraBlockOffset();
     }
@@ -389,8 +389,7 @@ public final class ShaderCompileContext {
         return compiler.worldSpacePosition();
     }
 
-    /** The vertex position in world axes relative to the camera — exact far from the origin; the Position
-     *  node's "World (Camera Relative)" output. Valid in every compile mode but a per-node preview. */
+    /** The vertex position in world axes relative to the camera. Not available in a per-node preview. */
     public ShaderExpr cameraRelativeWorldPosition() {
         return compiler.cameraRelativeWorldPosition();
     }

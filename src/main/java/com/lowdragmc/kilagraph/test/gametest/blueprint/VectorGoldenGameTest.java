@@ -71,13 +71,9 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 
 /**
  * What the vector, quaternion and geometry nodes answered, and how a graph of them was saved, in
- * v26.1.0.18 — the release before double vectors.
- *
- * <p>The fixtures under {@code src/test/resources/kilagraph/golden} were written by that release's
- * code ({@code -Dkilagraph.golden.capture=true}). Every case is replayed from its stored inputs, not
- * regenerated, and compared bit for bit: a node given only float vectors must answer exactly what it
- * always did, and a graph saved before must load with the same wires, constants and options, its
- * constants re-saving to the same bytes.</p>
+ * {@link #RELEASE}, the release before double vectors. That release's own code wrote the fixtures
+ * ({@code -Dkilagraph.golden.capture=true}); every case is replayed from its stored inputs and compared
+ * bit for bit.
  */
 public final class VectorGoldenGameTest {
     private static final String NODES_ANSWER_AS_BEFORE = "vector_golden_nodes_answer_as_before";
@@ -99,7 +95,6 @@ public final class VectorGoldenGameTest {
                 KGGameTests.defaultTestData(environment, 400));
     }
 
-    /** The release whose code wrote the fixtures: the last one before double vectors. */
     private static final String RELEASE = "v26_1_0_18";
     private static final String EVAL_FILE = "vector_eval_" + RELEASE + ".nbt";
     private static final String GRAPH_FILE = "vector_graph_" + RELEASE + ".nbt";
@@ -150,9 +145,8 @@ public final class VectorGoldenGameTest {
     }
 
     /**
-     * The Minecraft nodes whose position pin became a definition of its own: a graph saved before must
-     * come back with the same pins in the same order and type, its wires and constants intact, and the
-     * new precision option reading float — save the position inputs, now double ({@link #DOUBLE_SINCE}).
+     * A saved graph of the Minecraft nodes with a position pin comes back with the same pins, wires and
+     * constants, at float — except the position inputs, now double ({@link #DOUBLE_SINCE}).
      */
     public static void savedPositionNodesLoad(GameTestHelper helper) {
         HolderLookup.Provider provider = helper.getLevel().registryAccess();
@@ -200,10 +194,7 @@ public final class VectorGoldenGameTest {
         report(helper, failures, expected.keySet().size() + " entries");
     }
 
-    /**
-     * The Minecraft nodes' position inputs, double pins since v26.1.0.18 so that a far
-     * position typed in stays whole. Their nodes already read them as {@code Vector3d}.
-     */
+    /** The position inputs that became double pins after {@link #RELEASE}. */
     static final Map<Class<? extends Node>, List<String>> DOUBLE_SINCE = Map.of(
             NearestEntityNode.class, List.of("center"),
             EntityActionNodes.TeleportEntity.class, List.of("pos"),
@@ -216,9 +207,8 @@ public final class VectorGoldenGameTest {
             WorldQueryNodes.RaycastBlock.class, List.of("from", "to"));
 
     /**
-     * What a saved node with {@link #DOUBLE_SINCE} inputs should load as: those pins at VEC3D, each saved
-     * float constant now the {@code Vector3d} of exactly its value. Checked here, then taken out of both
-     * sides ({@code actual} in place) so the rest of the node is compared as saved.
+     * Checks that a saved node's {@link #DOUBLE_SINCE} inputs loaded as VEC3D with their constants widened
+     * exactly, then takes them out of both sides ({@code actual} in place) so the rest compares as saved.
      */
     private static CompoundTag widened(CompoundTag expected, CompoundTag actual, NodeModel node, List<String> ports,
                                        HolderLookup.Provider provider, String key, List<String> failures) {
@@ -255,8 +245,8 @@ public final class VectorGoldenGameTest {
     }
 
     /**
-     * {@code actual} with the options added since v26.1.0.18 taken out, once each is checked to have
-     * loaded as {@link #ADDED_OPTIONS} says. Anything else extra stays in and fails the comparison.
+     * {@code actual} without the {@link #ADDED_OPTIONS}, once each is checked to have loaded as listed there.
+     * Anything else extra stays in and fails the comparison.
      */
     private static CompoundTag withoutAddedOptions(CompoundTag expected, CompoundTag actual, String key,
                                                    List<String> failures) {
@@ -275,8 +265,6 @@ public final class VectorGoldenGameTest {
         out.put("options", options);
         return out;
     }
-
-    // ---- capture
 
     private static CompoundTag captureEval() {
         Random rnd = new Random(0x91_0019L);
@@ -318,8 +306,7 @@ public final class VectorGoldenGameTest {
         }
         BlueprintGraph g = newGraph();
         NodeModel node = addNode(g, cls);
-        // As the node was in v26.1.0.18: an option added since then holds the value a graph saved
-        // before it reads back — which savedGraphLoads checks is what a load gives.
+        // as a graph saved by RELEASE loads, which savedGraphLoads checks
         CompoundTag added = new CompoundTag();
         for (var option : ADDED_OPTIONS.entrySet()) {
             if (hasOption(node, option.getKey())) added.put(option.getKey(), encode(option.getValue()));
@@ -331,8 +318,8 @@ public final class VectorGoldenGameTest {
     }
 
     /**
-     * Options added after v26.1.0.18, and what a graph saved before one existed reads it back as. Named
-     * rather than referenced, so this file still compiles against v26.1.0.18 to capture with.
+     * Options added after {@link #RELEASE}, and what a graph saved without one reads it back as. Named rather
+     * than referenced, so this file still compiles against that release to capture with.
      */
     private static final Map<String, Object> ADDED_OPTIONS = Map.of("precision", "FLOAT");
 
@@ -350,7 +337,6 @@ public final class VectorGoldenGameTest {
         for (Class<? extends Node> cls : nodeClasses()) {
             NodeModel node = addRegisteredNode(g, cls);
             List<CompoundTag> variants = variants(cls);
-            // the first variant that changes something, so a saved option is exercised too
             applyOptions(node, variants.get(variants.size() > 1 ? 1 : 0));
             for (PortModel in : dataInputs(node)) {
                 Object value = randomFor(in, rnd);
@@ -359,7 +345,6 @@ public final class VectorGoldenGameTest {
             }
             nodes.add(node);
         }
-        // a chain of vector wires, so the load has wires between vector pins to recover
         for (int i = 0; i + 1 < nodes.size(); i++) {
             PortModel out = firstVector(nodes.get(i).getOutputsByDisplayOrder());
             PortModel in = firstVector(dataInputs(nodes.get(i + 1)));
@@ -375,8 +360,7 @@ public final class VectorGoldenGameTest {
 
         CompoundTag root = new CompoundTag();
         root.put("graph", save(m, provider));
-        // described from a reload rather than from the graph in hand: what is compared later is a
-        // reload, and the two must be read the same way
+        // described from a reload, since that is what it is compared with later
         BlueprintGraph reloaded = newGraph();
         load(reloaded.graphModel, root.getCompoundOrEmpty("graph"), provider);
         root.put("expected", describe(reloaded, provider));
@@ -406,7 +390,6 @@ public final class VectorGoldenGameTest {
         NodeModel toVector = addRegisteredNode(g, BlockPosNodes.ToVector.class);
         NodeModel corners = addRegisteredNode(g, AabbNodes.FromCorners.class);
 
-        // every position output feeds a position input, so each wire has to find its pins again
         link(g, feet, "value", nearest, "center");
         link(g, eyes, "value", rayEntity, "from");
         link(g, rayBlock, "point", rayEntity, "to");
@@ -417,7 +400,7 @@ public final class VectorGoldenGameTest {
         link(g, toVector, "out", corners, "a");
         link(g, sourceInfo, "position", corners, "b");
 
-        // and the same nodes again with nothing wired, holding far constants of their own
+        // the same nodes unwired, holding far constants of their own
         NodeModel nearest2 = addRegisteredNode(g, NearestEntityNode.class);
         constant(nearest2, "center", FAR);
         constant(nearest2, "radius", 12.5);
@@ -461,8 +444,6 @@ public final class VectorGoldenGameTest {
         c.setValue(value);
     }
 
-    // ---- describing a loaded graph
-
     private static CompoundTag describe(BlueprintGraph g, HolderLookup.Provider provider) {
         CompoundTag out = new CompoundTag();
         List<NodeModel> nodes = new ArrayList<>();
@@ -480,7 +461,6 @@ public final class VectorGoldenGameTest {
         for (NodeModel node : nodes) {
             String key = node.getUid() + " " + ((ICustomNodeModel) node).getNode().getClass().getSimpleName();
             CompoundTag d = new CompoundTag();
-            // every pin but the options', in display order with its type: what a wire or a reader finds
             ListTag ports = new ListTag();
             for (PortModel in : node.getInputsByDisplayOrder()) {
                 if (in.getPortId().startsWith(NodeOption.PORT_ID_PREFIX)) continue;
@@ -526,8 +506,6 @@ public final class VectorGoldenGameTest {
         out.put("variables", variables);
         return out;
     }
-
-    // ---- nodes, options, inputs
 
     private static List<Class<? extends Node>> nodeClasses() {
         List<Class<? extends Node>> out = new ArrayList<>();
@@ -681,8 +659,6 @@ public final class VectorGoldenGameTest {
         };
     }
 
-    // ---- bit-exact encoding
-
     private static CompoundTag encode(Object value) {
         CompoundTag t = new CompoundTag();
         switch (value) {
@@ -781,13 +757,10 @@ public final class VectorGoldenGameTest {
         return out;
     }
 
-    // ---- files
-
     private static boolean capturing() {
         return Boolean.getBoolean("kilagraph.golden.capture");
     }
 
-    /** The project's own fixtures, found from the run directory up. */
     private static Path goldenDir() {
         Path dir = Path.of("").toAbsolutePath();
         while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) dir = dir.getParent();

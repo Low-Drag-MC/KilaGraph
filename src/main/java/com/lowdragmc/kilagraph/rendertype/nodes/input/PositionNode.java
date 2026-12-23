@@ -29,9 +29,8 @@ import java.util.List;
  * matching {@link com.lowdragmc.kilagraph.rendertype.nodes.math.vector.TransformNode}'s
  * object→world), <b>tangent</b> (the object position projected onto the surface's tangent basis — see
  * {@link ShaderCompileContext#tangentBasis(String)}, which derives that basis because Minecraft carries no
- * per-vertex tangent), <b>camera_relative</b> (world axes with the camera at the origin — world minus the camera
- * position, which stays exact far from the origin where absolute world has no fractional bits left). Unity's
- * Absolute-World isn't offered — "world" here is already absolute. The per-node
+ * per-vertex tangent), <b>camera_relative</b> (world minus the camera position, exact far from the origin).
+ * Unity's Absolute-World isn't offered — "world" here is already absolute. The per-node
  * preview has no real vertex stage, so it shows the preview mesh's forwarded object position ({@code vPos})
  * for every space (the preview camera's degenerate matrices make the world/view transforms meaningless —
  * like {@code meshNormal}'s preview).</p>
@@ -70,7 +69,7 @@ public class PositionNode extends ShaderNode {
                 case GeometrySpaces.VIEW -> view.code();
                 case GeometrySpaces.OBJECT -> "(" + ctx.transformField("IModelViewMat", GlslType.MAT4).code()
                         + " * vec4(" + view.code() + ", 1.0)).xyz";
-                // These two seams reconstruct the position themselves under injection, so they need no help here.
+                // these two seams reconstruct the position themselves under injection
                 case GeometrySpaces.TANGENT -> ctx.tangentSpacePosition().code();
                 case GeometrySpaces.CAMERA_RELATIVE -> ctx.cameraRelativeWorldPosition().code();
                 default /* world */ -> "(mat3(" + ctx.transformField("IViewMat", GlslType.MAT4).code()

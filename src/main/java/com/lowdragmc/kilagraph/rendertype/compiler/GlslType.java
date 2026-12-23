@@ -29,9 +29,8 @@ public enum GlslType {
     /** A Unity-style float curve ({@code KG_Curve} struct). Opaque like {@link #GRADIENT}: it never does
      *  arithmetic, only feeds {@code kg_sampleCurve(...)}. See {@link CurveGlsl}. */
     CURVE("KG_Curve", 0),
-    /** An integer {@code ivec3}, for math that must stay whole at any size (the camera's block,
-     *  {@code kg_transforms.CameraBlockPos}). No graph port carries it, so like the opaque types it has no float
-     *  components; read as a number it converts through {@code vec3}. */
+    /** The camera's block ({@code kg_transforms.CameraBlockPos}). No graph port carries it, so like the opaque
+     *  types it has no float components; read as a number it converts through {@code vec3}. */
     IVEC3("ivec3", 0);
 
     private final String glsl;

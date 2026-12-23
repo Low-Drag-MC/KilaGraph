@@ -45,7 +45,6 @@ public final class VectorConfigurator {
                         })));
     }
 
-    /** The same value at a new width, and at the precision it already had. */
     private static Object resize(Object value, int width) {
         return Vectors.isDouble(value)
                 ? Vectors.carrierD(Vectors.resize(Vectors.componentsD(value), width))
@@ -58,8 +57,6 @@ public final class VectorConfigurator {
      * <p>Reads and writes go through the stored value every time rather than through a cached array:
      * the width picker rebuilds this group, and a field holding a snapshot from before the rebuild
      * would write a stale component back the next time it was edited.</p>
-     *
-     * <p>A double vector is edited as doubles, so opening and editing one does not narrow it.</p>
      */
     private static NumberConfigurator componentField(IFieldValueConfigurable vc, int axis) {
         if (Vectors.isDouble(vc.getValue())) {

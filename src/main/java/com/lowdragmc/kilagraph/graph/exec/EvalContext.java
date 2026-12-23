@@ -492,7 +492,6 @@ public final class EvalContext {
         if (raw == null || type == null) return null;
         if (type.isInstance(raw)) return (T) raw;
 
-        // A float vector reaching a double reader, or a double one a float reader.
         Object vector = Vectors.convert(raw, type);
         if (vector != null) return (T) vector;
 

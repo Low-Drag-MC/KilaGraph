@@ -28,7 +28,7 @@ import java.util.List;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 
-/** A double vector typed into a node keeps every digit: the fields show it, and what is typed is what is stored. */
+/** A double vector shown and typed in a node's fields keeps every digit. */
 @LDLRegisterClient(name = "kg_double_vector_editor", group = "kilagraph", registry = UIScenario.REGISTRY,
         environment = RegistrationEnvironment.DEV_ONLY)
 public class DoubleVectorEditorScenario implements UIScenario {
@@ -90,7 +90,6 @@ public class DoubleVectorEditorScenario implements UIScenario {
         NodeModel negate = addRegisteredNode(graph, VectorMathNodes.Negate.class);
         setInputConstant(negate, "in", new Vector3d(SHOWN, 64, -3.5));
         ctx.put(NODE, negate);
-        // Placed as a user places one, so it starts on the double precision.
         addRegisteredNode(graph, BlockPosNodes.ToVector.class).setPosition(new Vector2f(220, 0));
         graph.graphModel.createConstantNode("Vector 3 (Double)", new Vector2f(220, 120), KGTypeHandles.VEC3D,
                 new Vector3d(-SHOWN, 64, 0.1));

@@ -16,26 +16,19 @@ import net.minecraft.network.chat.Component;
 
 /**
  * The world position wrapped into tiles of {@code size} blocks: {@code position} = world mod size (in
- * {@code [0, size)}) and {@code tile} = floor(world / size). For world-aligned textures and noise that must
- * stay put far from the origin — past 16,777,216 blocks a float world position has no fractional bits left,
- * so a pattern fed by it shimmers or freezes; this one is exact at the world border.
+ * {@code [0, size)}) and {@code tile} = floor(world / size), for world-aligned textures and noise. A float
+ * world position has no fractional bits left past 16,777,216 blocks; this stays exact at the world border.
  *
- * <p>How: the camera's block is taken mod size in integers ({@code KG_Transforms.CameraBlockPos}), and only then are
- * the small parts — the camera's offset within its block and the camera-relative vertex position — added in
- * float. Nothing large ever enters the float math. The block is first shifted by a positive multiple of size
- * so {@code %} and {@code /} never see a negative operand (GLSL leaves those undefined); the shift is past the
- * world border and keeps the sum under 2^31.</p>
- *
- * <p>The smaller the tile, the more exact {@code position} is (it is a float of magnitude up to size). The
- * per-node preview has no camera, so it wraps the preview mesh's position. Under an Iris shaderpack the camera
- * is the same block's and only the vertex position is reconstructed, so it stays exact there too.</p>
+ * <p>The camera's block is taken mod size in integers and only the small parts — the camera's offset within
+ * its block and the camera-relative vertex position — are added in float. The block is first shifted by a
+ * positive multiple of size, because GLSL leaves {@code %} and {@code /} undefined for a negative operand.</p>
  */
 @NodeAttribute(name = "rt_tiled_world_position", group = "rendertype_input", graphTypes = {RenderTypeGraph.class, ShaderFunctionGraph.class})
 public class TiledWorldPositionNode extends ShaderNode {
     public static final int DEFAULT_SIZE = 1024;
-    /** The largest tile: with its shift (at most 2^25 + size) a camera block stays under 2^31. */
+    /** With its shift (at most 2^25 + size) a camera block stays under 2^31. */
     public static final int MAX_SIZE = 1 << 24;
-    /** Past the world border (±30,000,000 blocks): the shift is at least this, so camera + shift is positive. */
+    /** Past the world border (±30,000,000 blocks), so camera + shift is positive. */
     private static final int SHIFT_FLOOR = 1 << 25;
 
     @Override
@@ -55,12 +48,11 @@ public class TiledWorldPositionNode extends ShaderNode {
         context.addOutputPort("tile", RenderTypeGraphTypes.VEC3);
     }
 
-    /** The tile size the node compiles with: the option, clamped to {@code [1, MAX_SIZE]}. */
     public static int clampSize(int size) {
         return Math.max(1, Math.min(MAX_SIZE, size));
     }
 
-    /** How many tiles the camera block is shifted by: the first whole number of tiles past {@link #SHIFT_FLOOR}. */
+    /** The first whole number of tiles past {@link #SHIFT_FLOOR}. */
     public static int shiftTiles(int size) {
         return SHIFT_FLOOR / size + 1;
     }
@@ -69,7 +61,7 @@ public class TiledWorldPositionNode extends ShaderNode {
     public void compile(ShaderCompileContext ctx) {
         int size = clampSize(ctx.option("size", Integer.class, DEFAULT_SIZE));
         String sizeF = GlslFormat.f((float) size);
-        // injection implies isPreview(), but has the camera — and no preview quad to take vPos from
+        // injection implies isPreview(), but has no preview quad to take vPos from
         if (ctx.isPreview() && !ctx.isInjection()) {
             ctx.output("position", new ShaderExpr("mod(vPos, " + sizeF + ")", GlslType.VEC3));
             ctx.output("tile", new ShaderExpr("floor(vPos / " + sizeF + ")", GlslType.VEC3));
@@ -78,13 +70,11 @@ public class TiledWorldPositionNode extends ShaderNode {
         int tiles = shiftTiles(size);
         ShaderExpr block = ctx.temp(GlslType.IVEC3,
                 ctx.cameraBlockPosInt().code() + " + ivec3(" + (size * tiles) + ")");
-        // the vertex's distance into the camera block's tile: [0, size) + offset in its block + camera-relative
         ShaderExpr local = ctx.temp(GlslType.VEC3, "vec3(" + block.code() + " % " + size + ") - "
                 + ctx.cameraBlockOffset().code() + " + " + ctx.cameraRelativeWorldPosition().code());
         ShaderExpr whole = ctx.temp(GlslType.VEC3, "floor(" + local.code() + " / " + sizeF + ")");
         ShaderExpr rest = ctx.temp(GlslType.VEC3, local.code() + " - " + whole.code() + " * " + sizeF);
-        // A GPU may divide through a reciprocal, an ulp off: the floor is then one tile out and the rest a hair
-        // below 0 or at size. Step it back, so position is in [0, size) and tile agrees with it.
+        // A GPU may divide an ulp off, which puts the floor one tile out and the rest just below 0 or at size.
         ShaderExpr step = ctx.temp(GlslType.VEC3,
                 "step(" + sizeF + ", " + rest.code() + ") + step(0.0, " + rest.code() + ") - 1.0");
         ctx.output("position", new ShaderExpr("(" + rest.code() + " - " + step.code() + " * " + sizeF + ")",

@@ -134,7 +134,6 @@ public final class EntityActionNodes {
         @Override
         public void execute(ExecContext ctx) {
             Entity e = ctx.getInput("entity", Entity.class, null);
-            // read whole: a double position arrives as it is, a float one widens exactly
             Vector3d to = ctx.getInput("pos", Vector3d.class, null);
             if (e == null || to == null || e.level().isClientSide() || e.isRemoved()) {
                 McActions.done(ctx, false);

@@ -181,12 +181,11 @@ public class IrisShaderpackScenario implements UIScenario {
                         Packs.use(null);
                     } catch (RuntimeException e) {
                         ctx.log("could not turn the shaderpack off: " + e);
-                    } finally {
-                        Packs.restoreConfig();
                     }
                     if (scene != null) scene.materials.forEach(RenderTypeGraphMaterial::close);
                     Minecraft.getInstance().getTextureManager().release(CHECKER);
                     Minecraft.getInstance().getTextureManager().release(STALE);
+                    Packs.restoreConfig();
                 });
     }
 

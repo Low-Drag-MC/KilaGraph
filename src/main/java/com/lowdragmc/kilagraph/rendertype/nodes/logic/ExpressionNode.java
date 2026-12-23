@@ -222,7 +222,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
     }
 
     private static GlslType glslType(String type) {
-        // the types a port may declare, not every GlslType: anything else is a float, as handleOf reads it
+        // not every GlslType is a port type; handleOf reads the others as a float too
         String name = normalizeType(type);
         return INPUT_TYPES.contains(name) ? GlslType.valueOf(name) : GlslType.FLOAT;
     }

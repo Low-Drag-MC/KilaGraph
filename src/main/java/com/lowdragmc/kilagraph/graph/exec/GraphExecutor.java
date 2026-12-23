@@ -803,9 +803,8 @@ public final class GraphExecutor {
     @Nullable private Map<PreparedGraph.Node, List<GraphExecutor>> subPool;
 
     /**
-     * Bind the value feeding {@code bind}'s call-site input to its parameter in {@code childStore}, as
-     * the parameter declares it — straight from the lane when the call site's snapshot knows the
-     * input, so a number is not boxed on the way in.
+     * Bind the value feeding {@code bind}'s call-site input to its parameter in {@code childStore}
+     * ({@link #asDeclared}), without boxing a number when the call site's snapshot knows the input.
      */
     private void bindParameter(VariableStore childStore, PreparedGraph.Node node, PreparedGraph.SubBinding bind) {
         TypeHandle type = bind.decl().getDataTypeHandle();
@@ -1846,8 +1845,7 @@ public final class GraphExecutor {
      * box into a {@code Map<String,Object>}. Here the producing slot's kind is read directly and raw
      * bits are copied across.</p>
      *
-     * <p>The value is stored as the type the input declares ({@link #asDeclared}); a number that
-     * has to change kind is converted in its lane, so that still allocates nothing.</p>
+     * <p>The value is stored as the type the input declares ({@link #asDeclared}).</p>
      */
     void assignVariable(PreparedGraph.Node owner, int inputIndex, String name) {
         if (name == null || name.isEmpty()) return;
@@ -1860,9 +1858,8 @@ public final class GraphExecutor {
     }
 
     /**
-     * The value feeding {@code owner}'s input {@code inputIndex} into {@code cell}, as {@code type}
-     * declares ({@link #asDeclared}). A number is copied from the producing slot's lane and, if its
-     * kind has to change, converted there — no box on either side.
+     * The value feeding {@code owner}'s input {@code inputIndex} into {@code cell} ({@link #asDeclared}).
+     * A number stays in its lane, converted there if its kind has to change.
      */
     private void storeAsDeclared(VarCell cell, @Nullable TypeHandle type, PreparedGraph.Node owner, int inputIndex) {
         int srcSlot = owner.inputSourceSlots[inputIndex];
@@ -1891,10 +1888,6 @@ public final class GraphExecutor {
         }
     }
 
-    /**
-     * A boxed value into {@code cell} as {@code type} declares. A number for a variable declared one of
-     * the four lane kinds goes into the lane, so converting it allocates nothing either.
-     */
     private static void storeObjectAsDeclared(VarCell cell, @Nullable TypeHandle type, byte declared, @Nullable Object value) {
         if (declared != KIND_OBJECT && value instanceof Number n) {
             cell.setNum(declared, switch (declared) {
@@ -1910,30 +1903,20 @@ public final class GraphExecutor {
 
     /**
      * A value as a variable declared {@code type} holds it, whether {@code SetVar} writes it or a
-     * subgraph call binds it to a parameter — converted the way a pin of that type reads it.
+     * subgraph call binds it to a parameter.
      *
-     * <p>A wire only checks that the two ends are compatible (any number into any number pin, any
-     * vector into any vector pin, anything into a String pin), and the reading node converts. A
-     * variable has no reading node of its own, so without this a Float variable set from double math
-     * would hold a {@code Double}, a Vector3 one set from a Vector2 a {@code Vector2f}, and a host
-     * reading the variable by its declaration would meet the wrong class.</p>
+     * <p>A wire only checks that its two ends are compatible and leaves the conversion to the reading
+     * node. A variable has none, so without this a Float variable set from double math would hold a
+     * {@code Double} and a host reading it by its declaration would meet the wrong class.</p>
      *
-     * <ul>
-     *   <li>Numbers convert as {@code Number.floatValue()} / {@code intValue()} / ... do.</li>
-     *   <li>Vectors convert to the declared width — extra components zero, surplus ones dropped —
-     *       and precision.</li>
-     *   <li>Anything into a String variable is its {@code toString()}.</li>
-     * </ul>
-     *
-     * <p>A VECTOR variable takes any width and precision and is left as it is; so is a value the
-     * declared class already holds, and one no pin would convert.</p>
+     * <p>A VECTOR variable takes any width and precision as it is, and a value no pin would convert is
+     * left alone.</p>
      */
     static Object asDeclared(@Nullable TypeHandle type, @Nullable Object value) {
         if (value == null || type == null || KGTypeHandles.VECTOR.equals(type)
                 || !(type.resolve() instanceof Class<?> declared) || declared.isInstance(value)) {
             return value;
         }
-        // same width first: a precision change alone needs no component arrays
         Object vector = Vectors.convert(value, declared);
         if (vector == null) vector = Vectors.reshape(value, declared);
         if (vector != null) return vector;
@@ -1941,7 +1924,6 @@ public final class GraphExecutor {
         return coerced == null ? value : coerced;
     }
 
-    /** The numeric lane a value declared {@code type} lives in, or {@link #KIND_OBJECT} for any other type. */
     private static byte laneKindOf(@Nullable TypeHandle type) {
         if (type == null) return KIND_OBJECT;
         var t = type.resolve();
@@ -1954,16 +1936,15 @@ public final class GraphExecutor {
 
     /**
      * The declared classes outside the four lane kinds that {@link EvalContext#coerce} turns a number
-     * into. Anything else (Number, Object, an UNKNOWN pin...) holds the number as it is, so the lane
-     * keeps it without boxing.
+     * into; anything else (Number, Object, an UNKNOWN pin) keeps the number, and its lane, as it is.
      */
     private static boolean convertsOutOfLane(Type declared) {
         return declared == String.class || declared == Short.class || declared == Byte.class;
     }
 
     /**
-     * A lane value of kind {@code from} as kind {@code to}, in one step and with the result
-     * {@code Number.xxxValue()} gives — a long to a float rounds once, not through a double.
+     * A lane value of kind {@code from} as kind {@code to}, with the result {@code Number.xxxValue()}
+     * gives — a long to a float must round once, not through a double.
      */
     static long convertNum(byte from, byte to, long bits) {
         return switch (to) {

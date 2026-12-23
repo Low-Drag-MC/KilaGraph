@@ -23,13 +23,11 @@ import org.joml.Vector3f;
  * the MC node group and never travel.
  *
  * <h2>Positions</h2>
- * {@code Vec3} is double, and a float holds a position only to the nearest block past 8.4 million
- * blocks out. So a node that hands out a position answers {@code Vector3d} or {@code Vector3f} by its
- * {@code precision} option — double for a node placed today ({@link #startAtDouble}), float for one
- * saved before the option existed — and a node that takes a position declares a {@code Vector3d} pin, so
- * a far position typed in stays whole, and reads it whole whichever arrives on the wire, via
- * {@code getInput(id, Vector3d.class, null)} and {@link #toVec3(Vector3d)}. A float constant in a graph
- * saved before the pin was double widens exactly on load ({@code KGGraphModel.adaptConstantValue}).
+ * A float holds a position only to the nearest block past 8.4 million blocks out. So a node that hands
+ * out a position answers {@code Vector3d} or {@code Vector3f} by its {@code precision} option — double
+ * when newly placed ({@link #startAtDouble}), float when saved before the option existed — and a node
+ * that takes one declares a {@code Vector3d} pin and reads it as such: a float vector widens exactly, on
+ * the wire and in a saved constant ({@code KGGraphModel.adaptConstantValue}).
  *
  * <p>There is no {@code Vec3i} pin type either, for the same reason plus a better one: {@code BlockPos}
  * already <em>is</em> the graph's integer triple and has a picker and a codec. A bare {@code Vec3i}
@@ -46,7 +44,6 @@ public final class McConvert {
         return v == null ? null : new Vector3f((float) v.x, (float) v.y, (float) v.z);
     }
 
-    /** As {@link #toJoml(Vec3)}, keeping every digit. */
     public static Vector3d toJomlD(Vec3 v) {
         return v == null ? null : new Vector3d(v.x, v.y, v.z);
     }
@@ -66,23 +63,17 @@ public final class McConvert {
         return v == null ? Vec3.ZERO : new Vec3(v.x, v.y, v.z);
     }
 
-    /**
-     * As {@link #toVec3(Vector3f)}, for a position read as {@code getInput(id, Vector3d.class, null)}: a
-     * double vector arrives whole and a float one widens exactly, so a float input gives the same
-     * {@code Vec3} it always did.
-     */
+    /** @see #toVec3(Vector3f) */
     public static Vec3 toVec3(Vector3d v) {
         return v == null ? Vec3.ZERO : new Vec3(v.x, v.y, v.z);
     }
 
-    // ---- the precision option of a position output
-
-    /** For {@link INewNodeDefaults#applyNewNodeDefaults}: a newly placed position node answers double. */
+    /** For {@link INewNodeDefaults#applyNewNodeDefaults}. */
     public static void startAtDouble(NodeModel model) {
         INewNodeDefaults.setOption(model, VectorPrecision.OPTION, VectorPrecision.DOUBLE);
     }
 
-    /** The node's precision option, read while its ports are being defined. */
+    /** For use while the node's ports are being defined; {@link #position} reads it during evaluation. */
     public static VectorPrecision precisionOf(INode node) {
         var option = node.getNodeOptionById(VectorPrecision.OPTION);
         if (option == null) return VectorPrecision.FLOAT;
@@ -91,7 +82,6 @@ public final class McConvert {
         return p == null ? VectorPrecision.FLOAT : p;
     }
 
-    /** A position output at the node's precision, labelled as its annotated form was. */
     public static void positionPort(IPortDefinitionContext ctx, INode node, String id) {
         ctx.addOutputPort(id, precisionOf(node).vector(3)).withDisplayName(AnnotatedNode.pinLabel(id));
     }
@@ -101,7 +91,7 @@ public final class McConvert {
         return isDouble(ctx) ? toJomlD(v) : toJoml(v);
     }
 
-    /** The origin at the evaluating node's precision — what a position output answers for "none". */
+    /** What a position output answers for "none". */
     public static Object origin(EvalContext ctx) {
         return isDouble(ctx) ? new Vector3d() : new Vector3f();
     }

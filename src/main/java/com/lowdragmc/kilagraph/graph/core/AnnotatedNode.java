@@ -71,9 +71,7 @@ public abstract class AnnotatedNode extends Node
     }
 
     /**
-     * The label an annotated port with this id gets. For a port that moved into
-     * {@link #onDefineDynamicPorts} — to change type with an option, or to keep its place after one that
-     * did — so it reads as before.
+     * The label an annotated port with this id gets, for a port declared in {@link #onDefineDynamicPorts}.
      */
     public static Component pinLabel(String id) {
         return NodeMetadata.pinLabel(id);

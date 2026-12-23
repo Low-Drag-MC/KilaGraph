@@ -33,10 +33,9 @@ import static com.lowdragmc.kilagraph.graph.type.Vectors.lengthSquared;
 /**
  * Vector arithmetic, two to four components.
  *
- * <p><b>Float or double, by what arrives.</b> When any vector a node reads is double it works in double
- * and answers in double — a split or a reduction too, as a Double on its float pin; otherwise it runs
- * its float code, unchanged. The three-dimensional ones with fixed float pins (Cross, the yaw between
- * two directions) work in double and answer in float: what they answer is a direction or an angle.
+ * <p><b>Float or double, by what arrives.</b> When any vector a node reads is double it works and
+ * answers in double (a split or a reduction as a Double on its float pin); otherwise it runs its float
+ * code. Cross and the yaw between two directions work in double but answer in float.
  *
  * <p><b>Width-polymorphic where it can be.</b> A vector operation is the same operation whatever the
  * width, so Add/Subtract/Scale/Dot/Length/Normalize/Distance/Lerp read however many components
@@ -63,8 +62,7 @@ public final class VectorNodes {
 
     /**
      * The three Make nodes share one shape: a component per input and a vector out, float or double by
-     * their {@code precision} option. Float by default, including for a graph saved before the option
-     * existed — at float the ports are exactly the ones these nodes always had.
+     * their {@code precision} option.
      */
     public abstract static class MakeBase extends AnnotatedNode {
         @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
@@ -151,8 +149,6 @@ public final class VectorNodes {
 
     /**
      * Splits any width; components the value does not have read zero rather than failing.
-     *
-     * <p>A double vector splits into doubles on the same pins, so a position keeps its precision.</p>
      */
     @NodeAttribute(name = "vector_break", group = GROUP, graphTypes = BlueprintGraph.class)
     public static class Break extends AnnotatedNode {
@@ -441,7 +437,6 @@ public final class VectorNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            // read at full precision: a float widens exactly, so float inputs answer as they always did
             double[] p = componentsD(ctx.getInputRaw("from"));
             double[] q = componentsD(ctx.getInputRaw("to"));
             double angle = Math.toDegrees(Math.atan2(-at(q, 0), at(q, 2)) - Math.atan2(-at(p, 0), at(p, 2)));
@@ -466,39 +461,36 @@ public final class VectorNodes {
         float apply(float v);
     }
 
-    /** {@link Zip}, in double. */
     public interface ZipD {
         double apply(double a, double b);
     }
 
-    /** {@link Unary}, in double. */
     public interface UnaryD {
         double apply(double v);
     }
 
     /**
      * {@code out = op(a, b)} over ports {@code a}/{@code b}, at the wider operand's width. Float only:
-     * a double operand is narrowed. {@link #zip(EvalContext, Zip, ZipD)} is the one that keeps it.
+     * a double operand is narrowed.
      */
     public static void zip(EvalContext ctx, Zip op) {
         zipFloat(ctx, components(ctx.getInputRaw("a")), components(ctx.getInputRaw("b")), op);
     }
 
-    /** As {@link #zip(EvalContext, Zip)}, but through {@code opD} in double when either operand is double. */
+    /** Through {@code opD}, in double, when either operand is double. */
     public static void zip(EvalContext ctx, Zip op, ZipD opD) {
         zip(ctx, op, opD, null);
     }
 
     /**
-     * As {@link #zip(EvalContext, Zip, ZipD)}, the double op made only when an operand is double — for a node
-     * whose op holds a scalar input read up front as a float, which the double op reads again as a double. A
-     * second read of an input is memoised: nothing upstream runs twice, and the float path reads as before.
+     * As {@link #zip(EvalContext, Zip, ZipD)}, for an op that captures a scalar input: the double op is only
+     * made, and its scalar only read as a double, when an operand is double.
      */
     public static void zip(EvalContext ctx, Zip op, Supplier<ZipD> opD) {
         zip(ctx, op, null, opD);
     }
 
-    /** One of {@code direct} / {@code lazy}: the eager overload must not allocate a supplier per run. */
+    /** One of {@code direct} / {@code lazy}, so the eager overload allocates no supplier per run. */
     private static void zip(EvalContext ctx, Zip op, @Nullable ZipD direct, @Nullable Supplier<ZipD> lazy) {
         Object a = ctx.getInputRaw("a");
         Object b = ctx.getInputRaw("b");
@@ -526,12 +518,12 @@ public final class VectorNodes {
         ctx.setOutput("out", carrier(out));
     }
 
-    /** {@code out = op(in)} over port {@code in}, keeping its width. Float only, as {@link #zip(EvalContext, Zip)}. */
+    /** {@code out = op(in)} over port {@code in}, keeping its width. Float only: a double input is narrowed. */
     public static void map(EvalContext ctx, Unary op) {
         mapFloat(ctx, components(ctx.getInputRaw("in")), op);
     }
 
-    /** As {@link #map(EvalContext, Unary)}, but through {@code opD} in double when the input is double. */
+    /** Through {@code opD}, in double, when the input is double. */
     public static void map(EvalContext ctx, Unary op, UnaryD opD) {
         Object in = ctx.getInputRaw("in");
         if (Vectors.isDouble(in)) {
@@ -541,8 +533,7 @@ public final class VectorNodes {
         mapFloat(ctx, components(in), op);
     }
 
-    /** As {@link #map(EvalContext, Unary, UnaryD)}, the double op made only when the input is double — see
-     *  {@link #zip(EvalContext, Zip, Supplier)}. */
+    /** @see #zip(EvalContext, Zip, Supplier) */
     public static void map(EvalContext ctx, Unary op, Supplier<UnaryD> opD) {
         Object in = ctx.getInputRaw("in");
         if (Vectors.isDouble(in)) {
@@ -552,7 +543,6 @@ public final class VectorNodes {
         mapFloat(ctx, components(in), op);
     }
 
-    /** {@code out = op(in)} for an input already read, in double. */
     static void mapDouble(EvalContext ctx, Object in, UnaryD op) {
         double[] v = componentsD(in);
         for (int i = 0; i < v.length; i++) {

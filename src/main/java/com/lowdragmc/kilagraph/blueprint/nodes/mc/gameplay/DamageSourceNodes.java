@@ -60,7 +60,7 @@ public final class DamageSourceNodes {
         @Override
         protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
             McConvert.positionPort(ctx, this, "position");
-            // after position, where they were when all of them were annotated
+            // dynamic so that they stay after position
             ctx.addOutputPort("hasPosition", KGTypeHandles.handleFor(boolean.class)).withDisplayName(pinLabel("hasPosition"));
             ctx.addOutputPort("direct", KGTypeHandles.handleFor(boolean.class)).withDisplayName(pinLabel("direct"));
         }

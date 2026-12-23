@@ -69,13 +69,9 @@ public final class KGTypeHandles {
     public static final TypeHandle VEC4;
 
     /**
-     * The double-precision vectors: JOML {@code Vector2d}/{@code Vector3d}/{@code Vector4d}.
-     *
-     * <p>For positions in the world. A float has a one-block step past 8.4 million blocks from the
-     * origin and a two-block step past 16.8 million, so a position the world itself holds in doubles
-     * loses whole blocks on its way through a VEC3. Everything that takes a vector takes these as
-     * well, and the vector nodes answer in double whenever a double arrives — see {@link Vectors}.
-     * Their ids are saved in graphs, so they never change.
+     * The double-precision vectors: JOML {@code Vector2d}/{@code Vector3d}/{@code Vector4d}, for positions
+     * in the world — a float loses whole blocks past 8.4 million from the origin. Every vector pin takes
+     * them; see {@link Vectors} for how the vector nodes answer.
      */
     public static final TypeHandle VEC2D;
     public static final TypeHandle VEC3D;
@@ -216,10 +212,8 @@ public final class KGTypeHandles {
         // Width 3 is the default a fresh pin offers — the width most graphs mean, and the one the
         // editor's width picker starts on.
         TypeHandleHelpers.setCustomDefaultValue(VECTOR, Vector3f::new);
-        // On the type rather than on each port: a variable's initial value and a constant node are
-        // read back with nothing but the type, and the resolved class's accessor stores exactly three
-        // floats (and throws on anything else). A Vector3 is written the same three floats as before,
-        // so no saved graph changes.
+        // On the type rather than on each port: a variable's initial value and a constant node are read
+        // back with nothing but the type.
         TypeHandleHelpers.setCustomCodec(VECTOR, Vectors.CODEC);
         // Client-only editor (a width picker plus that many component fields), referenced lazily so
         // the dedicated server never loads the UI class.
@@ -390,7 +384,6 @@ public final class KGTypeHandles {
         return t == null ? null : OVERRIDES.get(t);
     }
 
-    /** Every vector pin: the any-width {@code VECTOR} and the six concrete ones, float and double. */
     public static boolean isVector(@Nullable TypeHandle handle) {
         return VECTOR.equals(handle) || VEC2.equals(handle) || VEC3.equals(handle) || VEC4.equals(handle)
                 || isDoubleVector(handle);

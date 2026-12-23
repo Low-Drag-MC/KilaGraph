@@ -33,8 +33,7 @@ import static com.lowdragmc.kilagraph.graph.type.Vectors.componentsD;
  * and neither is a sensible default for the other. Narrowing has no such choice and no such port —
  * {@code vector_to_vec2} simply keeps the first two components.</p>
  *
- * <p>The input is read at either precision; the output is at the one the node's option names. Float by
- * default, which is all these nodes did before the option existed.</p>
+ * <p>The input is read at either precision; the output has the one the node's option names.</p>
  */
 public final class VectorConvertNodes {
     private static final String GROUP = "vector";
@@ -42,13 +41,11 @@ public final class VectorConvertNodes {
     private VectorConvertNodes() {
     }
 
-    /** What the three share: the precision option, and the pins that follow it. */
     public abstract static class ConvertBase extends AnnotatedNode {
         @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
 
         abstract int width();
 
-        /** Whether the node pads a narrower input with a {@code fill} value. */
         boolean hasFill() {
             return true;
         }

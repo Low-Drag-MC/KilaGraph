@@ -329,7 +329,6 @@ public final class VectorGeometryNodes {
                     (float) (vz * cos + cz * sin + kz * kv)));
         }
 
-        /** The same rotation worked in double, answered on the same float pin. */
         private static void rotateDouble(EvalContext ctx, double[] v, double[] k) {
             double vx = at(v, 0), vy = at(v, 1), vz = at(v, 2);
             double axisLength = Math.sqrt(at(k, 0) * at(k, 0) + at(k, 1) * at(k, 1) + at(k, 2) * at(k, 2));
@@ -387,7 +386,6 @@ public final class VectorGeometryNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            // read at full precision: a float widens exactly, so float inputs answer as they always did
             double[] v = componentsD(ctx.getInputRaw("in"));
             double x = at(v, 0), y = at(v, 1), z = at(v, 2);
             double horizontal = Math.sqrt(x * x + z * z);
@@ -754,8 +752,6 @@ public final class VectorGeometryNodes {
             ctx.setOutput("out", carrier(perpendicular(components(in))));
         }
     }
-
-    // ---- double twins of the helpers below, for the double paths above
 
     private static double[] perpendicular(double[] v) {
         int width = v.length;

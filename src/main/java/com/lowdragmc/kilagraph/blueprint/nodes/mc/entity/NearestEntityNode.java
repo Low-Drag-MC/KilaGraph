@@ -38,7 +38,6 @@ public class NearestEntityNode extends AnnotatedNode {
     @Override
     public void evaluate(EvalContext ctx) {
         Level l = ctx.getInput("level", Level.class, null);
-        // read whole: a double position arrives as it is, a float one widens exactly
         Vector3d c = ctx.getInput("center", Vector3d.class, null);
         double r = ctx.getDouble("radius", 8.0);
         Entity skip = ctx.getInput("exclude", Entity.class, null);

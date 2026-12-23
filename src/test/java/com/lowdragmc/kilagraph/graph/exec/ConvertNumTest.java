@@ -6,11 +6,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * {@link GraphExecutor#convertNum} against {@code Number.xxxValue()}, every kind to every kind, on the
- * values where a conversion can go wrong: NaN and infinities into an integer, overflow, a long that a
- * double cannot hold (to float it must round once), negative zero.
- */
 class ConvertNumTest {
     private static final byte[] KINDS = {
             GraphExecutor.KIND_FLOAT, GraphExecutor.KIND_DOUBLE, GraphExecutor.KIND_INT, GraphExecutor.KIND_LONG};
@@ -19,7 +14,8 @@ class ConvertNumTest {
             0f, -0f, 1.5f, -2.7f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 3e9f, Float.MAX_VALUE,
             2.7, -2.7, 1e300, Double.NaN, Double.NEGATIVE_INFINITY, 9007199254740993.0, 20_000_000.5,
             0, -1, Integer.MAX_VALUE, Integer.MIN_VALUE,
-            9007199791611905L, Long.MAX_VALUE, Long.MIN_VALUE, 3_000_000_000L, -1L);
+            9007199791611905L, // rounds differently to a float when it goes through a double
+            Long.MAX_VALUE, Long.MIN_VALUE, 3_000_000_000L, -1L);
 
     @Test
     void everyKindConvertsAsNumberDoes() {
@@ -47,7 +43,6 @@ class ConvertNumTest {
         return GraphExecutor.KIND_LONG;
     }
 
-    /** How the lanes hold each kind (writeNum / stageNum / VariableStore.putX). */
     private static long bitsOf(byte kind, Number n) {
         return switch (kind) {
             case GraphExecutor.KIND_FLOAT -> Float.floatToRawIntBits(n.floatValue());

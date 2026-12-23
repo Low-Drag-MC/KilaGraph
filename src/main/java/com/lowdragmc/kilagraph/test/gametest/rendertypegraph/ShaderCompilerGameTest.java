@@ -506,6 +506,14 @@ public final class ShaderCompilerGameTest {
                         && fsh.contains("out vec3 result") && fsh.contains("out float scalar"));
         assertTrue(helper, "helper body inlined", fsh.contains("result = b * a;"));
         assertTrue(helper, "function declared + called", count(fsh, "kg_expr_") >= 2);
+
+        for (String notAPortType : new String[]{"IVEC3", "GRADIENT", "NOPE"}) {
+            setOption(expr, "spec", ExpressionNode.toJson(new ExpressionNode.ExpressionSpec(
+                    java.util.List.of(new ExpressionNode.PortSpec("a", notAPortType)),
+                    java.util.List.of(new ExpressionNode.PortSpec("result", "VEC3")), "result = vec3(a);")));
+            assertEq(helper, notAPortType + ": a float pin", TypeHandles.FLOAT, expr.getInputsById().get("a").getDataTypeHandle());
+            assertTrue(helper, notAPortType + ": a float parameter", compile(graph).fragmentSource().contains("in float a"));
+        }
         helper.succeed();
     }
 
@@ -1246,9 +1254,8 @@ public final class ShaderCompilerGameTest {
     }
 
     /**
-     * A gradient or curve is a GLSL struct, and a pack program knows neither: whatever stage reads one, constant or
-     * EXPOSED, the snippet must declare the struct before anything uses it. An undeclared one fails the injected
-     * program's compile, and the surface silently falls back to the pack's own shading.
+     * An undeclared gradient or curve struct fails the injected program's compile, and the surface silently falls back
+     * to the pack's own shading.
      */
     public static void injectionDeclaresItsStructs(GameTestHelper helper) {
         record Kind(String struct, TypeHandle type, Object value, Class<? extends Node> constant, String output,
@@ -1526,7 +1533,7 @@ public final class ShaderCompilerGameTest {
         helper.succeed();
     }
 
-    /** A host that supplies the variables named here per draw: a float, whatever they are declared as. */
+    /** A host whose variables are all floats, whatever they are declared as. */
     private static final class HostVariableCompiler extends ShaderGraphCompiler {
         private final java.util.Set<String> hosted;
         private final boolean fragmentOnly;
@@ -1544,12 +1551,6 @@ public final class ShaderCompilerGameTest {
         }
     }
 
-    /**
-     * An EXPOSED variable a host compiler answers in {@code exposedVariable()} is read from there, converted to its
-     * declared type, and is in none of the material's tables; the ones it declines stay material fields. In the snippet
-     * for a shaderpack, whose program has none of the host's inputs, a hosted variable is its declared default instead
-     * of a field the material block does not have.
-     */
     public static void exposedVariableIsAHostSeam(GameTestHelper helper) {
         RenderTypeGraph graph = new RenderTypeGraph();
         PortModel tint = exposed(graph, "Tint", RenderTypeGraphTypes.VEC3, new Vector3f(0.25f, 0.5f, 0.75f));
@@ -1591,7 +1592,7 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "the curve's default, built", text.contains("c.header = vec4(1.0, 0.0, 3.0, 0.0);"));
         assertTrue(helper, "from a declared struct", text.contains("struct KG_Curve {"));
 
-        // hosted in the fragment only: the vertex stage gave it a field, so the snippet reads that everywhere
+        // hosted in the fragment only: the vertex stage gave it a field, so the snippet reads that
         RenderTypeGraph both = new RenderTypeGraph();
         PortModel shared = exposed(both, "Shared", RenderTypeGraphTypes.VEC3, new Vector3f(1f, 2f, 3f));
         wire(both, addBlock(both, both.getFragmentStageModel(), FragmentEmissionBlock.class).getInputsById().get("color"), shared);
@@ -1604,7 +1605,6 @@ public final class ShaderCompilerGameTest {
         helper.succeed();
     }
 
-    /** An EXPOSED variable read by one variable node: its output. */
     private static PortModel exposed(RenderTypeGraph graph, String name, TypeHandle type, Object value) {
         var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(name, type, value, VariableKind.INPUT);
         variable.setScope(VariableScope.EXPOSED);

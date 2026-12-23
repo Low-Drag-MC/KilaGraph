@@ -53,11 +53,8 @@ final class VectorPorts {
     }
 
     /**
-     * One scalar input per component and {@code out}, all at {@code precision} — the Make nodes.
-     *
-     * <p>At float these are the ports the Make nodes declared with {@code @InputPort float} before they
-     * had a precision: same ids, handles, defaults and labels, so a saved graph finds its constants and
-     * wires where it left them.</p>
+     * One scalar input per component and {@code out}, all at {@code precision} — the Make nodes. At float
+     * the ids, handles and defaults must match what {@code @InputPort float} gives: saved graphs rely on them.
      */
     static void make(IPortDefinitionContext ctx, VectorPrecision precision, String... components) {
         for (String id : components) {
@@ -68,7 +65,6 @@ final class VectorPorts {
         ctx.addOutputPort("out", precision.vector(components.length)).withDisplayName(AnnotatedNode.pinLabel("out"));
     }
 
-    /** The precision a node's option names, read while its ports are being defined. */
     static VectorPrecision precision(VectorPrecision value) {
         return value == null ? VectorPrecision.FLOAT : value;
     }

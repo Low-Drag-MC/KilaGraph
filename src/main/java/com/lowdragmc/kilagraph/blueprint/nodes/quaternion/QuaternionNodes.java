@@ -233,7 +233,6 @@ public final class QuaternionNodes {
         public void evaluate(EvalContext ctx) {
             Object in = ctx.getInputRaw("in");
             if (Vectors.isDouble(in)) {
-                // a double vector may be a far position: rotate it in double (the rotation itself stays float)
                 double[] d = Vectors.componentsD(in);
                 ctx.setOutput("out", (Object) unit(ctx, "q").transform(new Vector3d(at(d, 0), at(d, 1), at(d, 2))));
                 return;

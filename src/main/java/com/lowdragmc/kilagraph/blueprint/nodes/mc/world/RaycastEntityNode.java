@@ -72,7 +72,6 @@ public class RaycastEntityNode extends AnnotatedNode implements INewNodeDefaults
     @Override
     public void evaluate(EvalContext ctx) {
         Level world = ctx.getInput("level", Level.class, null);
-        // read whole: a double position arrives as it is, a float one widens exactly
         Vector3d fromV = ctx.getInput("from", Vector3d.class, null);
         Vector3d toV = ctx.getInput("to", Vector3d.class, null);
         if (world == null || fromV == null || toV == null) {

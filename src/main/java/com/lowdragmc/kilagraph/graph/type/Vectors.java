@@ -50,34 +50,26 @@ public final class Vectors {
      * <p>The width is the list's length, which is the entire reason this exists. The default path —
      * {@code AccessorRegistries.findByType} on the type's Java class — would resolve
      * {@code Vector3f} and write exactly three floats, so a Vector2 constant would come back as a
-     * Vector3 and a Vector4 would lose its w. It is registered on the type
-     * ({@code TypeHandleHelpers.setCustomCodec}), so ports, variables and constant nodes all take it.</p>
+     * Vector3 and a Vector4 would lose its w.</p>
      *
-     * <p>A double vector is stored as {@code {d: [components]}}, so that a float vector's bytes — and
-     * every graph saved before double vectors — stay exactly what they were.</p>
+     * <p>A double vector is stored as {@code {d: [components]}}; a float one stays the bare list every saved
+     * graph already has.</p>
      */
     public static final Codec<Object> CODEC = Codec.either(
                     Codec.FLOAT.listOf().xmap(Vectors::fromList, Vectors::toList),
                     Codec.DOUBLE.listOf().fieldOf("d").codec().xmap(Vectors::fromListD, Vectors::toListD))
             .xmap(either -> either.map(v -> v, v -> v),
-                    // a float vector is written exactly as before double vectors existed: a bare list
                     value -> isDouble(value) ? Either.right(value) : Either.left(value));
 
     private Vectors() {
     }
 
-    // ---- double precision
-    //
-    // A double vector is for a position in the world, which a float holds only to a block past 8.4
-    // million blocks out. The rule every vector node follows: if any vector it reads is double, it
-    // works in double and answers in double; if none is, it runs its float code, unchanged.
-
-    /** Whether {@code raw} is one of the double vectors. A double scalar is not: it was never one. */
+    /** Whether {@code raw} is a double <em>vector</em>; a double scalar does not switch a node to double. */
     public static boolean isDouble(@Nullable Object raw) {
         return raw instanceof Vector3d || raw instanceof Vector2d || raw instanceof Vector4d;
     }
 
-    /** {@link #components}, at full precision: a float vector widens exactly, a double one is kept. */
+    /** {@link #components}, at full precision. */
     public static double[] componentsD(@Nullable Object raw) {
         if (raw instanceof Vector3d v) {
             return new double[] {v.x, v.y, v.z};
@@ -97,7 +89,6 @@ public final class Vectors {
         return out;
     }
 
-    /** {@link #carrier}, for double components. */
     public static Object carrierD(double[] v) {
         return switch (v.length) {
             case 2 -> new Vector2d(v[0], v[1]);
@@ -150,8 +141,8 @@ public final class Vectors {
     }
 
     /**
-     * A vector as {@code type} — the same width at the other precision — or null when {@code raw} is
-     * not a vector of that width or {@code type} is not a JOML vector. A double narrows as a cast does.
+     * A vector as {@code type}, the same width at the other precision — or null when {@code raw} is not a
+     * vector of that width or {@code type} is not a JOML vector.
      */
     @Nullable
     public static Object convert(@Nullable Object raw, Class<?> type) {
@@ -168,9 +159,8 @@ public final class Vectors {
     }
 
     /**
-     * A vector as {@code type} at any width — extra components read zero, surplus ones are dropped,
-     * precision is {@code type}'s — or null when either is not a JOML vector or {@code raw} already is
-     * a {@code type}. What a VEC2/VEC3/VEC4 pin reads out of whatever arrives, made into a value.
+     * A vector as {@code type} at any width — extra components read zero, surplus ones are dropped — or
+     * null when either is not a JOML vector or {@code raw} already is a {@code type}.
      */
     @Nullable
     public static Object reshape(@Nullable Object raw, Class<?> type) {
@@ -214,7 +204,6 @@ public final class Vectors {
         if (raw instanceof Vector2f v) {
             return new float[] {v.x, v.y};
         }
-        // a double vector narrowed, for a node or a caller that only does float
         if (raw instanceof Vector3d v) {
             return new float[] {(float) v.x, (float) v.y, (float) v.z};
         }

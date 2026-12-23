@@ -37,10 +37,8 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 
 /**
- * Shader positions far from the world's origin: the camera-relative space on Position and Transform, and the Tiled
- * World Position node with its integer camera block — in the graph's own program and in what an Iris shaderpack is
- * given. What the old options compile to is held byte for byte by {@link ShaderGoldenGameTest}; the arithmetic by
- * {@code FarPositionPrecisionTest}.
+ * The GLSL of the camera-relative space and the Tiled World Position node, in the graph's own program and in what an
+ * Iris shaderpack is given. {@code FarPositionPrecisionTest} checks the arithmetic of that same GLSL.
  */
 public final class FarPositionShaderGameTest {
     private static final String NEVER_ADDS_THE_CAMERA = "far_position_camera_relative_never_adds_the_camera";
@@ -66,7 +64,6 @@ public final class FarPositionShaderGameTest {
     private static final String CAMERA_OFFSET = KGTransformUniforms.accessor("CameraOffset");
     private static final String VIEW = KGTransformUniforms.accessor("ViewMat") + " * ";
     private static final String UNROTATE = KGTransformUniforms.accessor("IViewMat") + " * ";
-    /** The view position un-rotated: how the camera-relative position is built, whatever the view position is. */
     private static final String UNROTATED = "(mat3(" + KGTransformUniforms.accessor("IViewMat") + ") * ";
 
     private FarPositionShaderGameTest() {
@@ -79,7 +76,6 @@ public final class FarPositionShaderGameTest {
                 assertFalse(helper, stage.getKey() + ": no camera block", stage.getValue().contains(CAMERA_BLOCK));
                 assertFalse(helper, stage.getKey() + ": no camera offset", stage.getValue().contains(CAMERA_OFFSET));
             }
-            // and absolute world still adds it
             for (var stage : stages(helper, compile(PositionNode.class, "out", vertex, "space", "world"), vertex).entrySet()) {
                 assertTrue(helper, stage.getKey() + ": world adds the camera", stage.getValue()
                         .contains(" + (vec3(" + CAMERA_BLOCK + ") - " + CAMERA_OFFSET + "))"));
@@ -102,7 +98,6 @@ public final class FarPositionShaderGameTest {
                     assertFalse(helper, at + ": takes no camera off", stage.getValue().contains(CAMERA_BLOCK));
                 }
             }
-            // world <-> camera relative: the camera position is the only difference
             for (var stage : stages(helper, compile(TransformNode.class, "out", vertex, "from", "world", "to", "camera_relative", "type", "position"), vertex).entrySet()) {
                 assertTrue(helper, "world to camera relative, " + stage.getKey() + ": takes the camera off",
                         stage.getValue().contains(" - vec4((vec3(" + CAMERA_BLOCK + ") - " + CAMERA_OFFSET + "), 0.0)"));
@@ -124,7 +119,7 @@ public final class FarPositionShaderGameTest {
                 assertTrue(helper, port + ": the pipeline binds the block", c.uniformBlocks().contains(KGTransformUniforms.BLOCK));
                 for (var stage : stages(helper, c, vertex).entrySet()) {
                     String at = port + " -> " + stage.getKey(), glsl = stage.getValue();
-                    // the whole formula, statement by statement: FarPositionPrecisionTest emulates exactly this
+                    // FarPositionPrecisionTest emulates exactly this
                     Matcher m = TILED.matcher(glsl);
                     if (!m.find()) {
                         helper.fail(at + ": the tiled position is not emitted as expected:\n" + glsl);
@@ -146,7 +141,6 @@ public final class FarPositionShaderGameTest {
         String huge = compile(TiledWorldPositionNode.class, "position", false, "size", Integer.MAX_VALUE).fragmentSource();
         assertTrue(helper, "a huge size compiles as the largest", huge.contains(" % " + TiledWorldPositionNode.MAX_SIZE + ")"));
 
-        // the node's own preview has neither camera nor vertex stage: the preview mesh's position, wrapped
         RenderTypeGraph graph = new RenderTypeGraph();
         NodeModel node = addNode(graph, TiledWorldPositionNode.class);
         String preview = new ShaderGraphCompiler(graph).compilePreview(node.getOutputsById().get("position")).fragmentSource();
@@ -183,7 +177,6 @@ public final class FarPositionShaderGameTest {
                     + "vec3 (\\w+) = \\2 - \\4 \\* 1024\\.0;\\s*"
                     + "vec3 (\\w+) = step\\(1024\\.0, \\5\\) \\+ step\\(0\\.0, \\5\\) - 1\\.0;");
 
-    /** {@code node.port} wired into the fragment emission or the vertex position, compiled. */
     private static CompiledShaderGraph compile(Class<? extends Node> cls, String port, boolean vertex, Object... options) {
         RenderTypeGraph graph = new RenderTypeGraph();
         NodeModel sink = vertex
@@ -195,7 +188,7 @@ public final class FarPositionShaderGameTest {
         return new ShaderGraphCompiler(graph).compile();
     }
 
-    /** What the node became, by where it runs: the graph's own stage, and the same stage of a shaderpack's program. */
+    /** The node's GLSL in the graph's own stage and in the same stage of a shaderpack's program. */
     private static Map<String, String> stages(GameTestHelper helper, CompiledShaderGraph c, boolean vertex) {
         String stage = vertex ? "vertex" : "fragment";
         assertFalse(helper, stage + ": no stage error", c.hasStageErrors());
