@@ -83,6 +83,7 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorPinTypeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.WirePortalGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.RenderTypeGraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderCompilerGameTest;
+import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderGoldenGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderSubgraphGameTest;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -222,6 +223,7 @@ public final class KGGameTests {
     private static final List<Group> RENDER_TYPE_GRAPH = List.of(
             new Group(RenderTypeGraphGameTest::registerFunctions, RenderTypeGraphGameTest::register),
             new Group(ShaderCompilerGameTest::registerFunctions, ShaderCompilerGameTest::register),
+            new Group(ShaderGoldenGameTest::registerFunctions, ShaderGoldenGameTest::register),
             new Group(ShaderSubgraphGameTest::registerFunctions, ShaderSubgraphGameTest::register));
 
     public static void init(IEventBus eventBus) {
