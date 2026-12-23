@@ -2,15 +2,23 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.geometry;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
+import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.AABB;
-import org.joml.Vector3f;
+import org.joml.Vector3d;
+
+import java.util.List;
 
 /**
  * Axis-aligned bounding boxes: building them, taking them apart, growing them, and asking how two of
@@ -75,26 +83,44 @@ public final class AabbNodes {
      *
      * <p>The centre comes out as the graph's vector type, which is the whole reason this is a node:
      * {@code AABB.getCenter()} returns a {@code Vec3}, which is not a pin type, so exposing it
-     * reflectively produced a pin that connected to nothing (see {@code McConvert}). Sizes are doubles
-     * for the same reason as {@link Unpack}.</p>
+     * reflectively produced a pin that connected to nothing (see {@code McConvert}). The centre is a
+     * position, at the node's precision; sizes are doubles for the same reason as {@link Unpack}.</p>
      */
     @NodeAttribute(name = "mc_aabb_center", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class Center extends AnnotatedNode {
+    public static class Center extends AnnotatedNode implements INewNodeDefaults {
         @Override
         protected Component getNodeTooltip() {
             return Component.translatable("kg.node.mc_aabb_center.tooltip");
         }
 
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
         @InputPort public AABB in;
-        @OutputPort public Vector3f center;
-        @OutputPort public double xSize;
-        @OutputPort public double ySize;
-        @OutputPort public double zSize;
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            McConvert.positionPort(ctx, this, "center");
+            // the sizes after the centre, where they were when all of them were annotated
+            for (String id : SIZES) {
+                ctx.addOutputPort(id, KGTypeHandles.handleFor(double.class)).withDisplayName(pinLabel(id));
+            }
+        }
+
+        private static final String[] SIZES = {"xSize", "ySize", "zSize"};
+
+        @Override
+        public void applyNewNodeDefaults(NodeModel model) {
+            McConvert.startAtDouble(model);
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
             AABB b = box(ctx, "in");
-            ctx.setOutput("center", (Object) McConvert.toJoml(b.getCenter()));
+            ctx.setOutput("center", McConvert.position(ctx, b.getCenter()));
             ctx.setOutput("xSize", b.getXsize());
             ctx.setOutput("ySize", b.getYsize());
             ctx.setOutput("zSize", b.getZsize());
@@ -111,15 +137,15 @@ public final class AabbNodes {
             return Component.translatable("kg.node.mc_aabb_from_corners.tooltip");
         }
 
-        @InputPort public Vector3f a;
-        @InputPort public Vector3f b;
+        @InputPort public Vector3d a;
+        @InputPort public Vector3d b;
         @OutputPort public AABB out;
 
         @Override
         public void evaluate(EvalContext ctx) {
             ctx.setOutput("out", new AABB(
-                    McConvert.toVec3(ctx.getInput("a", Vector3f.class, null)),
-                    McConvert.toVec3(ctx.getInput("b", Vector3f.class, null))));
+                    McConvert.toVec3(ctx.getInput("a", Vector3d.class, null)),
+                    McConvert.toVec3(ctx.getInput("b", Vector3d.class, null))));
         }
     }
 
@@ -154,7 +180,7 @@ public final class AabbNodes {
             return Component.translatable("kg.node.mc_aabb_around.tooltip");
         }
 
-        @InputPort public Vector3f center;
+        @InputPort public Vector3d center;
         @InputPort public float size = 1f;
         @OutputPort public AABB out;
 
@@ -162,7 +188,7 @@ public final class AabbNodes {
         public void evaluate(EvalContext ctx) {
             double s = ctx.getFloat("size", 1f);
             ctx.setOutput("out", AABB.ofSize(
-                    McConvert.toVec3(ctx.getInput("center", Vector3f.class, null)), s, s, s));
+                    McConvert.toVec3(ctx.getInput("center", Vector3d.class, null)), s, s, s));
         }
     }
 
@@ -256,12 +282,12 @@ public final class AabbNodes {
         }
 
         @InputPort public AABB box;
-        @InputPort public Vector3f point;
+        @InputPort public Vector3d point;
         @OutputPort public boolean out;
 
         @Override
         public void evaluate(EvalContext ctx) {
-            var v = McConvert.toVec3(ctx.getInput("point", Vector3f.class, null));
+            var v = McConvert.toVec3(ctx.getInput("point", Vector3d.class, null));
             ctx.setOutput("out", box(ctx, "box").contains(v.x, v.y, v.z));
         }
     }

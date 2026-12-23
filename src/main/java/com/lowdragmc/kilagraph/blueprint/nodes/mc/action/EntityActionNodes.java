@@ -22,6 +22,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 import net.minecraft.server.level.ServerLevel;
 
@@ -127,13 +128,14 @@ public final class EntityActionNodes {
         @ExecOutputPort public ExecutionFlow next;
 
         @InputPort public Entity entity;
-        @InputPort public Vector3f pos;
+        @InputPort public Vector3d pos;
         @OutputPort public boolean ok;
 
         @Override
         public void execute(ExecContext ctx) {
             Entity e = ctx.getInput("entity", Entity.class, null);
-            Vector3f to = ctx.getInput("pos", Vector3f.class, null);
+            // read whole: a double position arrives as it is, a float one widens exactly
+            Vector3d to = ctx.getInput("pos", Vector3d.class, null);
             if (e == null || to == null || e.level().isClientSide() || e.isRemoved()) {
                 McActions.done(ctx, false);
                 return;

@@ -2,18 +2,25 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.world;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
+import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
+import org.joml.Vector3d;
+
+import java.util.List;
 
 /**
  * The first entity a ray passes through.
@@ -33,29 +40,45 @@ import org.joml.Vector3f;
  * attacks, so a spectator or a dead entity is passed through rather than blocking the ray.
  */
 @NodeAttribute(name = "mc_raycast_entity", group = "mc/world", graphTypes = BlueprintGraph.class)
-public class RaycastEntityNode extends AnnotatedNode {
+public class RaycastEntityNode extends AnnotatedNode implements INewNodeDefaults {
     @Override
     protected Component getNodeTooltip() {
         return Component.translatable("kg.node.mc_raycast_entity.tooltip");
     }
 
+    @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
     @InputPort public Level level;
-    @InputPort public Vector3f from;
-    @InputPort public Vector3f to;
+    @InputPort public Vector3d from;
+    @InputPort public Vector3d to;
     @InputPort public Entity ignore;
     @OutputPort public boolean hit;
     @OutputPort public Entity entity;
-    @OutputPort public Vector3f point;
+
+    @Override
+    protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+        McConvert.positionPort(ctx, this, "point");
+    }
+
+    @Override
+    public void applyNewNodeDefaults(NodeModel model) {
+        McConvert.startAtDouble(model);
+    }
+
+    @Override
+    public List<String> optionChoices(String optionId) {
+        return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+    }
 
     @Override
     public void evaluate(EvalContext ctx) {
         Level world = ctx.getInput("level", Level.class, null);
-        Vector3f fromV = ctx.getInput("from", Vector3f.class, null);
-        Vector3f toV = ctx.getInput("to", Vector3f.class, null);
+        // read whole: a double position arrives as it is, a float one widens exactly
+        Vector3d fromV = ctx.getInput("from", Vector3d.class, null);
+        Vector3d toV = ctx.getInput("to", Vector3d.class, null);
         if (world == null || fromV == null || toV == null) {
             ctx.setOutput("hit", false);
             ctx.setOutput("entity", null);
-            ctx.setOutput("point", (Object) new Vector3f());
+            ctx.setOutput("point", McConvert.origin(ctx));
             return;
         }
         Vec3 start = McConvert.toVec3(fromV);
@@ -75,6 +98,6 @@ public class RaycastEntityNode extends AnnotatedNode {
         boolean got = result != null;
         ctx.setOutput("hit", got);
         ctx.setOutput("entity", got ? result.getEntity() : null);
-        ctx.setOutput("point", (Object) (got ? McConvert.toJoml(result.getLocation()) : new Vector3f()));
+        ctx.setOutput("point", got ? McConvert.position(ctx, result.getLocation()) : McConvert.origin(ctx));
     }
 }

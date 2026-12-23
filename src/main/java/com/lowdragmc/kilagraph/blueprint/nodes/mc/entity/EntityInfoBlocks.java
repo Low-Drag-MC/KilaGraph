@@ -2,11 +2,16 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.entity;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.blueprint.nodes.mc.InfoPropertyBlock;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
+import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
@@ -14,6 +19,8 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import org.joml.Vector3f;
+
+import java.util.List;
 
 /**
  * The properties of an {@link Entity}, one block each.
@@ -26,9 +33,9 @@ import org.joml.Vector3f;
  *
  * <h2>Vectors come out as the graph's vector type</h2>
  * Minecraft's positional getters return {@code Vec3}, which the graph deliberately does not carry (see
- * {@code McConvert}). Each block converts at its own boundary, accepting the documented double-to-float
- * precision loss. This is why they are blocks and not a reflective property: a reflected
- * {@code Vec3} getter produced a pin nothing could connect to.
+ * {@code McConvert}). Each block converts at its own boundary — a position at its precision option, a
+ * direction or a velocity as a float vector. This is why they are blocks and not a reflective property:
+ * a reflected {@code Vec3} getter produced a pin nothing could connect to.
  */
 public final class EntityInfoBlocks {
 
@@ -47,27 +54,51 @@ public final class EntityInfoBlocks {
 
     // ---- position and motion -----------------------------------------------------------------
 
+    /**
+     * A point in the world, as {@code value}: double for a block placed today, float for one saved
+     * before the precision option existed. See {@link McConvert}.
+     */
+    public abstract static class PositionBlock extends InfoPropertyBlock<Entity> implements INewNodeDefaults {
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
+
+        @Override
+        protected final Class<Entity> targetClass() {
+            return Entity.class;
+        }
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            McConvert.positionPort(ctx, this, "value");
+        }
+
+        @Override
+        public void applyNewNodeDefaults(NodeModel model) {
+            McConvert.startAtDouble(model);
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
+    }
+
     /** Where the entity is — its feet, which is what the game treats as its position. */
     @NodeAttribute(name = "mc_entity_position", group = GROUP, graphTypes = BlueprintGraph.class)
     @UseWithContext({EntityInfoNode.class, PlayerInfoNode.class})
-    public static class Position extends EntityBlock {
-        @OutputPort public Vector3f value;
-
+    public static class Position extends PositionBlock {
         @Override
         protected void read(Entity entity, EvalContext ctx) {
-            ctx.setOutput("value", (Object) McConvert.toJoml(entity.position()));
+            ctx.setOutput("value", McConvert.position(ctx, entity.position()));
         }
     }
 
     /** Where the entity is looking from — its eyes. The start of a line of sight. */
     @NodeAttribute(name = "mc_entity_eye_position", group = GROUP, graphTypes = BlueprintGraph.class)
     @UseWithContext({EntityInfoNode.class, PlayerInfoNode.class})
-    public static class EyePosition extends EntityBlock {
-        @OutputPort public Vector3f value;
-
+    public static class EyePosition extends PositionBlock {
         @Override
         protected void read(Entity entity, EvalContext ctx) {
-            ctx.setOutput("value", (Object) McConvert.toJoml(entity.getEyePosition()));
+            ctx.setOutput("value", McConvert.position(ctx, entity.getEyePosition()));
         }
     }
 

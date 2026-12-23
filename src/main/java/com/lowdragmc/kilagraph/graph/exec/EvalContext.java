@@ -1,5 +1,6 @@
 package com.lowdragmc.kilagraph.graph.exec;
 
+import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.INodeOption;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.constant.Constant;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
@@ -25,6 +26,7 @@ import java.util.Optional;
  * <ol>
  *   <li>{@code null} or not a {@code Number}/{@code String}/already-of-type → returns {@code null} or the default.</li>
  *   <li>Target {@code Number} (or wrapper) ← any {@code Number}: use {@code Number.xxxValue()}.</li>
+ *   <li>Target JOML vector ← the same width at the other precision: widened, or narrowed as a cast.</li>
  *   <li>Target {@code String}: use {@code toString()}.</li>
  *   <li>Target {@code Boolean} ← any {@code Boolean}: pass-through. Numbers / strings / null
  *       do <em>not</em> auto-coerce to boolean — return the default.</li>
@@ -489,6 +491,10 @@ public final class EvalContext {
     public static <T> T coerce(@Nullable Object raw, Class<T> type) {
         if (raw == null || type == null) return null;
         if (type.isInstance(raw)) return (T) raw;
+
+        // A float vector reaching a double reader, or a double one a float reader.
+        Object vector = Vectors.convert(raw, type);
+        if (vector != null) return (T) vector;
 
         // Number polymorphism — works uniformly across all java.lang.Number subclasses including
         // BigInteger / BigDecimal. We probe by the *destination* wrapper class.

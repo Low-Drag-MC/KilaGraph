@@ -49,7 +49,7 @@ public final class VectorMathNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            zip(ctx, (x, y) -> x * y);
+            zip(ctx, (x, y) -> x * y, (x, y) -> x * y);
         }
     }
 
@@ -66,7 +66,7 @@ public final class VectorMathNodes {
             // Zero rather than an infinity: a NaN or an Inf entering the graph here surfaces
             // hundreds of nodes downstream as a position that renders nowhere, and math_divide
             // already made this choice for scalars.
-            zip(ctx, (x, y) -> y == 0f ? 0f : x / y);
+            zip(ctx, (x, y) -> y == 0f ? 0f : x / y, (x, y) -> y == 0d ? 0d : x / y);
         }
     }
 
@@ -80,7 +80,7 @@ public final class VectorMathNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            map(ctx, v -> -v);
+            map(ctx, v -> -v, v -> -v);
         }
     }
 
@@ -94,7 +94,7 @@ public final class VectorMathNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            map(ctx, Math::abs);
+            map(ctx, Math::abs, Math::abs);
         }
     }
 
@@ -108,7 +108,7 @@ public final class VectorMathNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            zip(ctx, Math::min);
+            zip(ctx, Math::min, Math::min);
         }
     }
 
@@ -122,7 +122,7 @@ public final class VectorMathNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            zip(ctx, Math::max);
+            zip(ctx, Math::max, Math::max);
         }
     }
 
@@ -150,7 +150,12 @@ public final class VectorMathNodes {
             float hi = ctx.getFloat("max", 1f);
             // max(lo, min(hi, v)), so an inverted range answers lo — the same resolution math_clamp
             // reaches, rather than the two nodes disagreeing about a nonsense input.
-            map(ctx, v -> Math.max(lo, Math.min(hi, v)));
+            map(ctx, v -> Math.max(lo, Math.min(hi, v)), () -> {
+                // the bounds of a far position are far too: read them again whole
+                double loD = ctx.getDouble("min", 0d);
+                double hiD = ctx.getDouble("max", 1d);
+                return v -> Math.max(loD, Math.min(hiD, v));
+            });
         }
     }
 
@@ -175,7 +180,11 @@ public final class VectorMathNodes {
         public void evaluate(EvalContext ctx) {
             float lo = ctx.getFloat("min", 0f);
             float hi = ctx.getFloat("max", 1f);
-            map(ctx, v -> WrapNode.wrap(v, lo, hi));
+            map(ctx, v -> WrapNode.wrap(v, lo, hi), () -> {
+                double loD = ctx.getDouble("min", 0d);
+                double hiD = ctx.getDouble("max", 1d);
+                return v -> WrapNode.wrap(v, loD, hiD);
+            });
         }
     }
 
@@ -210,6 +219,14 @@ public final class VectorMathNodes {
                 case FRACT -> v - (float) Math.floor(v);
                 case SIGN -> Math.signum(v);
                 case ROUND -> (float) Math.round(v);
+            }, v -> switch (o) {
+                case FLOOR -> Math.floor(v);
+                case CEIL -> Math.ceil(v);
+                case TRUNC -> (double) (long) v;
+                case FRACT -> v - Math.floor(v);
+                case SIGN -> Math.signum(v);
+                // Math.round(double) is a long, so a block coordinate past 2^24 rounds exactly
+                case ROUND -> (double) Math.round(v);
             });
         }
 

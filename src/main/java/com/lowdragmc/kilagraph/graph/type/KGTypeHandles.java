@@ -29,8 +29,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
+import org.joml.Vector2d;
 import org.joml.Vector2f;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
+import org.joml.Vector4d;
 import org.joml.Vector4f;
 import net.neoforged.neoforge.transfer.ResourceHandler;
 import net.neoforged.neoforge.transfer.fluid.FluidResource;
@@ -66,6 +69,19 @@ public final class KGTypeHandles {
     public static final TypeHandle VEC4;
 
     /**
+     * The double-precision vectors: JOML {@code Vector2d}/{@code Vector3d}/{@code Vector4d}.
+     *
+     * <p>For positions in the world. A float has a one-block step past 8.4 million blocks from the
+     * origin and a two-block step past 16.8 million, so a position the world itself holds in doubles
+     * loses whole blocks on its way through a VEC3. Everything that takes a vector takes these as
+     * well, and the vector nodes answer in double whenever a double arrives — see {@link Vectors}.
+     * Their ids are saved in graphs, so they never change.
+     */
+    public static final TypeHandle VEC2D;
+    public static final TypeHandle VEC3D;
+    public static final TypeHandle VEC4D;
+
+    /**
      * A vector of <em>any</em> width — what the width-polymorphic half of the {@code vector} node
      * group declares, as opposed to the handful of operations that are genuinely three-dimensional.
      *
@@ -83,9 +99,8 @@ public final class KGTypeHandles {
      * imperatively in {@code onDefineDynamicPorts} (see {@code docs/CONVENTIONS.md} §1, which says
      * that is where a port whose handle is not its field type belongs anyway).
      *
-     * <p>Ports carrying it must also take {@link Vectors#CODEC} via {@code withCodec} — the default
-     * accessor path would resolve {@code Vector3f} and store exactly three floats. {@code VectorPorts}
-     * is what applies both, so no node does this by hand.
+     * <p>It persists through {@link Vectors#CODEC}, registered on the type below — the default
+     * accessor path would resolve {@code Vector3f} and store exactly three floats.
      */
     public static final TypeHandle VECTOR;
 
@@ -189,6 +204,9 @@ public final class KGTypeHandles {
         VEC2 = jomlType(Vector2f.class, "VEC2", "Vector2", 0xFF7ED3F0, Vector2f::new);
         VEC3 = jomlType(Vector3f.class, "VEC3", "Vector3", 0xFFF3C13A, Vector3f::new);
         VEC4 = jomlType(Vector4f.class, "VEC4", "Vector4", 0xFFE08A3C, Vector4f::new);
+        VEC2D = jomlType(Vector2d.class, "VEC2D", "Vector2D", 0xFF4FA3C0, Vector2d::new);
+        VEC3D = jomlType(Vector3d.class, "VEC3D", "Vector3D", 0xFFC8981A, Vector3d::new);
+        VEC4D = jomlType(Vector4d.class, "VEC4D", "Vector4D", 0xFFB5652A, Vector4d::new);
         QUAT = jomlType(Quaternionf.class, "QUAT", "Quaternion", 0xFFE05C8A, Quaternionf::new);
 
         // Not through jomlType(): that registers the Java type's override, and Vector3f must keep
@@ -198,6 +216,11 @@ public final class KGTypeHandles {
         // Width 3 is the default a fresh pin offers — the width most graphs mean, and the one the
         // editor's width picker starts on.
         TypeHandleHelpers.setCustomDefaultValue(VECTOR, Vector3f::new);
+        // On the type rather than on each port: a variable's initial value and a constant node are
+        // read back with nothing but the type, and the resolved class's accessor stores exactly three
+        // floats (and throws on anything else). A Vector3 is written the same three floats as before,
+        // so no saved graph changes.
+        TypeHandleHelpers.setCustomCodec(VECTOR, Vectors.CODEC);
         // Client-only editor (a width picker plus that many component fields), referenced lazily so
         // the dedicated server never loads the UI class.
         TypeHandleHelpers.setCustomConfigurable(VECTOR, (valueConfigurable, typeHandle) ->
@@ -365,6 +388,16 @@ public final class KGTypeHandles {
     @Nullable
     public static TypeHandle lookupOverride(@Nullable Type t) {
         return t == null ? null : OVERRIDES.get(t);
+    }
+
+    /** Every vector pin: the any-width {@code VECTOR} and the six concrete ones, float and double. */
+    public static boolean isVector(@Nullable TypeHandle handle) {
+        return VECTOR.equals(handle) || VEC2.equals(handle) || VEC3.equals(handle) || VEC4.equals(handle)
+                || isDoubleVector(handle);
+    }
+
+    public static boolean isDoubleVector(@Nullable TypeHandle handle) {
+        return VEC2D.equals(handle) || VEC3D.equals(handle) || VEC4D.equals(handle);
     }
 
     public static void init() {

@@ -2,11 +2,17 @@ package com.lowdragmc.kilagraph.blueprint.nodes.mc.gameplay;
 
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.core.INewNodeDefaults;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
+import com.lowdragmc.kilagraph.graph.core.Option;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.kilagraph.graph.mc.McConvert;
+import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.VectorPrecision;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -18,7 +24,9 @@ import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
+import org.joml.Vector3d;
+
+import java.util.List;
 
 /**
  * Reading and building a {@code DamageSource}: who is responsible ({@code entity}), what struck
@@ -32,21 +40,40 @@ public final class DamageSourceNodes {
     private DamageSourceNodes() {
     }
 
-    /** What a source says; {@code position} is its own position, else the direct entity's. */
+    /**
+     * What a source says; {@code position} is its own position, else the direct entity's, at the node's
+     * precision (see {@link McConvert}).
+     */
     @NodeAttribute(name = "mc_damage_source_info", group = GROUP, graphTypes = BlueprintGraph.class)
-    public static class Info extends AnnotatedNode {
+    public static class Info extends AnnotatedNode implements INewNodeDefaults {
         @Override
         protected Component getNodeTooltip() {
             return Component.translatable("kg.node.mc_damage_source_info.tooltip");
         }
 
+        @Option(display = VectorPrecision.DISPLAY) public VectorPrecision precision = VectorPrecision.FLOAT;
         @InputPort public DamageSource source;
         @OutputPort public Identifier type;
         @OutputPort public Entity entity;
         @OutputPort public Entity directEntity;
-        @OutputPort public Vector3f position;
-        @OutputPort public boolean hasPosition;
-        @OutputPort public boolean direct;
+
+        @Override
+        protected void onDefineDynamicPorts(IPortDefinitionContext ctx) {
+            McConvert.positionPort(ctx, this, "position");
+            // after position, where they were when all of them were annotated
+            ctx.addOutputPort("hasPosition", KGTypeHandles.handleFor(boolean.class)).withDisplayName(pinLabel("hasPosition"));
+            ctx.addOutputPort("direct", KGTypeHandles.handleFor(boolean.class)).withDisplayName(pinLabel("direct"));
+        }
+
+        @Override
+        public void applyNewNodeDefaults(NodeModel model) {
+            McConvert.startAtDouble(model);
+        }
+
+        @Override
+        public List<String> optionChoices(String optionId) {
+            return VectorPrecision.OPTION.equals(optionId) ? VectorPrecision.CHOICES : List.of();
+        }
 
         @Override
         public void evaluate(EvalContext ctx) {
@@ -55,7 +82,7 @@ public final class DamageSourceNodes {
             ctx.setOutput("type", s == null ? null : s.typeHolder().unwrapKey().map(ResourceKey::identifier).orElse(null));
             ctx.setOutput("entity", s == null ? null : s.getEntity());
             ctx.setOutput("directEntity", s == null ? null : s.getDirectEntity());
-            ctx.setOutput("position", at == null ? new Vector3f() : McConvert.toJoml(at));
+            ctx.setOutput("position", at == null ? McConvert.origin(ctx) : McConvert.position(ctx, at));
             ctx.setOutput("hasPosition", at != null);
             ctx.setOutput("direct", s != null && s.isDirect());
         }
@@ -97,7 +124,7 @@ public final class DamageSourceNodes {
         @InputPort public Identifier type = Identifier.withDefaultNamespace("generic");
         @InputPort public Entity entity;
         @InputPort public Entity directEntity;
-        @InputPort public Vector3f position;
+        @InputPort public Vector3d position;
         @InputPort public boolean usePosition = false;
         @OutputPort public DamageSource source;
         @OutputPort public boolean ok;
@@ -118,7 +145,7 @@ public final class DamageSourceNodes {
                 ctx.setOutput("ok", false);
                 return;
             }
-            Vector3f at = ctx.getBool("usePosition", false) ? ctx.getInput("position", Vector3f.class, null) : null;
+            Vector3d at = ctx.getBool("usePosition", false) ? ctx.getInput("position", Vector3d.class, null) : null;
             ctx.setOutput("source", new DamageSource(holder, direct, causing, at == null ? null : McConvert.toVec3(at)));
             ctx.setOutput("ok", true);
         }

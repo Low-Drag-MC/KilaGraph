@@ -8,6 +8,7 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.ConvertNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DeepGraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DeterminismGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DifferentialGameTest;
+import com.lowdragmc.kilagraph.test.gametest.blueprint.DoubleVectorGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.EntityNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.ErrorPathGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.ExecCombinationsGameTest;
@@ -77,6 +78,7 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.StringNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.SubgraphExecGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.SubgraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VariableGameTest;
+import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorGoldenGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeExtrasGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorPinTypeGameTest;
@@ -211,6 +213,8 @@ public final class KGGameTests {
             new Group(PreparedGraphGameTest::registerFunctions, PreparedGraphGameTest::register),
             new Group(SealedGraphConcurrencyGameTest::registerFunctions, SealedGraphConcurrencyGameTest::register),
             new Group(SealedGraphStressGameTest::registerFunctions, SealedGraphStressGameTest::register),
+            new Group(VectorGoldenGameTest::registerFunctions, VectorGoldenGameTest::register),
+            new Group(DoubleVectorGameTest::registerFunctions, DoubleVectorGameTest::register),
             new Group(VectorNodeGameTest::registerFunctions, VectorNodeGameTest::register),
             new Group(VectorNodeExtrasGameTest::registerFunctions, VectorNodeExtrasGameTest::register),
             new Group(VectorPinTypeGameTest::registerFunctions, VectorPinTypeGameTest::register),

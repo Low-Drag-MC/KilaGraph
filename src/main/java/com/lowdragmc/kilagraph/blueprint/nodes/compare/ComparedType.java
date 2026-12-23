@@ -5,8 +5,6 @@ import com.lowdragmc.kilagraph.graph.util.KGSearchConfigurators;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.INode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.constant.Constant;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IOptionDefinitionContext;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 import org.jetbrains.annotations.Nullable;
@@ -43,19 +41,9 @@ public final class ComparedType {
      * alone: giving the type a default would change every other unwired port of it, some of which read null as "not
      * given".
      */
-    public static void addInput(IPortDefinitionContext context, INode node, String portId, TypeHandle type) {
+    public static void addInput(IPortDefinitionContext context, String portId, TypeHandle type) {
         var port = context.addInputPort(portId, type);
         Object first = EnumTypes.firstValue(type);
-        if (first == null) return;
-        port.withDefaultValue(first);
-        // A port's default reaches only a constant made for it. An existing one is carried over to the new type with
-        // its value, and Equals' untyped input holds an empty one, which would come over as null: the dropdown showing
-        // the first value while the input hands on null. Let an empty one of another type go, so this one is made.
-        if (node.getNodeModel() instanceof NodeModel model
-                && model.getInputConstantsById().get(portId) instanceof Constant held
-                && held.getValue() == null
-                && !type.equals(held.getTypeHandle())) {
-            model.getInputConstantsById().remove(portId);
-        }
+        if (first != null) port.withDefaultValue(first);
     }
 }

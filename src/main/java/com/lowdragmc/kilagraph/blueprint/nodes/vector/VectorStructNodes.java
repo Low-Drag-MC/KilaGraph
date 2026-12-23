@@ -13,7 +13,9 @@ import java.util.Arrays;
 
 import static com.lowdragmc.kilagraph.graph.type.Vectors.at;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.carrier;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.carrierD;
 import static com.lowdragmc.kilagraph.graph.type.Vectors.components;
+import static com.lowdragmc.kilagraph.graph.type.Vectors.componentsD;
 
 /**
  * Rebuilding a vector out of the components of others — reordering, concatenating, widening, and
@@ -64,8 +66,23 @@ public final class VectorStructNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
             String m = sanitize(ctx.getOption("mask", String.class, DEFAULT_MASK));
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                double[] out = new double[m.length()];
+                for (int i = 0; i < out.length; i++) {
+                    char c = m.charAt(i);
+                    out[i] = switch (c) {
+                        case '0' -> 0d;
+                        case '1' -> 1d;
+                        default -> at(v, AXES.indexOf(c));
+                    };
+                }
+                ctx.setOutput("out", carrierD(out));
+                return;
+            }
+            float[] v = components(in);
             float[] out = new float[m.length()];
             for (int i = 0; i < out.length; i++) {
                 char c = m.charAt(i);
@@ -138,7 +155,12 @@ public final class VectorStructNodes {
             float[] acc = new float[Vectors.MAX_WIDTH];
             int len = 0;
             for (int i = 1; i <= n && len < Vectors.MAX_WIDTH; i++) {
-                float[] v = components(ctx.getInputRaw(PortIds.in(i)));
+                Object raw = ctx.getInputRaw(PortIds.in(i));
+                if (Vectors.isDouble(raw)) {
+                    concatDouble(ctx, acc, len, raw, i, n);
+                    return;
+                }
+                float[] v = components(raw);
                 for (int c = 0; c < v.length && len < Vectors.MAX_WIDTH; c++) {
                     acc[len++] = v[c];
                 }
@@ -147,6 +169,26 @@ public final class VectorStructNodes {
             // width past a Vector2 already reach four components, and copying to trim would be a
             // second array for nothing.
             ctx.setOutput("out", carrier(len == Vectors.MAX_WIDTH
+                    ? acc : Arrays.copyOf(acc, Vectors.clampWidth(len))));
+        }
+
+        /**
+         * The rest of the concatenation in double, from the first double input on: what was laid down
+         * so far widens exactly. Inputs are still read only until four components are reached, as the
+         * float path reads them.
+         */
+        private static void concatDouble(EvalContext ctx, float[] floats, int len, Object first, int from, int n) {
+            double[] acc = new double[Vectors.MAX_WIDTH];
+            for (int c = 0; c < len; c++) acc[c] = floats[c];
+            Object raw = first;
+            for (int i = from; i <= n && len < Vectors.MAX_WIDTH; i++) {
+                if (i > from) raw = ctx.getInputRaw(PortIds.in(i));
+                double[] v = componentsD(raw);
+                for (int c = 0; c < v.length && len < Vectors.MAX_WIDTH; c++) {
+                    acc[len++] = v[c];
+                }
+            }
+            ctx.setOutput("out", carrierD(len == Vectors.MAX_WIDTH
                     ? acc : Arrays.copyOf(acc, Vectors.clampWidth(len))));
         }
 
@@ -174,7 +216,17 @@ public final class VectorStructNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                if (v.length < Vectors.MAX_WIDTH) {
+                    v = Arrays.copyOf(v, v.length + 1);
+                    v[v.length - 1] = ctx.getDouble("value", 0d);
+                }
+                ctx.setOutput("out", carrierD(v));
+                return;
+            }
+            float[] v = components(in);
             if (v.length >= Vectors.MAX_WIDTH) {
                 // Nothing to append to. Overwriting w instead would make this a set-component node
                 // that lies about its name; vector_set_component is the node that does that.
@@ -209,8 +261,19 @@ public final class VectorStructNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            float[] v = components(ctx.getInputRaw("in"));
+            Object in = ctx.getInputRaw("in");
             int axis = ctx.getOption("axis", Integer.class, 1);
+            if (Vectors.isDouble(in)) {
+                double[] v = componentsD(in);
+                if (axis >= 0 && axis < v.length) {
+                    // the value pin is a float, but a Double wired into it — a component broken off
+                    // another position — is kept whole
+                    v[axis] = ctx.getDouble("value", 0d);
+                }
+                ctx.setOutput("out", carrierD(v));
+                return;
+            }
+            float[] v = components(in);
             if (axis >= 0 && axis < v.length) {
                 // An axis the value does not have leaves it alone rather than widening it — the same
                 // rule vector_flatten uses, so the two nodes cannot disagree about what W means on a
@@ -238,7 +301,12 @@ public final class VectorStructNodes {
 
         @Override
         public void evaluate(EvalContext ctx) {
-            ctx.setOutput("out", at(components(ctx.getInputRaw("in")), ctx.getInt("index", 0)));
+            Object in = ctx.getInputRaw("in");
+            if (Vectors.isDouble(in)) {
+                ctx.setOutput("out", at(componentsD(in), ctx.getInt("index", 0)));
+                return;
+            }
+            ctx.setOutput("out", at(components(in), ctx.getInt("index", 0)));
         }
     }
 }

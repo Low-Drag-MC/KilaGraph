@@ -34,8 +34,8 @@ public class NotEqualsNode extends AnnotatedNode {
             ctx.addInputPort("a", TypeHandles.UNKNOWN);
             ctx.addInputPort("b", TypeHandles.UNKNOWN);
         } else {
-            ComparedType.addInput(ctx, this, "a", type);
-            ComparedType.addInput(ctx, this, "b", type);
+            ComparedType.addInput(ctx, "a", type);
+            ComparedType.addInput(ctx, "b", type);
         }
     }
 

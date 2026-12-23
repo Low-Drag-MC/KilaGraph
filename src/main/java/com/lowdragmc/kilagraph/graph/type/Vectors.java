@@ -1,9 +1,14 @@
 package com.lowdragmc.kilagraph.graph.type;
 
 import com.lowdragmc.lowdraglib2.math.HDRColor;
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector2d;
 import org.joml.Vector2f;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
+import org.joml.Vector4d;
 import org.joml.Vector4f;
 
 import java.util.ArrayList;
@@ -40,18 +45,148 @@ public final class Vectors {
     public static final float EPSILON = 1e-6f;
 
     /**
-     * How a VECTOR port's embedded constant is stored: the components, in order.
+     * How every VECTOR constant is stored: the components, in order.
      *
      * <p>The width is the list's length, which is the entire reason this exists. The default path —
-     * {@code AccessorRegistries.findByType} on the port's declared Java type — would resolve
+     * {@code AccessorRegistries.findByType} on the type's Java class — would resolve
      * {@code Vector3f} and write exactly three floats, so a Vector2 constant would come back as a
-     * Vector3 and a Vector4 would lose its w. {@code Constant.customCodec} takes precedence over
-     * that path, and {@code IInputPortBuilder.withCodec} is how a port asks for it.</p>
+     * Vector3 and a Vector4 would lose its w. It is registered on the type
+     * ({@code TypeHandleHelpers.setCustomCodec}), so ports, variables and constant nodes all take it.</p>
+     *
+     * <p>A double vector is stored as {@code {d: [components]}}, so that a float vector's bytes — and
+     * every graph saved before double vectors — stay exactly what they were.</p>
      */
-    public static final Codec<Object> CODEC = Codec.FLOAT.listOf()
-            .xmap(Vectors::fromList, Vectors::toList);
+    public static final Codec<Object> CODEC = Codec.either(
+                    Codec.FLOAT.listOf().xmap(Vectors::fromList, Vectors::toList),
+                    Codec.DOUBLE.listOf().fieldOf("d").codec().xmap(Vectors::fromListD, Vectors::toListD))
+            .xmap(either -> either.map(v -> v, v -> v),
+                    // a float vector is written exactly as before double vectors existed: a bare list
+                    value -> isDouble(value) ? Either.right(value) : Either.left(value));
 
     private Vectors() {
+    }
+
+    // ---- double precision
+    //
+    // A double vector is for a position in the world, which a float holds only to a block past 8.4
+    // million blocks out. The rule every vector node follows: if any vector it reads is double, it
+    // works in double and answers in double; if none is, it runs its float code, unchanged.
+
+    /** Whether {@code raw} is one of the double vectors. A double scalar is not: it was never one. */
+    public static boolean isDouble(@Nullable Object raw) {
+        return raw instanceof Vector3d || raw instanceof Vector2d || raw instanceof Vector4d;
+    }
+
+    /** {@link #components}, at full precision: a float vector widens exactly, a double one is kept. */
+    public static double[] componentsD(@Nullable Object raw) {
+        if (raw instanceof Vector3d v) {
+            return new double[] {v.x, v.y, v.z};
+        }
+        if (raw instanceof Vector2d v) {
+            return new double[] {v.x, v.y};
+        }
+        if (raw instanceof Vector4d v) {
+            return new double[] {v.x, v.y, v.z, v.w};
+        }
+        if (raw instanceof Number n) {
+            return new double[] {n.doubleValue()};
+        }
+        float[] f = components(raw);
+        double[] out = new double[f.length];
+        for (int i = 0; i < f.length; i++) out[i] = f[i];
+        return out;
+    }
+
+    /** {@link #carrier}, for double components. */
+    public static Object carrierD(double[] v) {
+        return switch (v.length) {
+            case 2 -> new Vector2d(v[0], v[1]);
+            case 4 -> new Vector4d(v[0], v[1], v[2], v[3]);
+            case 1 -> (Object) v[0];
+            default -> new Vector3d(at(v, 0), at(v, 1), at(v, 2));
+        };
+    }
+
+    public static double at(double[] v, int index) {
+        return index >= 0 && index < v.length ? v[index] : 0d;
+    }
+
+    public static double lengthSquared(double[] v) {
+        double sum = 0d;
+        for (double c : v) {
+            sum += c * c;
+        }
+        return sum;
+    }
+
+    public static double dot(double[] p, double[] q) {
+        double sum = 0d;
+        for (int i = 0, w = Math.max(p.length, q.length); i < w; i++) {
+            sum += at(p, i) * at(q, i);
+        }
+        return sum;
+    }
+
+    public static double distanceSquared(double[] p, double[] q) {
+        double sum = 0d;
+        for (int i = 0, w = Math.max(p.length, q.length); i < w; i++) {
+            double d = at(p, i) - at(q, i);
+            sum += d * d;
+        }
+        return sum;
+    }
+
+    public static double[] resize(double[] v, int width) {
+        int w = clampWidth(width);
+        double[] out = new double[w];
+        for (int i = 0; i < w; i++) out[i] = at(v, i);
+        return out;
+    }
+
+    public static double[] withComponent(double[] v, int index, double value) {
+        double[] out = v.clone();
+        if (index >= 0 && index < out.length) out[index] = value;
+        return out;
+    }
+
+    /**
+     * A vector as {@code type} — the same width at the other precision — or null when {@code raw} is
+     * not a vector of that width or {@code type} is not a JOML vector. A double narrows as a cast does.
+     */
+    @Nullable
+    public static Object convert(@Nullable Object raw, Class<?> type) {
+        if (raw == null || type.isInstance(raw)) return null;
+        if (type == Vector3f.class && raw instanceof Vector3d v) return new Vector3f((float) v.x, (float) v.y, (float) v.z);
+        if (type == Vector3d.class && raw instanceof Vector3f v) return new Vector3d(v);
+        if (type == Vector2f.class && raw instanceof Vector2d v) return new Vector2f((float) v.x, (float) v.y);
+        if (type == Vector2d.class && raw instanceof Vector2f v) return new Vector2d(v);
+        if (type == Vector4f.class && raw instanceof Vector4d v) {
+            return new Vector4f((float) v.x, (float) v.y, (float) v.z, (float) v.w);
+        }
+        if (type == Vector4d.class && raw instanceof Vector4f v) return new Vector4d(v);
+        return null;
+    }
+
+    /**
+     * A vector as {@code type} at any width — extra components read zero, surplus ones are dropped,
+     * precision is {@code type}'s — or null when either is not a JOML vector or {@code raw} already is
+     * a {@code type}. What a VEC2/VEC3/VEC4 pin reads out of whatever arrives, made into a value.
+     */
+    @Nullable
+    public static Object reshape(@Nullable Object raw, Class<?> type) {
+        if (raw == null || type.isInstance(raw) || !isJomlVector(raw)) return null;
+        int width = type == Vector2f.class || type == Vector2d.class ? 2
+                : type == Vector3f.class || type == Vector3d.class ? 3
+                : type == Vector4f.class || type == Vector4d.class ? 4 : 0;
+        if (width == 0) return null;
+        if (type == Vector2d.class || type == Vector3d.class || type == Vector4d.class) {
+            return carrierD(resize(componentsD(raw), width));
+        }
+        return carrier(resize(components(raw), width));
+    }
+
+    private static boolean isJomlVector(Object raw) {
+        return raw instanceof Vector3f || raw instanceof Vector2f || raw instanceof Vector4f || isDouble(raw);
     }
 
     /**
@@ -78,6 +213,16 @@ public final class Vectors {
         }
         if (raw instanceof Vector2f v) {
             return new float[] {v.x, v.y};
+        }
+        // a double vector narrowed, for a node or a caller that only does float
+        if (raw instanceof Vector3d v) {
+            return new float[] {(float) v.x, (float) v.y, (float) v.z};
+        }
+        if (raw instanceof Vector2d v) {
+            return new float[] {(float) v.x, (float) v.y};
+        }
+        if (raw instanceof Vector4d v) {
+            return new float[] {(float) v.x, (float) v.y, (float) v.z, (float) v.w};
         }
         if (raw instanceof Number n) {
             return new float[] {n.floatValue()};
@@ -173,6 +318,19 @@ public final class Vectors {
         float[] v = resize(raw, raw.length);
         List<Float> out = new ArrayList<>(v.length);
         for (float c : v) out.add(c);
+        return out;
+    }
+
+    private static Object fromListD(List<Double> list) {
+        double[] v = new double[clampWidth(list.size())];
+        for (int i = 0; i < v.length; i++) v[i] = i < list.size() ? list.get(i) : 0d;
+        return carrierD(v);
+    }
+
+    private static List<Double> toListD(Object value) {
+        double[] v = componentsD(value);
+        List<Double> out = new ArrayList<>(v.length);
+        for (double c : v) out.add(c);
         return out;
     }
 }
