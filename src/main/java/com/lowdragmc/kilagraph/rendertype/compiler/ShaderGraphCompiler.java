@@ -103,6 +103,9 @@ public class ShaderGraphCompiler {
     private final Map<UUID, String> variableNames = new HashMap<>();
     /** Texture node uid -> its allocated sampler uniform name. */
     private final Map<UUID, String> nodeSamplerNames = new HashMap<>();
+    /** The EXPOSED variables the host reads its own way ({@link #exposedVariable}), by declaration uid. In
+     *  {@link #injection} mode: the ones the main compile's material block therefore has no field for. */
+    private final Set<UUID> hostedVariables = new LinkedHashSet<>();
     /** All GLSL identifiers already handed out to variables/constants, to keep them unique. */
     private final Set<String> usedVariableNames = new LinkedHashSet<>();
     /** Attribute names a node/block default referenced that aren't in the active vertex format (a safe
@@ -284,7 +287,13 @@ public class ShaderGraphCompiler {
             try {
                 // Pass THIS compile's finished layout so the snippet's KG_Material declaration matches the
                 // buffer the material will bind (full field list — see buildInjectionSnippet's javadoc).
-                injectionSnippet = new ShaderGraphCompiler(graph).buildInjectionSnippet(layout);
+                // The base compiler, not the host's: a pack program has none of the inputs a host reads its own
+                // variables from, so those compile to their default there (see compileVariableNode). A variable
+                // it hosts in one stage only got a name, and a field, from the other.
+                ShaderGraphCompiler injector = new ShaderGraphCompiler(graph);
+                injector.hostedVariables.addAll(hostedVariables);
+                injector.hostedVariables.removeAll(variableNames.keySet());
+                injectionSnippet = injector.buildInjectionSnippet(layout);
             } catch (RuntimeException e) {
                 // Not injection-compatible (or a transient model issue) — fall back to passthrough under Iris.
                 Kilagraph.LOGGER.warn("[KilaGraph][Iris] injection snippet compile failed -> passthrough", e);
@@ -1809,12 +1818,26 @@ public class ShaderGraphCompiler {
                 continue;
             }
             ShaderExpr conv = convert(raw, decl);
-            if (decl == GlslType.SAMPLER2D || decl == GlslType.GRADIENT || decl == GlslType.CURVE) {
-                current.cache.put(outp, conv); // opaque — cannot/should not copy into a temp
+            if (isOpaque(decl)) {
+                current.cache.put(outp, conv); // cannot/should not copy into a temp
             } else {
                 current.cache.put(outp, hoist(decl, conv.code()));
             }
         }
+    }
+
+    /**
+     * How the generated code reads an EXPOSED variable, for a host that supplies some of them per draw by other means
+     * than the material block (a value per drawn object, say). Null, the default, makes it a {@code KG_Material} field
+     * like any other; a variable answered here gets no field, default or name-lookup entry. Asked once per variable
+     * node per stage, from either stage ({@link #isFragmentStage()}).
+     *
+     * <p>Under an Iris shaderpack the graph runs inside the pack's program, which has none of the host's inputs: a
+     * variable answered here reads as its declared default there.</p>
+     */
+    @Nullable
+    protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
+        return null;
     }
 
     /** Emit GLSL for each output port of a variable node (see scope rules at the call site). */
@@ -1833,8 +1856,14 @@ public class ShaderGraphCompiler {
                 return;
             }
         }
-        VariableScope scope = (variable instanceof VariableDeclarationModelBase vd)
-                ? vd.getScope() : VariableScope.LOCAL;
+        VariableScope scope = VariableScope.LOCAL;
+        UUID uid = null;
+        if (variable instanceof VariableDeclarationModelBase vd) {
+            scope = vd.getScope();
+            uid = vd.getUid();
+        }
+        // no field to read in the pack's program either: its default is baked below, like a LOCAL's
+        if (injection && hostedVariables.contains(uid)) scope = VariableScope.LOCAL;
         Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
         for (PortModel outp : nm.getOutputsByDisplayOrder()) {
             GlslType decl = GlslType.of(outp.getDataTypeHandle());
@@ -1847,6 +1876,13 @@ public class ShaderGraphCompiler {
                 variableSamplerNames.putIfAbsent(variable.getName(), name);
                 current.cache.put(outp, new ShaderExpr(name, decl));
             } else if (scope == VariableScope.EXPOSED) {
+                ShaderExpr hosted = exposedVariable(variable, decl);
+                if (hosted != null) {
+                    hostedVariables.add(uid);
+                    ShaderExpr value = convert(hosted, decl);
+                    current.cache.put(outp, isOpaque(decl) ? value : hoist(decl, value.code()));
+                    continue;
+                }
                 String name = variableUniformName(variable);
                 String accessor = layout.addField(name, decl);
                 uniformDefaults.putIfAbsent(name, GlslFormat.components(defaultValue, decl));
@@ -2103,6 +2139,12 @@ public class ShaderGraphCompiler {
 
     MaterialUniformLayout layout() {
         return layout;
+    }
+
+    /** Handle and struct types, read where they are: a sampler cannot be copied into a temp and a gradient or curve
+     *  is too large to be worth it. */
+    private static boolean isOpaque(GlslType type) {
+        return type == GlslType.SAMPLER2D || type == GlslType.GRADIENT || type == GlslType.CURVE;
     }
 
     // ---- type conversion ---------------------------------------------------------------------

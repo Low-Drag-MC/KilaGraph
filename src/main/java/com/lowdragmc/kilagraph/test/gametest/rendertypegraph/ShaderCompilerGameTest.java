@@ -6,6 +6,7 @@ import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
 import com.lowdragmc.kilagraph.rendertype.compiler.SamplerDefault;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
@@ -108,10 +109,12 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.BlockNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.GraphElementModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.ModifierFlags;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableScope;
@@ -123,6 +126,7 @@ import net.minecraft.nbt.NbtOps;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2f;
+import org.joml.Vector3f;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -222,6 +226,7 @@ public final class ShaderCompilerGameTest {
     private static final String INJECTION_UNIVERSAL = "rendertype_injection_all_nodes";
     private static final String INJECTION_GATE = "rendertype_injection_blacklist_gate";
     private static final String INJECTION_STRUCTS = "rendertype_injection_declares_its_structs";
+    private static final String HOSTED_VARIABLE = "rendertype_exposed_variable_is_a_host_seam";
 
     private static final String TANGENT_BASIS_PER_STAGE = "rendertype_tangent_basis_per_stage";
     private static final String TANGENT_ATTRIBUTE = "rendertype_tangent_attribute";
@@ -323,6 +328,7 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunction(INJECTION_UNIVERSAL, ShaderCompilerGameTest::injectionAllNodesCompatible);
         KGGameTests.registerFunction(INJECTION_GATE, ShaderCompilerGameTest::injectionBlacklistGate);
         KGGameTests.registerFunction(INJECTION_STRUCTS, ShaderCompilerGameTest::injectionDeclaresItsStructs);
+        KGGameTests.registerFunction(HOSTED_VARIABLE, ShaderCompilerGameTest::exposedVariableIsAHostSeam);
     }
 
     public static void register(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition<?>> environment) {
@@ -416,6 +422,7 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunctionTest(event, INJECTION_UNIVERSAL, KGGameTests.functionKey(INJECTION_UNIVERSAL), d);
         KGGameTests.registerFunctionTest(event, INJECTION_GATE, KGGameTests.functionKey(INJECTION_GATE), d);
         KGGameTests.registerFunctionTest(event, INJECTION_STRUCTS, KGGameTests.functionKey(INJECTION_STRUCTS), d);
+        KGGameTests.registerFunctionTest(event, HOSTED_VARIABLE, KGGameTests.functionKey(HOSTED_VARIABLE), d);
     }
 
     private static CompiledShaderGraph compile(RenderTypeGraph graph) {
@@ -1517,6 +1524,91 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "declares the KG_Lighting block", vsh.contains(KGLightingUniforms.declareGlsl()));
         assertTrue(helper, "registers the KG_Lighting block", usesUniformBlock(compiled, KGLightingUniforms.UBO_NAME));
         helper.succeed();
+    }
+
+    /** A host that supplies the variables named here per draw: a float, whatever they are declared as. */
+    private static final class HostVariableCompiler extends ShaderGraphCompiler {
+        private final java.util.Set<String> hosted;
+        private final boolean fragmentOnly;
+
+        HostVariableCompiler(RenderTypeGraph graph, boolean fragmentOnly, String... hosted) {
+            super(graph);
+            this.fragmentOnly = fragmentOnly;
+            this.hosted = java.util.Set.of(hosted);
+        }
+
+        @Override
+        protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
+            if (!hosted.contains(variable.getName()) || (fragmentOnly && !isFragmentStage())) return null;
+            return new ShaderExpr("host_" + variable.getName(), type == GlslType.CURVE ? type : GlslType.FLOAT);
+        }
+    }
+
+    /**
+     * An EXPOSED variable a host compiler answers in {@code exposedVariable()} is read from there, converted to its
+     * declared type, and is in none of the material's tables; the ones it declines stay material fields. In the snippet
+     * for a shaderpack, whose program has none of the host's inputs, a hosted variable is its declared default instead
+     * of a field the material block does not have.
+     */
+    public static void exposedVariableIsAHostSeam(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        PortModel tint = exposed(graph, "Tint", RenderTypeGraphTypes.VEC3, new Vector3f(0.25f, 0.5f, 0.75f));
+        PortModel lift = exposed(graph, "Lift", RenderTypeGraphTypes.VEC3, new Vector3f(0f, 2f, 0f));
+        PortModel glow = exposed(graph, "Glow", TypeHandles.FLOAT, 0.125f);
+        PortModel fade = exposed(graph, "Fade", RenderTypeGraphTypes.CURVE,
+                RenderTypeGraphTypes.CurveValue.defaultValue().withBounds(0f, 3f));
+        wire(graph, addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class).getInputsById().get("color"), tint);
+        wire(graph, addBlock(graph, graph.getFragmentStageModel(), FragmentAlphaBlock.class).getInputsById().get("alpha"), glow);
+        NodeModel sample = addNode(graph, SampleCurveNode.class);
+        wire(graph, sample.getInputsById().get("curve"), fade);
+        wire(graph, addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class).getInputsById().get("color"),
+                sample.getOutputsById().get("value"));
+        wire(graph, addBlock(graph, graph.getVertexStageModel(), VertexModelPositionBlock.class).getInputsById().get("position"), lift);
+
+        CompiledShaderGraph plain = compile(graph);
+        assertEq(helper, "without a host all four are fields", java.util.Set.of("Tint", "Lift", "Glow", "Fade"), plain.uniformFields().keySet());
+
+        CompiledShaderGraph hosted = new HostVariableCompiler(graph, false, "Tint", "Lift", "Fade").compile();
+        assertTrue(helper, "the fragment reads the host, as a vec3", hosted.fragmentSource().contains("vec3(host_Tint)"));
+        assertTrue(helper, "so does the vertex", hosted.vertexSource().contains("vec3(host_Lift)"));
+        assertTrue(helper, "a curve is read in place", hosted.fragmentSource().contains("kg_sampleCurve(host_Fade, "));
+        assertEq(helper, "only the declined one is a field", java.util.List.of("kg_Glow"),
+                hosted.layout().fields().stream().map(MaterialUniformLayout.Field::name).toList());
+        assertEq(helper, "with a default", java.util.Set.of("kg_Glow"), hosted.uniformDefaults().keySet());
+        assertEq(helper, "and a lookup entry", java.util.Set.of("Glow"), hosted.uniformFields().keySet());
+
+        var snippet = hosted.injectionSnippet();
+        assertTrue(helper, "the snippet is there", snippet != null);
+        String text = snippetText(snippet) + "\n" + String.join("\n", snippet.vertexFunctions())
+                + "\n" + snippet.vertexPositionBody() + "\n" + snippet.vertexPositionExpr();
+        assertFalse(helper, "without the host's inputs, got\n" + text, text.contains("host_"));
+        for (String field : new String[]{"kg_Tint", "kg_Lift", "kg_Fade"}) {
+            assertFalse(helper, "without a field the block lacks: " + field, text.contains(field));
+        }
+        assertTrue(helper, "the declined one still a field", text.contains("kg_material.kg_Glow"));
+        assertTrue(helper, "the tint's default", text.contains("vec3(0.25, 0.5, 0.75)"));
+        assertTrue(helper, "the lift's default", text.contains("vec3(0.0, 2.0, 0.0)"));
+        assertTrue(helper, "the curve's default, built", text.contains("c.header = vec4(1.0, 0.0, 3.0, 0.0);"));
+        assertTrue(helper, "from a declared struct", text.contains("struct KG_Curve {"));
+
+        // hosted in the fragment only: the vertex stage gave it a field, so the snippet reads that everywhere
+        RenderTypeGraph both = new RenderTypeGraph();
+        PortModel shared = exposed(both, "Shared", RenderTypeGraphTypes.VEC3, new Vector3f(1f, 2f, 3f));
+        wire(both, addBlock(both, both.getFragmentStageModel(), FragmentEmissionBlock.class).getInputsById().get("color"), shared);
+        wire(both, addBlock(both, both.getVertexStageModel(), VertexModelPositionBlock.class).getInputsById().get("position"), shared);
+        CompiledShaderGraph split = new HostVariableCompiler(both, true, "Shared").compile();
+        assertTrue(helper, "the fragment reads the host", split.fragmentSource().contains("vec3(host_Shared)"));
+        assertTrue(helper, "the vertex reads the field", split.vertexSource().contains("kg_material.kg_Shared"));
+        assertTrue(helper, "the snippet's surface reads the field too",
+                split.injectionSnippet() != null && split.injectionSnippet().body().contains("kg_material.kg_Shared"));
+        helper.succeed();
+    }
+
+    /** An EXPOSED variable read by one variable node: its output. */
+    private static PortModel exposed(RenderTypeGraph graph, String name, TypeHandle type, Object value) {
+        var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(name, type, value, VariableKind.INPUT);
+        variable.setScope(VariableScope.EXPOSED);
+        return graph.graphModel.createVariableNode(variable, new Vector2f(0, 0), null, null).getOutputPort();
     }
 
     /** A host compiler, as Photon's is, emitting its own gl_Position and recording what the seam reported. */
