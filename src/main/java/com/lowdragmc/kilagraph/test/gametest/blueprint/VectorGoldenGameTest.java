@@ -100,9 +100,10 @@ public final class VectorGoldenGameTest {
     }
 
     private static final String RELEASE = "v26_1_0_18";
-    /** The answers are pinned from 26.3's own last release before them: its JOML rounds a slerp differently. */
-    private static final String EVAL_FILE = "vector_eval_v26_3_1_1.nbt";
-    private static final String GRAPH_FILE = "vector_graph_" + RELEASE + ".nbt";
+    /** The answers are v26.3.1.1's and {@link #RELEASE}'s, except a direction from a rotation: Minecraft 26.4 rounds
+     *  its sine table lookups. */
+    private static final String EVAL_FILE = "vector_eval_v26_4.nbt";
+    private static final String GRAPH_FILE = "vector_graph_v26_4.nbt";
     private static final String MC_GRAPH_FILE = "mc_position_graph_" + RELEASE + ".nbt";
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int SETS_PER_VARIANT = 16;

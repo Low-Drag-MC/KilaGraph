@@ -52,7 +52,7 @@ public final class IrisDebugCommand {
                             "[KilaGraph/Iris] loaded=" + IrisCompat.LOADED
                                     + ", shaderpack=" + IrisCompat.isShaderPackInUse()
                                     + ", assignedPipelines=" + IrisCompat.assignedCount()
-                                    + ", injectedDraws=" + IrisSurfaceUniform.injectedDraws()
+                                    + ", injectedDraws=" + IrisCompat.injectedDraws()
                                     + ", forceTint=" + IrisShaderInjector.DEBUG_FORCE_TINT), false);
                     return 1;
                 }))

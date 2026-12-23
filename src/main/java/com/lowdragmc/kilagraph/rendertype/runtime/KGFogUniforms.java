@@ -14,8 +14,8 @@ import org.jetbrains.annotations.Nullable;
  * {@code #include} (a Minecraft include in the fragment stage rejects the whole graph from injection),
  * and the pack's own GLSL owns Minecraft's block names. Declaring the same std140 layout under our own
  * name and binding Minecraft's slice to it works on both the vanilla pipeline (the generic
- * {@link ShaderUniformBlock} bind path) and the injected program ({@code IrisSurfaceUniform} binds
- * material blocks by name at draw). The fog <em>functions</em> ({@code linear_fog_value} etc.) are
+ * {@link ShaderUniformBlock} bind path) and the injected program ({@code IrisPrograms} gives it
+ * the blocks a draw sets, by name). The fog <em>functions</em> ({@code linear_fog_value} etc.) are
  * mirrored as {@code addFunction} helpers in {@code FogGlsl}.</p>
  */
 public final class KGFogUniforms {

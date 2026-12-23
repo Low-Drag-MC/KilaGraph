@@ -2,7 +2,7 @@ package com.lowdragmc.kilagraph.rendertype.format;
 
 /**
  * A registry-friendly, <b>client-safe</b> description of a vertex attribute the RenderType graph can
- * compose into a {@link com.mojang.renderpearl.api.vertex.VertexFormat}. It deliberately holds <em>no</em>
+ * compose into a {@link com.mojang.blaze3d.vertex.VertexFormat}. It deliberately holds <em>no</em>
  * {@code com.mojang.blaze3d} types (those are {@code @OnlyIn(CLIENT)}) so it can be referenced from the
  * shader compiler and graph {@code Settings}, which are exercised on the dedicated GameTest server.
  *

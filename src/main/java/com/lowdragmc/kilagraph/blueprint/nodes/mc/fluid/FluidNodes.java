@@ -6,6 +6,7 @@ import com.lowdragmc.kilagraph.graph.core.InputPort;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -89,7 +90,7 @@ public final class FluidNodes {
             Fluid f = ctx.getInput("in", Fluid.class, Fluids.WATER);
             ctx.setOutput("out", f == null || f == Fluids.EMPTY
                     ? Items.AIR
-                    : f.getBucket());
+                    : BuiltInRegistries.ITEM.getValue(f.getBucket()));
         }
     }
 

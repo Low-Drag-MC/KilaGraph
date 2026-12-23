@@ -5,14 +5,15 @@ import com.lowdragmc.kilagraph.mixin.client.PipelineCacheAccessor;
 import com.lowdragmc.kilagraph.mixin.client.RenderSystemAccessor;
 import com.mojang.blaze3d.pipeline.PipelineCache;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import net.minecraft.util.Util;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,6 +22,9 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Compiles generated pipelines into the pipeline cache of the last shader reload, and closes them one by one.
+ *
+ * <p>A pipeline is compiled per render pass subpass it is drawn in: its attachments' formats are the pass's, not
+ * the pipeline's. Pass layouts compare by what they contain, so equal ones share a compile.</p>
  *
  * <p>Minecraft compiles a pipeline lazily at its first draw, and a failed lazy compile throws mid-frame (after a
  * second, resource-only attempt that can't see generated sources and only logs a misleading error). A generated
@@ -39,11 +43,11 @@ public final class KGPipelines {
     /** What {@link #compileInBackground} has got to. */
     public enum State { COMPILED, COMPILING, FAILED }
 
-    /** Pipelines that failed to compile against the current cache's sources; not retried until a reload. */
-    private static final Set<RenderPipeline> FAILED = Collections.newSetFromMap(new WeakHashMap<>());
+    /** The subpasses a pipeline failed to compile for against the current cache's sources; not retried until a reload. */
+    private static final Map<RenderPipeline, Set<RenderPassLayout.Subpass>> FAILED = new WeakHashMap<>();
     @Nullable private static PipelineCache failedIn;
     /** Pipelines compiling in the background, with the cache they compile against. */
-    private static final Map<RenderPipeline, Background> BACKGROUND = new IdentityHashMap<>();
+    private static final Map<PipelineCache.Key, Background> BACKGROUND = new HashMap<>();
     /** Background compiles nobody waits for anymore (evicted, or for a replaced cache): closed once they finish. */
     private static final List<CompletableFuture<CompiledRenderPipeline.Pending>> ABANDONED = new ArrayList<>();
 
@@ -51,67 +55,80 @@ public final class KGPipelines {
 
     private KGPipelines() {}
 
-    /** Compile {@code pipeline} into the current cache unless it is already there; false if it doesn't compile. */
-    public static boolean ensureCompiled(RenderPipeline pipeline) {
+    /** Compile {@code pipeline} for {@code subpass} into the current cache unless it is already there; false if it
+     *  doesn't compile. */
+    public static boolean ensureCompiled(RenderPipeline pipeline, RenderPassLayout.Subpass subpass) {
         RenderSystem.assertOnRenderThread();
         PipelineCache cache = RenderSystemAccessor.kilagraph$getCurrentPipelineCache();
         if (cache == null) return false; // no shader reload has finished yet: nothing to compile against
-        if (((PipelineCacheAccessor) cache).kilagraph$getCache().containsKey(pipeline)) return true;
-        if (failed(pipeline, cache)) return false;
+        PipelineCache.Key key = new PipelineCache.Key(pipeline, subpass);
+        if (((PipelineCacheAccessor) cache).kilagraph$getCache().containsKey(key)) return true;
+        if (failed(key, cache)) return false;
         // Compiling in the background already: wait for that rather than compile it twice.
-        Background background = background(pipeline, cache);
-        BACKGROUND.remove(pipeline);
-        return finish(pipeline, cache, background != null ? background.compile() : start(pipeline, cache));
+        Background background = background(key, cache);
+        BACKGROUND.remove(key);
+        return finish(key, cache, background != null ? background.compile() : start(key, cache));
     }
 
     /**
-     * Compile {@code pipeline} into the current cache off the render thread, unless it is compiled, compiling or
-     * failed; call again (on later frames) for the outcome — the compile is finished, on the render thread, by the
-     * call that finds it done.
+     * Compile {@code pipeline} for {@code subpass} into the current cache off the render thread, unless it is
+     * compiled, compiling or failed; call again (on later frames) for the outcome — the compile is finished, on the
+     * render thread, by the call that finds it done.
      */
-    public static State compileInBackground(RenderPipeline pipeline) {
+    public static State compileInBackground(RenderPipeline pipeline, RenderPassLayout.Subpass subpass) {
         RenderSystem.assertOnRenderThread();
         PipelineCache cache = RenderSystemAccessor.kilagraph$getCurrentPipelineCache();
         if (cache == null) return State.FAILED;
-        if (((PipelineCacheAccessor) cache).kilagraph$getCache().containsKey(pipeline)) return State.COMPILED;
-        if (failed(pipeline, cache)) return State.FAILED;
-        Background background = background(pipeline, cache);
+        PipelineCache.Key key = new PipelineCache.Key(pipeline, subpass);
+        if (((PipelineCacheAccessor) cache).kilagraph$getCache().containsKey(key)) return State.COMPILED;
+        if (failed(key, cache)) return State.FAILED;
+        Background background = background(key, cache);
         if (background == null) {
-            BACKGROUND.put(pipeline, new Background(cache, start(pipeline, cache)));
+            BACKGROUND.put(key, new Background(cache, start(key, cache)));
             return State.COMPILING;
         }
         if (!background.compile().isDone()) return State.COMPILING;
-        BACKGROUND.remove(pipeline);
-        return finish(pipeline, cache, background.compile()) ? State.COMPILED : State.FAILED;
+        BACKGROUND.remove(key);
+        return finish(key, cache, background.compile()) ? State.COMPILED : State.FAILED;
     }
 
-    /** Whether {@code pipeline} is compiled in the current cache (a shader reload empties it). */
+    /** Whether {@code pipeline} is compiled for any subpass in the current cache (a shader reload empties it). */
     public static boolean isCompiled(RenderPipeline pipeline) {
         PipelineCache cache = RenderSystemAccessor.kilagraph$getCurrentPipelineCache();
-        return cache != null && ((PipelineCacheAccessor) cache).kilagraph$getCache().containsKey(pipeline);
+        return cache != null && ((PipelineCacheAccessor) cache).kilagraph$getCache().keySet().stream()
+                .anyMatch(key -> key.pipeline() == pipeline);
     }
 
-    /** Whether {@code pipeline} failed to compile against the current sources. */
-    public static boolean hasFailed(RenderPipeline pipeline) {
-        return failedIn == RenderSystemAccessor.kilagraph$getCurrentPipelineCache() && FAILED.contains(pipeline);
+    /** Whether {@code pipeline} failed to compile for {@code subpass} against the current sources. */
+    public static boolean hasFailed(RenderPipeline pipeline, RenderPassLayout.Subpass subpass) {
+        return failedIn == RenderSystemAccessor.kilagraph$getCurrentPipelineCache()
+                && FAILED.getOrDefault(pipeline, Set.of()).contains(subpass);
     }
 
     /**
-     * Close {@code pipeline}'s compiled program and drop it from the current cache; no-op when absent. A compile of
-     * it still running in the background is closed once it finishes, and returned — it still reads the sources.
+     * Close {@code pipeline}'s compiled programs, one per subpass it was drawn in, and drop them from the current
+     * cache. Compiles of it still running in the background are closed once they finish, and returned — they still
+     * read the sources.
      */
-    @Nullable
-    public static CompletableFuture<?> evict(RenderPipeline pipeline) {
+    public static List<CompletableFuture<?>> evict(RenderPipeline pipeline) {
         RenderSystem.assertOnRenderThread();
         FAILED.remove(pipeline);
-        Background background = BACKGROUND.remove(pipeline);
-        if (background != null) ABANDONED.add(background.compile());
+        List<CompletableFuture<?>> compiling = new ArrayList<>();
+        BACKGROUND.entrySet().removeIf(entry -> {
+            if (entry.getKey().pipeline() != pipeline) return false;
+            ABANDONED.add(entry.getValue().compile());
+            compiling.add(entry.getValue().compile());
+            return true;
+        });
         PipelineCache cache = RenderSystemAccessor.kilagraph$getCurrentPipelineCache();
         if (cache != null) {
-            CompiledRenderPipeline compiled = ((PipelineCacheAccessor) cache).kilagraph$getCache().remove(pipeline);
-            if (compiled != null) compiled.close();
+            ((PipelineCacheAccessor) cache).kilagraph$getCache().entrySet().removeIf(entry -> {
+                if (entry.getKey().pipeline() != pipeline) return false;
+                entry.getValue().close();
+                return true;
+            });
         }
-        return background == null ? null : background.compile();
+        return compiling;
     }
 
     /** Close the abandoned background compiles that have finished. Render thread, once a frame. */
@@ -128,29 +145,29 @@ public final class KGPipelines {
         });
     }
 
-    /** Whether {@code pipeline} failed against {@code cache}'s sources — forgetting the failures of an older cache:
-     *  a reload may have fixed what broke them (an include from a resource pack). */
-    private static boolean failed(RenderPipeline pipeline, PipelineCache cache) {
+    /** Whether {@code key} failed against {@code cache}'s sources — forgetting the failures of an older cache: a
+     *  reload may have fixed what broke them (an include from a resource pack). */
+    private static boolean failed(PipelineCache.Key key, PipelineCache cache) {
         if (failedIn != cache) {
             FAILED.clear();
             failedIn = cache;
         }
-        return FAILED.contains(pipeline);
+        return FAILED.getOrDefault(key.pipeline(), Set.of()).contains(key.subpass());
     }
 
-    /** {@code pipeline}'s background compile against {@code cache}; one against an older cache is abandoned. */
+    /** {@code key}'s background compile against {@code cache}; one against an older cache is abandoned. */
     @Nullable
-    private static Background background(RenderPipeline pipeline, PipelineCache cache) {
-        Background background = BACKGROUND.get(pipeline);
+    private static Background background(PipelineCache.Key key, PipelineCache cache) {
+        Background background = BACKGROUND.get(key);
         if (background == null || background.cache() == cache) return background;
-        BACKGROUND.remove(pipeline);
+        BACKGROUND.remove(key);
         ABANDONED.add(background.compile());
         return null;
     }
 
-    private static CompletableFuture<CompiledRenderPipeline.Pending> start(RenderPipeline pipeline, PipelineCache cache) {
+    private static CompletableFuture<CompiledRenderPipeline.Pending> start(PipelineCache.Key key, PipelineCache cache) {
         try {
-            return RenderSystem.getDevice().compilePipeline(pipeline,
+            return RenderSystem.getPipelineBuilder().compilePipeline(key.pipeline(), key.subpass(),
                     ((PipelineCacheAccessor) cache).kilagraph$getShaderSource(), Util.backgroundExecutor());
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
@@ -158,21 +175,21 @@ public final class KGPipelines {
     }
 
     /** Wait for {@code compile}, finish it and put it in {@code cache}; false (remembered) if it doesn't compile. */
-    private static boolean finish(RenderPipeline pipeline, PipelineCache cache,
+    private static boolean finish(PipelineCache.Key key, PipelineCache cache,
                                   CompletableFuture<CompiledRenderPipeline.Pending> compile) {
         CompiledRenderPipeline compiled;
         try {
             compiled = compile.join().finishCompile();
         } catch (RuntimeException e) {
             // A backend can throw instead of returning no pipeline; either way this one doesn't compile.
-            Kilagraph.LOGGER.error("[KilaGraph] compiling {} threw", pipeline.getLocation(), e);
+            Kilagraph.LOGGER.error("[KilaGraph] compiling {} threw", key.pipeline().getLocation(), e);
             compiled = null;
         }
         if (compiled == null) {
-            FAILED.add(pipeline);
+            FAILED.computeIfAbsent(key.pipeline(), p -> new HashSet<>()).add(key.subpass());
             return false;
         }
-        cache.insert(pipeline, compiled);
+        cache.insert(key, compiled);
         return true;
     }
 }

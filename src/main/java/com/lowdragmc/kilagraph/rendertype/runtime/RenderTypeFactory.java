@@ -12,7 +12,9 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexFormat;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceRegistry;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
@@ -24,14 +26,14 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.oit.OitPipelineSet;
+import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
@@ -40,9 +42,11 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -50,7 +54,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 
 /**
  * Turns a {@link CompiledShaderGraph} into a usable {@link RenderType}. The expensive products —
@@ -63,11 +66,13 @@ import java.util.function.Consumer;
  * <ul>
  *   <li>the <b>main</b> pipeline, drawn in Minecraft's passes, which have a single colour attachment;</li>
  *   <li>a <b>colour-targets</b> pipeline when the graph writes extra colour targets, for a pass that has them;</li>
- *   <li>an {@link OitPipelineSet} for a blended material Minecraft's order-independent transparency can
- *       express, drawn in the OIT phases when improved transparency is on. A blend those can't express
- *       (multiply, min, invert…) draws in the solid phase instead, with either transparency setting — as
- *       vanilla's own such render types do (see {@link RenderTypeGraphMaterial#drawsInSolidPhase}).</li>
+ *   <li>one per {@link OitStage} for a blended material Minecraft's order-independent transparency can express,
+ *       drawn in the OIT pass when improved transparency is on. A blend it can't express (multiply, min, invert…)
+ *       draws in the solid phase instead, with either transparency setting — as vanilla's own such render types do
+ *       (see {@link RenderTypeGraphMaterial#drawsInSolidPhase}).</li>
  * </ul>
+ * <p>Each is compiled for the pass it draws in (see {@link KGPipelines}): the main one ahead, for a pass of the
+ * graph's colour format with Minecraft's depth ({@link #mainSubpass}), and for any other pass at its first draw there.</p>
  *
  * <p><b>Resource management.</b> Generated pipelines/sources are reference-counted by content hash:
  * {@link #createMaterial} acquires a reference, {@link RenderTypeGraphMaterial#close()} releases it,
@@ -83,18 +88,15 @@ public final class RenderTypeFactory {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** The pipelines generated for one graph (see the class javadoc). */
+    /** The pipelines generated for one graph (see the class javadoc); {@code oit} is empty for a blend
+     *  order-independent transparency can't express. */
     public record GeneratedPipelines(RenderPipeline main, @Nullable RenderPipeline colorTargets,
-                                     @Nullable OitPipelineSet oit) {
+                                     Map<OitStage, RenderPipeline> oit) {
         public List<RenderPipeline> all() {
             List<RenderPipeline> all = new ArrayList<>(5);
             all.add(main);
             if (colorTargets != null) all.add(colorTargets);
-            if (oit != null) {
-                all.add(oit.depthBoundsPipeline());
-                all.add(oit.transmittancePipeline());
-                all.add(oit.accumulatePipeline());
-            }
+            all.addAll(oit.values());
             return all;
         }
     }
@@ -114,12 +116,11 @@ public final class RenderTypeFactory {
     private static final Map<String, CompletableFuture<?>> SOURCES_IN_USE = new HashMap<>();
     /** Graph hashes already warned about a vertex format the Iris integration can't route (warn once each). */
     private static final Set<String> IRIS_UNROUTED_WARNED = ConcurrentHashMap.newKeySet();
-    /** Graphs whose shaderpack variant doesn't compile where their own shader does: not routed through packs. */
-    private static final Set<String> SHADERPACK_VARIANT_FAILED = ConcurrentHashMap.newKeySet();
     /** Numbers each material's render type, so two materials of one graph never prepare to equal
      *  {@code PreparedRenderType} records — equal ones share a draw (and so one material's values). */
     private static final AtomicInteger MATERIAL_SERIAL = new AtomicInteger();
-    private static final String IRIS_ALBEDO_SAMPLER = "Sampler0";
+    /** What a shaderpack's entity program samples besides our textures: albedo, overlay, lightmap. */
+    private static final List<String> SHADERPACK_SAMPLERS = List.of("Sampler0", "Sampler1", "Sampler2");
     private static final Identifier NEUTRAL_WHITE = Identifier.fromNamespaceAndPath(Kilagraph.MODID, "textures/misc/white.png");
 
     private RenderTypeFactory() {}
@@ -145,38 +146,6 @@ public final class RenderTypeFactory {
      */
     @Nullable
     public static RenderTypeGraphMaterial createMaterial(CompiledShaderGraph compiled) {
-        return createMaterial(compiled, true);
-    }
-
-    /**
-     * {@link #createMaterial(CompiledShaderGraph)} for a preview drawn in a scene of its own, which Minecraft's
-     * order-independent transparency never draws: the material is the same, but its OIT pipelines aren't compiled
-     * up front — only should one ever draw.
-     */
-    @Nullable
-    public static RenderTypeGraphMaterial createPreviewMaterial(CompiledShaderGraph compiled) {
-        return createMaterial(compiled, false);
-    }
-
-    /**
-     * Compile {@code compiled}'s main pipeline off the render thread for a {@link #createPreviewMaterial} later,
-     * which then doesn't wait for it; call again (on later frames) until it isn't {@code COMPILING}. A {@code FAILED}
-     * build is reported by that createPreviewMaterial, which returns {@code null}. Drop a build nobody will make a
-     * material of with {@link #abandonBuild}.
-     */
-    public static KGPipelines.State buildInBackground(CompiledShaderGraph compiled) {
-        if (FAILED.contains(compiled.contentHash()) || compiled.hasStageErrors()) return KGPipelines.State.FAILED;
-        return KGPipelines.compileInBackground(getOrBuildPipelines(compiled).main());
-    }
-
-    /** Drop {@link #buildInBackground}'s pipelines and sources unless a material uses them. */
-    public static void abandonBuild(CompiledShaderGraph compiled) {
-        String hash = compiled.contentHash();
-        if (!REFCOUNTS.containsKey(hash) && PIPELINES.containsKey(hash)) evictGenerated(hash);
-    }
-
-    @Nullable
-    private static RenderTypeGraphMaterial createMaterial(CompiledShaderGraph compiled, boolean compileOit) {
         String hash = compiled.contentHash();
         if (FAILED.contains(hash)) return null; // known-bad: don't re-compile / re-spam every frame
         if (compiled.hasStageErrors()) {
@@ -184,17 +153,9 @@ public final class RenderTypeFactory {
             return null; // generated GLSL references stage-unavailable data; don't build it
         }
         GeneratedPipelines pipelines = getOrBuildPipelines(compiled);
-        if (!KGPipelines.ensureCompiled(pipelines.main()) && KGPipelines.hasFailed(pipelines.main())
-                && irisRouted(compiled) && !REFCOUNTS.containsKey(hash)) {
-            // The main pipeline is the shaderpack variant: build the graph's own shader instead, and don't route it.
-            SHADERPACK_VARIANT_FAILED.add(hash);
-            LOGGER.warn("[KilaGraph][Iris] graph {}: its shaderpack variant doesn't compile, so shaderpacks don't draw "
-                    + "it.\n--- FRAGMENT ---\n{}", hash, compiled.shaderpackFragmentSource());
-            evictGenerated(hash);
-            pipelines = getOrBuildPipelines(compiled);
-        }
-        if (!KGPipelines.ensureCompiled(pipelines.main())) {
-            if (KGPipelines.hasFailed(pipelines.main()) && FAILED.add(hash)) {
+        RenderPassLayout.Subpass subpass = mainSubpass(compiled);
+        if (!KGPipelines.ensureCompiled(pipelines.main(), subpass)) {
+            if (KGPipelines.hasFailed(pipelines.main(), subpass) && FAILED.add(hash)) {
                 LOGGER.warn("[KilaGraph] " +
                                 "generated pipeline invalid for hash {}.\n--- VERTEX ---\n{}\n--- FRAGMENT ---\n{}",
                         hash, compiled.vertexSource(), compiled.fragmentSource());
@@ -204,26 +165,30 @@ public final class RenderTypeFactory {
         }
         // The OIT pipelines are compiled now only when they're about to be drawn — otherwise at their first draw,
         // which skips a pipeline that doesn't compile (see PreparedRenderTypeMixin) rather than failing the frame.
-        OitPipelineSet oit = pipelines.oit();
-        if (oit != null && compileOit && Minecraft.getInstance().gameRenderer.useImprovedTransparency()
-                && !compileAll(oit)) {
+        Map<OitStage, RenderPipeline> oit = pipelines.oit();
+        if (Minecraft.getInstance().gameRenderer.useImprovedTransparency() && !compileAll(oit)) {
             LOGGER.warn("[KilaGraph] graph {}: its order-independent transparency pipelines don't compile, "
                     + "so it draws in the solid phase", hash);
-            oit = null;
+            oit = Map.of();
         }
         RenderTypeGraph.Settings.BlendMode blend = compiled.settings().blend();
         boolean translucent = blend != RenderTypeGraph.Settings.BlendMode.OPAQUE;
         // A blend order-independent transparency can't express draws in the solid phase whatever the transparency
         // setting — as vanilla's own do (its glint, banner patterns) — blending over the opaque scene there.
-        boolean solidPhase = translucent && oit == null;
+        boolean solidPhase = translucent && oit.isEmpty();
 
         // A pack's entity program reads Sampler0/1/2 like a vanilla entity type does; unbound, it reads stale textures.
         boolean irisRouted = irisRouted(compiled);
+        boolean hasOverlayCoords = vertexFormat(compiled.settings().vertexFormatElements()).contains("UV1");
         boolean useLightmap = compiled.usesLightmap() || irisRouted;
-        boolean useOverlay = compiled.usesOverlay() || irisRouted;
-        RenderSetup.RenderSetupBuilder setup = RenderSetup.builder(pipelines.main());
-        if (oit != null) setup.setOitPipelines(oit);
-        if (irisRouted) setup.withTexture(IRIS_ALBEDO_SAMPLER, NEUTRAL_WHITE);
+        boolean useOverlay = compiled.usesOverlay() || irisRouted && hasOverlayCoords;
+        RenderPipeline main = pipelines.main();
+        Map<OitStage, RenderPipeline> oitPipelines = oit;
+        RenderSetup.RenderSetupBuilder setup = RenderSetup.builder(stage -> stage == null ? main : oitPipelines.get(stage));
+        if (irisRouted) {
+            setup.withTexture("Sampler0", NEUTRAL_WHITE);
+            if (!useOverlay) setup.withTexture("Sampler1", NEUTRAL_WHITE);
+        }
         // Baked Sampler2D default textures + sampler params (per-instance dynamic textures are applied
         // later via RenderTypeGraphMaterial.setTexture, re-bound each draw by the mixin).
         Map<String, SamplerDefault> samplerDefaults = compiled.samplerDefaults();
@@ -270,31 +235,21 @@ public final class RenderTypeFactory {
         String name = Kilagraph.MODID + ":graph/" + hash + "/" + MATERIAL_SERIAL.incrementAndGet();
         RenderType renderType = RenderType.create(name, setup.createRenderSetup());
         // UBOs only the injection snippet needs (fragment reconstructions — e.g. Fresnel's viewDir pulls
-        // KG_Globals.ScreenSize only under injection): uploaded + Iris-bound by the material, but kept out
-        // of the vanilla render-pass binding (the vanilla pipeline doesn't declare them).
+        // KG_Globals.ScreenSize only under injection), bound only while a shaderpack draws the material.
         List<ShaderUniformBlock> injectionOnly = new ArrayList<>();
-        Map<String, SamplerDefault> injectionOnlyTextures = new LinkedHashMap<>();
         if (compiled.injectionSnippet() != null) {
             for (ShaderUniformBlock block : compiled.injectionSnippet().uniformBlocks()) {
                 boolean inMain = compiled.uniformBlocks().stream()
                         .anyMatch(b -> b.uboName().equals(block.uboName()));
                 if (!inMain) injectionOnly.add(block);
             }
-            // Samplers only the snippet bakes (the kg_NeutralWhite degrade) — same gap as the blocks:
-            // without these the injected program's sampler uniform stays on unit 0 (the pack's atlas).
-            Map<String, SamplerDefault> mainTextures = buildMaterialTextures(compiled);
-            for (Map.Entry<String, SamplerDefault> e : compiled.injectionSnippet().samplerDefaults().entrySet()) {
-                if (!mainTextures.containsKey(e.getKey()) && !isSceneSampler(e.getKey())) {
-                    injectionOnlyTextures.put(e.getKey(), e.getValue());
-                }
-            }
         }
         RenderTypeGraphMaterial material = new RenderTypeGraphMaterial(
                 renderType, compiled.layout(), compiled.uniformBlocks(), injectionOnly, hash,
                 compiled.uniformFields(), compiled.variableSamplers(), buildMaterialTextures(compiled),
-                injectionOnlyTextures, compiled.usesSceneColor(), compiled.usesSceneDepth(), solidPhase);
+                compiled.usesSceneColor(), compiled.usesSceneDepth(), solidPhase);
         material.setInstanceLayout(KGInstanceLayout.of(compiled.instanceAttributes()));
-        material.setColorTargets(compiled.colorTargets(), pipelines.colorTargets());
+        material.setColorTargets(compiled.settings().colorFormat(), compiled.colorTargets(), pipelines.colorTargets());
         // Bake EXPOSED-variable defaults into the material UBO; callers may override later via setUniform.
         for (Map.Entry<String, float[]> e : compiled.uniformDefaults().entrySet()) {
             material.setUniformField(e.getKey(), e.getValue());
@@ -302,25 +257,55 @@ public final class RenderTypeFactory {
         // A shaderpack draws a routed graph with its entity program, running our shading there; a graph whose surface
         // isn't injectable (id 0) still is, with the pack's own albedo.
         if (irisRouted) {
-            material.setIrisSurfaceId(IrisSurfaceRegistry.register(compiled));
-            IrisCompat.assignToEntities(pipelines.main(), translucent, compiled.alphaDiscards());
+            int surface = IrisSurfaceRegistry.register(compiled);
+            material.setIrisSurfaceId(surface);
+            IrisCompat.assignToEntities(pipelines.main(), translucent, compiled.alphaDiscards(), surface);
             // The reload injecting a new surface runs from the client tick (IrisCompat.reloadShadersIfStale):
             // reloading mid-frame crashes the world pipeline.
-        } else if (IrisCompat.canRoute() && compiled.shaderpackFragmentSource() != null
-                && IRIS_UNROUTED_WARNED.add(hash)) {
-            // Unassigned, Iris keeps our own program for it (logging a missing override once).
-            LOGGER.warn("[KilaGraph][Iris] graph {} is not drawn by shaderpacks: their entity program needs the ENTITY "
-                            + "vertex format (Position, Color, UV0, UV1, UV2, Normal) into one RGBA8 target without "
-                            + "instance data (this graph: {}). It keeps its own shader, unlit by the pack.",
-                    hash, compiled.settings().vertexFormatElements());
+        } else if (IrisCompat.ENABLED && IRIS_UNROUTED_WARNED.add(hash)) {
+            LOGGER.warn("[KilaGraph][Iris] graph {} is not drawn in the level while a shaderpack is in use: the pack's "
+                    + "entity program, which would draw it, {}", hash, compiled.instanceAttributes().isEmpty()
+                    ? "needs a vertex format with Position (this graph's: " + compiled.settings().vertexFormatElements() + ")"
+                    : "has no instance data");
         }
         return material;
     }
 
-    private static boolean compileAll(OitPipelineSet oit) {
-        return KGPipelines.ensureCompiled(oit.depthBoundsPipeline())
-                && KGPipelines.ensureCompiled(oit.transmittancePipeline())
-                && KGPipelines.ensureCompiled(oit.accumulatePipeline());
+    /**
+     * Compile what {@link #createMaterial(CompiledShaderGraph)} would, off the render thread, so that it doesn't wait
+     * later; call again (on later frames) until it isn't {@code COMPILING}. A {@code FAILED} build is reported by that
+     * createMaterial, which returns {@code null}. Drop a build nobody will make a material of with
+     * {@link #abandonBuild}.
+     */
+    public static KGPipelines.State buildInBackground(CompiledShaderGraph compiled) {
+        if (FAILED.contains(compiled.contentHash()) || compiled.hasStageErrors()) return KGPipelines.State.FAILED;
+        GeneratedPipelines pipelines = getOrBuildPipelines(compiled);
+        KGPipelines.State main = KGPipelines.compileInBackground(pipelines.main(), mainSubpass(compiled));
+        boolean oitCompiling = false;
+        if (Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {
+            for (Map.Entry<OitStage, RenderPipeline> e : pipelines.oit().entrySet()) {
+                oitCompiling |= KGPipelines.compileInBackground(e.getValue(), e.getKey().subpass())
+                        == KGPipelines.State.COMPILING;
+            }
+        }
+        // An OIT pipeline that fails doesn't fail the build: the material draws without them.
+        return main == KGPipelines.State.COMPILED && oitCompiling ? KGPipelines.State.COMPILING : main;
+    }
+
+    /** Drop {@link #buildInBackground}'s pipelines and sources unless a material uses them. */
+    public static void abandonBuild(CompiledShaderGraph compiled) {
+        String hash = compiled.contentHash();
+        if (!REFCOUNTS.containsKey(hash) && PIPELINES.containsKey(hash)) evictGenerated(hash);
+    }
+
+    private static boolean compileAll(Map<OitStage, RenderPipeline> oit) {
+        return oit.entrySet().stream().allMatch(e -> KGPipelines.ensureCompiled(e.getValue(), e.getKey().subpass()));
+    }
+
+    /** The pass a graph's main pipeline is compiled ahead for: into its colour format, over Minecraft's depth. */
+    public static RenderPassLayout.Subpass mainSubpass(CompiledShaderGraph compiled) {
+        return KGPassLayouts.of(GpuFormat.valueOf(compiled.settings().colorFormat().gpuFormat), GpuFormat.D32_FLOAT)
+                .subpass(0);
     }
 
     /** Release a material's reference to its generated pipelines; evict when the last one drops. */
@@ -340,10 +325,8 @@ public final class RenderTypeFactory {
         GeneratedPipelines pipelines = PIPELINES.remove(contentHash);
         List<CompletableFuture<?>> compiling = new ArrayList<>();
         if (pipelines != null) {
-            for (RenderPipeline pipeline : pipelines.all()) {
-                CompletableFuture<?> compile = KGPipelines.evict(pipeline);
-                if (compile != null) compiling.add(compile);
-            }
+            for (RenderPipeline pipeline : pipelines.all()) compiling.addAll(KGPipelines.evict(pipeline));
+            IrisCompat.forget(pipelines.main());
         }
         if (compiling.isEmpty()) {
             unregisterSources(contentHash);
@@ -365,7 +348,6 @@ public final class RenderTypeFactory {
 
     private static void unregisterSources(String contentHash) {
         DynamicShaderSourceRegistry.unregister(DynamicShaderSourceRegistry.shaderId(contentHash));
-        DynamicShaderSourceRegistry.unregister(DynamicShaderSourceRegistry.shaderpackShaderId(contentHash));
     }
 
     /** The cached pipelines for this compiled graph, building + registering its GLSL on first use. */
@@ -392,64 +374,38 @@ public final class RenderTypeFactory {
         RenderPipeline.Snippet snippet = base.buildSnippet();
 
         Optional<BlendFunction> blend = blendFunction(settings.blend());
-        ColorTargetState mainTarget = colorTarget(blend, settings.colorFormat());
+        // The same for every target: a pipeline has one blend function.
+        ColorTargetState target = new ColorTargetState(blend, ColorTargetState.WRITE_ALL);
         RenderPipeline.Builder mainBuilder = RenderPipeline.builder(snippet)
                 .withLocation(Identifier.fromNamespaceAndPath(Kilagraph.MODID, "pipeline/" + hash))
-                .withColorTargetState(mainTarget)
+                .withColorTargetState(target)
                 .withDepthStencilState(depthState(settings));
-        if (irisRouted(compiled)) withShaderpackBindings(mainBuilder, compiled);
+        if (irisRouted(compiled)) {
+            // Iris leaves a sampler the pipeline doesn't declare out of its program's.
+            for (String sampler : SHADERPACK_SAMPLERS) {
+                if (compiled.layout().samplers().contains(sampler)) continue;
+                mainBuilder.withBindGroupLayout(bindGroupLayout(sampler, UniformType.COMBINED_IMAGE_SAMPLER));
+            }
+        }
         RenderPipeline main = mainBuilder.build();
         RenderPipeline colorTargets = null;
         if (!compiled.colorTargets().isEmpty()) {
             RenderPipeline.Builder b = RenderPipeline.builder(snippet)
                     .withLocation(Identifier.fromNamespaceAndPath(Kilagraph.MODID, "pipeline/" + hash + "_color_targets"))
                     .withShaderDefine(ShaderGraphCompiler.COLOR_TARGETS_DEFINE)
-                    .withColorTargetState(mainTarget)
+                    .withColorTargetState(target)
                     .withDepthStencilState(depthState(settings));
-            for (ColorTarget target : compiled.colorTargets()) {
-                b.withColorTargetState(target.location(), colorTarget(blend, target.format()));
-            }
+            for (ColorTarget extra : compiled.colorTargets()) b.withColorTargetState(extra.location(), target);
             colorTargets = b.build();
         }
         return new GeneratedPipelines(main, colorTargets, oitPipelines(settings, snippet, hash));
     }
 
     /** Whether a shaderpack draws {@code compiled}'s geometry with its own entity program
-     *  ({@link IrisCompat#assignToEntities}). */
+     *  ({@link IrisCompat#assignToEntities}), which has no per-instance data. */
     private static boolean irisRouted(CompiledShaderGraph compiled) {
-        return IrisCompat.canRoute() && drawableByShaderpack(compiled)
-                && !SHADERPACK_VARIANT_FAILED.contains(compiled.contentHash());
-    }
-
-    /** Whether the graph draws what a shaderpack's entity program does: the entity vertex format into one RGBA8
-     *  target, with no per-instance data. */
-    private static boolean drawableByShaderpack(CompiledShaderGraph compiled) {
-        return compiled.shaderpackFragmentSource() != null
-                && compiled.settings().colorFormat() == RenderTypeGraph.Settings.ColorFormat.RGBA8
-                && compiled.instanceAttributes().isEmpty()
-                && compiled.colorTargets().isEmpty()
+        return IrisCompat.ENABLED && compiled.instanceAttributes().isEmpty()
                 && IrisCompat.supportsVertexFormat(vertexFormat(compiled.settings().vertexFormatElements()));
-    }
-
-    /**
-     * The main pipeline of an {@link #irisRouted} graph also binds what vanilla's entity pipeline binds: a shaderpack's
-     * entity program drawn in its place reads those, and a render pass binds only what the pipeline's shader reads —
-     * so it runs the graph's shaderpack variant, which reads them too ({@code shaderpackFragmentSource}).
-     */
-    private static void withShaderpackBindings(RenderPipeline.Builder builder, CompiledShaderGraph compiled) {
-        Identifier shaderId = DynamicShaderSourceRegistry.shaderpackShaderId(compiled.contentHash());
-        DynamicShaderSourceRegistry.register(shaderId, compiled.vertexSource(),
-                Objects.requireNonNull(compiled.shaderpackFragmentSource()));
-        builder.withVertexShader(shaderId).withFragmentShader(shaderId);
-        for (String block : ShaderGraphCompiler.shaderpackBlocks()) {
-            if (compiled.builtinUniforms().contains(block)) continue;
-            builder.withBindGroupLayout(BindGroupLayout.builder().withUniform(block, UniformType.UNIFORM_BUFFER).build());
-        }
-        for (String sampler : ShaderGraphCompiler.SHADERPACK_SAMPLERS) {
-            if (compiled.layout().samplers().contains(sampler)) continue;
-            builder.withBindGroupLayout(BindGroupLayout.builder()
-                    .withUniform(sampler, UniformType.COMBINED_IMAGE_SAMPLER).build());
-        }
     }
 
     /** How a blend mode is drawn in the OIT phases; {@code null}: it can't be (it depends on what's behind). */
@@ -467,32 +423,33 @@ public final class RenderTypeFactory {
         };
     }
 
-    @Nullable
-    private static OitPipelineSet oitPipelines(RenderTypeGraph.Settings settings, RenderPipeline.Snippet snippet, String hash) {
+    private static Map<OitStage, RenderPipeline> oitPipelines(RenderTypeGraph.Settings settings,
+                                                              RenderPipeline.Snippet snippet, String hash) {
         OitBlend oit = oitBlend(settings.blend());
-        if (oit == null) return null;
-        RenderPipeline.Builder builder = RenderPipeline.builder(snippet);
-        if (oit.additive()) builder.withShaderDefine("OIT_ADDITIVE");
-        if (oit.define() != null) builder.withShaderDefine(oit.define());
-        OitPipelineSet.Builder set = OitPipelineSet.builder(Identifier.fromNamespaceAndPath(Kilagraph.MODID, hash), builder);
-        // The phases test depth like the material does, and none of them writes it.
-        if (settings.depthTest() == RenderTypeGraph.Settings.DepthTest.ALWAYS
-                || settings.depthTest() == RenderTypeGraph.Settings.DepthTest.NONE) {
-            set.withoutDepthTest();
-        } else {
-            DepthStencilState depth = depthState(settings, false);
-            Consumer<RenderPipeline.Builder> modifier = b -> b.withDepthStencilState(depth);
-            set.withDepthBoundsModifier(modifier).withTransmittanceModifier(modifier).withAccumulateModifier(modifier);
+        if (oit == null) return Map.of();
+        Map<OitStage, RenderPipeline> pipelines = new EnumMap<>(OitStage.class);
+        for (OitStage stage : OitStage.values()) {
+            RenderPipeline.Builder builder = RenderPipeline.builder(snippet, switch (stage) {
+                        case DEPTH_BOUNDS -> RenderPipelines.OIT_DEPTH_BOUNDS_SNIPPET;
+                        case TRANSMITTANCE -> RenderPipelines.OIT_TRANSMITTANCE_SNIPPET;
+                        case ACCUMULATE -> RenderPipelines.OIT_ACCUMULATE_SNIPPET;
+                    })
+                    .withLocation(Identifier.fromNamespaceAndPath(Kilagraph.MODID,
+                            "pipeline/" + hash + "_oit_" + stage.name().toLowerCase(Locale.ROOT)))
+                    // Every stage tests depth like the material does, and none of them writes it.
+                    .withDepthStencilState(depthState(settings, false));
+            if (oit.additive()) builder.withShaderDefine("OIT_ADDITIVE");
+            if (oit.define() != null) builder.withShaderDefine(oit.define());
+            pipelines.put(stage, builder.build());
         }
-        return set.build();
+        return pipelines;
     }
 
     /**
      * The bind group layouts of a pipeline running {@code compiled}'s GLSL: one per uniform it declares (the
      * Minecraft blocks its includes declare, {@code KG_Material}, the KilaGraph-managed blocks, the samplers).
      * One layout each, so one Minecraft also adds (the OIT phases' {@code Globals}/{@code Projection}) is the
-     * same layout rather than a duplicate name. A pipeline must declare nothing more: the render pass requires
-     * every declared uniform to be bound at draw.
+     * same layout rather than a duplicate name.
      */
     public static List<BindGroupLayout> bindGroupLayouts(CompiledShaderGraph compiled) {
         Map<String, UniformType> uniforms = new LinkedHashMap<>();
@@ -501,8 +458,12 @@ public final class RenderTypeFactory {
         for (ShaderUniformBlock block : compiled.uniformBlocks()) uniforms.put(block.uboName(), UniformType.UNIFORM_BUFFER);
         for (String sampler : compiled.layout().samplers()) uniforms.put(sampler, UniformType.COMBINED_IMAGE_SAMPLER);
         List<BindGroupLayout> layouts = new ArrayList<>(uniforms.size());
-        uniforms.forEach((name, type) -> layouts.add(BindGroupLayout.builder().withUniform(name, type).build()));
+        uniforms.forEach((name, type) -> layouts.add(bindGroupLayout(name, type)));
         return layouts;
+    }
+
+    private static BindGroupLayout bindGroupLayout(String name, UniformType type) {
+        return BindGroupLayout.builder().withUniform(name, type).build();
     }
 
     /**
@@ -550,11 +511,6 @@ public final class RenderTypeFactory {
             case LINES -> PrimitiveTopology.LINES;
             case LINE_STRIP -> PrimitiveTopology.DEBUG_LINE_STRIP;
         };
-    }
-
-    private static ColorTargetState colorTarget(Optional<BlendFunction> function,
-                                                RenderTypeGraph.Settings.ColorFormat format) {
-        return new ColorTargetState(function, GpuFormat.valueOf(format.gpuFormat), ColorTargetState.WRITE_ALL);
     }
 
     private static Optional<BlendFunction> blendFunction(RenderTypeGraph.Settings.BlendMode blend) {

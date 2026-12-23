@@ -80,10 +80,10 @@ public final class ShaderGoldenGameTest {
     }
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** Every Minecraft version generates its own GLSL, so each branch has a fixture of its own release (this one
-     *  with v26.2.0.18 merged in). */
-    private static final String RELEASE = "v26_3_1_1";
-    private static final String FILE = "shader_glsl_" + RELEASE + ".nbt";
+    private static final String RELEASE = "v26.3.1.1";
+    /** Every Minecraft version generates its own GLSL: {@link #RELEASE}'s, calling sampleTransmittance as 26.4
+     *  declares it. */
+    private static final String FILE = "shader_glsl_v26_4.nbt";
     /** Past this many option combinations a node is varied one option at a time instead. */
     private static final int MAX_COMBOS = 128;
     private static final String FRAGMENT = "fsh";

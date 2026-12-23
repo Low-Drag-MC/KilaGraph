@@ -132,7 +132,7 @@ class IrisShaderInjectorTest {
         assertTrue(out.contains("vec4 kg_encodeSpecular(float"), "specular encoder emitted");
         assertTrue(out.contains("return kg_encodeNormal(s.normalTS, s.ao, s.height);"), "normals helper encodes the struct");
         assertTrue(out.contains("return kg_encodeSpecular(s.smoothness, s.metallic, s.porosity, s.sss, s.emission);"), "specular helper encodes the struct");
-        assertTrue(out.contains("return vec4(s.albedo, s.alpha);"), "albedo helper returns albedo+alpha");
+        assertTrue(out.contains("return vec4(max(s.albedo, vec3(0.0)), s.alpha);"), "albedo helper returns albedo+alpha");
     }
 
     @Test

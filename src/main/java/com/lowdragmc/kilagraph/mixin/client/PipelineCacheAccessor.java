@@ -2,8 +2,7 @@ package com.lowdragmc.kilagraph.mixin.client;
 
 import com.mojang.blaze3d.pipeline.PipelineCache;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.blaze3d.pipeline.ShaderSource;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
@@ -13,7 +12,7 @@ import java.util.Map;
 @Mixin(PipelineCache.class)
 public interface PipelineCacheAccessor {
     @Accessor("cache")
-    Map<RenderPipeline, CompiledRenderPipeline> kilagraph$getCache();
+    Map<PipelineCache.Key, CompiledRenderPipeline> kilagraph$getCache();
 
     @Accessor("shaderSource")
     ShaderSource kilagraph$getShaderSource();

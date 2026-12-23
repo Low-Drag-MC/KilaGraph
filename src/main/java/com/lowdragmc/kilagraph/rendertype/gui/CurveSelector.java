@@ -16,7 +16,6 @@ import com.lowdragmc.lowdraglib2.gui.util.TreeBuilder;
 import com.lowdragmc.lowdraglib2.math.curve.ExplicitCubicBezierCurve2;
 import dev.vfyjxf.taffy.style.FlexDirection;
 import dev.vfyjxf.taffy.style.TaffyPosition;
-import net.minecraft.util.Mth;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Vector2f;
 import org.joml.Vector2fc;
@@ -285,8 +284,8 @@ public class CurveSelector extends UIElement {
         var y = event.y - graphView.getContentY();
         var width = graphView.getContentWidth();
         var height = graphView.getContentHeight();
-        var percentX = clamp ? Mth.clamp(x / width, 0f, 1f) : x / width;
-        var percentY = clamp ? Mth.clamp(y / height, 0f, 1f) : y / height;
+        var percentX = clamp ? Math.clamp(x / width, 0f, 1f) : x / width;
+        var percentY = clamp ? Math.clamp(y / height, 0f, 1f) : y / height;
         event.currentElement.layout(layout -> {
             layout.leftPercent(percentX * 100);
             layout.topPercent(percentY * 100);

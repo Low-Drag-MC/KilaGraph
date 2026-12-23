@@ -2,14 +2,16 @@ package com.lowdragmc.kilagraph.rendertype.runtime;
 
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.ColorTarget;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
@@ -21,7 +23,7 @@ import com.lowdragmc.lowdraglib2.math.HDRColor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureHandle;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
@@ -64,9 +66,8 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     /** KilaGraph-managed UBOs this material's graph uses — uploaded each draw (HEAD) + bound in the pass. */
     private final java.util.List<ShaderUniformBlock> uniformBlocks;
     /** UBOs only the Iris-injection snippet references (fragment reconstructions pull blocks the vanilla
-     *  path never needs, e.g. Fresnel's viewDir needs KG_Globals.ScreenSize only under injection). Uploaded
-     *  alongside {@link #uniformBlocks} and bound onto the injected program — but NOT bound on the vanilla
-     *  render pass (the vanilla pipeline doesn't declare them). */
+     *  path never needs, e.g. Fresnel's viewDir needs KG_Globals.ScreenSize only under injection): uploaded and
+     *  bound like {@link #uniformBlocks}, but only while a shaderpack draws the material. */
     private final java.util.List<ShaderUniformBlock> injectionOnlyBlocks;
     private final String contentHash;
     /** Variable display name -> KG_Material field (name + type), for set-by-name uniform updates. */
@@ -75,14 +76,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     private final Map<String, String> variableSamplers;
     /** Sampler uniform name -> bound texture + params. (Re)bound each draw so setTexture is dynamic. */
     private final Map<String, SamplerDefault> textures;
-    /** Samplers only the Iris-injection snippet bakes (e.g. the {@code kg_NeutralWhite} degrade) — resolved
-     *  alongside {@link #textures} and offered to the Iris binder, but never bound on the vanilla pass. */
-    private final Map<String, SamplerDefault> injectionOnlyTextures;
     /** Sampler uniform name -> resolved view+sampler (external views applied), replaced — never changed — by
      *  {@link #prepareUniforms} (pre-pass), so a draw's {@link Bindings} can hold on to it. */
     private Map<String, ResolvedSampler> resolvedTextures = Map.of();
-    /** Resolved injection-only samplers (see {@link #injectionOnlyTextures}), replaced like {@link #resolvedTextures}. */
-    private Map<String, ResolvedSampler> resolvedInjectionTextures = Map.of();
     /** Sampler uniform name -> externally-supplied raw view+sampler (e.g. another mod's live {@code GpuTexture}),
      *  bound in preference to the Identifier/TextureManager binding. Lets a host feed a texture that has no
      *  registered {@link Identifier} (like SlideShow's decoded slide) straight into a graph sampler. */
@@ -90,9 +86,8 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     /** Whether the graph samples the captured scene colour/depth — bound from {@link SceneCaptureManager}. */
     private final boolean usesSceneColor;
     private final boolean usesSceneDepth;
-    /** Non-zero discriminator written to the shaderpack program's injected {@code kg_surface_id} uniform while
-     *  this material draws (see {@code IrisShaderInjector}). 0 = no Iris injection. Set by the factory when the graph
-     *  is routed through shaderpacks and its surface registered. */
+    /** The surface this material's draws run inside a shaderpack's program (see {@code IrisShaderInjector}); 0 = none.
+     *  Set by the factory when the graph is routed through shaderpacks and its surface registered. */
     private int irisSurfaceId = 0;
     /** Blended, but in a way order-independent transparency can't express (see {@link #drawsInSolidPhase}). */
     private final boolean drawsInSolidPhase;
@@ -106,7 +101,6 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
                                    Map<String, MaterialUniformLayout.Field> uniformFields,
                                    Map<String, String> variableSamplers,
                                    Map<String, SamplerDefault> textures,
-                                   Map<String, SamplerDefault> injectionOnlyTextures,
                                    boolean usesSceneColor, boolean usesSceneDepth,
                                    boolean drawsInSolidPhase) {
         this.renderType = renderType;
@@ -117,7 +111,6 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         this.uniformFields = new HashMap<>(uniformFields);
         this.variableSamplers = new HashMap<>(variableSamplers);
         this.textures = new HashMap<>(textures);
-        this.injectionOnlyTextures = new HashMap<>(injectionOnlyTextures);
         this.usesSceneColor = usesSceneColor;
         this.usesSceneDepth = usesSceneDepth;
         this.drawsInSolidPhase = drawsInSolidPhase;
@@ -192,27 +185,18 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         @Nullable private final GpuBufferSlice material;
         /** Per {@link #uniformBlocks} entry; {@code null}: the block's current slice, bound at the draw. */
         private final GpuBufferSlice[] blocks;
-        /** The same per {@link #injectionOnlyBlocks} entry, for a shaderpack program (see {@link #bindIrisBlocks}). */
+        /** The same per {@link #injectionOnlyBlocks} entry, for a shaderpack program. */
         private final GpuBufferSlice[] injectionBlocks;
         private final Map<String, ResolvedSampler> textures;
-        private final Map<String, ResolvedSampler> injectionTextures;
         @Nullable private final GpuBufferSlice defaultInstance;
 
         private Bindings(@Nullable GpuBufferSlice material, GpuBufferSlice[] blocks, GpuBufferSlice[] injectionBlocks,
-                         Map<String, ResolvedSampler> textures, Map<String, ResolvedSampler> injectionTextures,
-                         @Nullable GpuBufferSlice defaultInstance) {
+                         Map<String, ResolvedSampler> textures, @Nullable GpuBufferSlice defaultInstance) {
             this.material = material;
             this.blocks = blocks;
             this.injectionBlocks = injectionBlocks;
             this.textures = textures;
-            this.injectionTextures = injectionTextures;
             this.defaultInstance = defaultInstance;
-        }
-
-        /** The {@code KG_Material} values the draw was prepared with; null when the material has no uniform fields. */
-        @Nullable
-        public GpuBufferSlice material() {
-            return material;
         }
     }
 
@@ -229,7 +213,7 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
             injectionBlocks = drawnByShaderpack() ? captureAll(injectionOnlyBlocks)
                     : new GpuBufferSlice[injectionOnlyBlocks.size()];
         }
-        return new Bindings(uniforms.capture(), blocks, injectionBlocks, resolvedTextures, resolvedInjectionTextures,
+        return new Bindings(uniforms.capture(), blocks, injectionBlocks, resolvedTextures,
                 defaultInstance == null ? null : defaultInstance.capture());
     }
 
@@ -268,6 +252,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
      * them whatever is set or prepared afterwards. {@code instances} is required when the graph reads Instance Data,
      * and must hold {@code count} values. Returns {@code null} when there is nothing to draw ({@code count} &le; 0);
      * a draw whose pipeline doesn't compile is skipped (logged).
+     *
+     * <p>While a shaderpack draws the level, Iris skips every pipeline the pack has no program for — which is every
+     * graph that reads Instance Data. Draw one after the level instead ({@code RenderLevelStageEvent.AfterLevel}).</p>
      */
     @Nullable
     public InstancedDraw prepareInstanced(KGMesh mesh, @Nullable KGInstanceBuffer instances, int count, Matrix4fc pose) {
@@ -304,9 +291,13 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         prepared.kilagraph$setInstances(instanceSlice, count);
         PreparedRenderType withTargets = null;
         if (colorTargetsPipeline != null) {
-            if (KGPipelines.ensureCompiled(colorTargetsPipeline)) {
-                withTargets = new PreparedRenderType(main.name(), colorTargetsPipeline, null,
-                        main.dynamicTransforms(), main.scissorState(), main.textures());
+            // For the pass its draw is most likely to open; one into another compiles it for that at the draw.
+            RenderPassLayout.Subpass subpass = colorTargetLayout(GpuFormat.valueOf(colorFormat.gpuFormat),
+                    GpuFormat.D32_FLOAT, boundColorTargets(null)).subpass(0);
+            if (KGPipelines.ensureCompiled(colorTargetsPipeline, subpass)) {
+                RenderPipeline pipeline = colorTargetsPipeline;
+                withTargets = new PreparedRenderType(main.name(), stage -> stage == null ? pipeline : null,
+                        main.dynamicTransforms(), main.textures());
                 var tagged = (KGPreparedRenderType) (Object) withTargets;
                 tagged.kilagraph$setMaterial(this);
                 tagged.kilagraph$setBindings(Objects.requireNonNull(prepared.kilagraph$bindings()));
@@ -331,8 +322,7 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
 
     /**
      * Draw {@code count} instances of {@code mesh} into {@code color} (+ {@code depth}) now, in a pass of its own
-     * that also holds the bound colour targets when the graph has some. {@code color} must have the graph's colour
-     * format. Render thread, outside a render pass.
+     * that also holds the bound colour targets when the graph has some. Render thread, outside a render pass.
      */
     public void drawInstanced(KGMesh mesh, @Nullable KGInstanceBuffer instances, int count, Matrix4fc pose,
                               GpuTextureView color, @Nullable GpuTextureView depth) {
@@ -345,7 +335,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
                 draw.executeWithColorTargets(pass);
             }
         } else {
-            try (RenderPass pass = encoder.createRenderPass(() -> "KilaGraph instanced " + contentHash,
+            RenderPassLayout layout = KGPassLayouts.of(color.texture().getFormat(),
+                    depth == null ? null : depth.texture().getFormat());
+            try (RenderPass pass = encoder.createRenderPass(() -> "KilaGraph instanced " + contentHash, layout,
                     color, Optional.empty(), depth, OptionalDouble.empty())) {
                 draw.execute(pass);
             }
@@ -371,13 +363,13 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
 
         /** Draw into {@code pass}, whose single colour attachment is the main target. */
         public void execute(RenderPass pass) {
-            main.drawFromBuffer(mesh.executeInfo(), pass);
+            IrisCompat.withPlainVertexFormats(() -> main.drawFromBuffer(mesh.executeInfo(), pass));
         }
 
         /** Draw into a pass from {@link RenderTypeGraphMaterial#colorTargetPass}, writing the colour targets too. */
         public void executeWithColorTargets(RenderPass pass) {
             if (withColorTargets == null) throw new IllegalStateException("the draw has no colour-target pipeline");
-            withColorTargets.drawFromBuffer(mesh.executeInfo(), pass);
+            IrisCompat.withPlainVertexFormats(() -> withColorTargets.drawFromBuffer(mesh.executeInfo(), pass));
         }
     }
 
@@ -390,6 +382,7 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
 
     // ---- extra colour targets (MRT) -----------------------------------------------------------
 
+    private RenderTypeGraph.Settings.ColorFormat colorFormat = RenderTypeGraph.Settings.ColorFormat.RGBA8;
     private List<ColorTarget> colorTargets = List.of();
     /** The pipeline writing the colour targets too; {@code null} when the graph writes none. */
     @Nullable private RenderPipeline colorTargetsPipeline;
@@ -397,7 +390,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     private final @Nullable GpuTextureView[] colorTargetViews = new GpuTextureView[ColorTarget.MAX_LOCATION + 1];
     private boolean colorTargetSizeWarned;
 
-    void setColorTargets(List<ColorTarget> targets, @Nullable RenderPipeline pipeline) {
+    void setColorTargets(RenderTypeGraph.Settings.ColorFormat main, List<ColorTarget> targets,
+                         @Nullable RenderPipeline pipeline) {
+        this.colorFormat = main;
         this.colorTargets = List.copyOf(targets);
         this.colorTargetsPipeline = pipeline;
     }
@@ -430,34 +425,58 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         colorTargetViews[location] = view;
     }
 
-    /** The render pass for a draw into {@code color}: the bound colour targets, unused attachments elsewhere. */
+    /** The render pass for a draw into {@code color}: the bound colour targets, and no attachment for the others. */
     public RenderPassDescriptor colorTargetPass(Supplier<String> label, GpuTextureView color, Optional<Vector4fc> clearColor,
                                                 @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
-        int width = color.getWidth(0), height = color.getHeight(0);
-        RenderPassDescriptor.Builder pass = RenderPassDescriptor.builder(label).withColorAttachment(color, clearColor);
-        int count = colorTargets.isEmpty() ? 1 : colorTargets.getLast().location() + 1;
-        for (int location = 1; location < count; location++) {
+        List<@Nullable GpuTextureView> targets = boundColorTargets(color);
+        RenderPassDescriptor.Builder pass = RenderPassDescriptor.builder(label, colorTargetLayout(
+                color.texture().getFormat(), depth == null ? null : depth.texture().getFormat(), targets));
+        if (clearColor.isPresent()) pass.withAttachment(color, clearColor.get());
+        else pass.withAttachment(color);
+        for (GpuTextureView target : targets) {
+            if (target != null) pass.withAttachment(target);
+        }
+        if (depth != null) {
+            if (clearDepth.isPresent()) pass.withAttachment(depth, (float) clearDepth.getAsDouble());
+            else pass.withAttachment(depth);
+        }
+        return pass.build();
+    }
+
+    /** The views bound to locations 1 and up, null where a draw into {@code color} has none; {@code color} null: those
+     *  a draw into a target of their size has. */
+    private List<@Nullable GpuTextureView> boundColorTargets(@Nullable GpuTextureView color) {
+        int count = colorTargets.isEmpty() ? 0 : colorTargets.getLast().location();
+        List<@Nullable GpuTextureView> targets = new ArrayList<>(count);
+        for (int location = 1; location <= count; location++) {
             GpuTextureView view = colorTargetViews[location];
-            if (view != null && (view.isClosed() || view.getWidth(0) != width || view.getHeight(0) != height)) {
+            if (view != null && (view.isClosed() || color != null
+                    && (view.getWidth(0) != color.getWidth(0) || view.getHeight(0) != color.getHeight(0)))) {
                 if (!colorTargetSizeWarned) {
                     colorTargetSizeWarned = true;
-                    Kilagraph.LOGGER.warn("[KilaGraph] colour target {} of {} is closed or not {}x{}; skipped",
-                            location, contentHash, width, height);
+                    Kilagraph.LOGGER.warn("[KilaGraph] colour target {} of {} is closed or not the main target's size; "
+                            + "skipped", location, contentHash);
                 }
                 view = null;
             }
-            if (view != null) pass.withColorAttachment(view);
-            else pass.withUnusedColorAttachment();
+            targets.add(view);
         }
-        if (depth != null) pass.withDepthAttachment(depth, clearDepth);
-        return pass.withRenderArea(new RenderPass.RenderArea(0, 0, width, height)).build();
+        return targets;
+    }
+
+    private static RenderPassLayout colorTargetLayout(GpuFormat color, @Nullable GpuFormat depth,
+                                                      List<@Nullable GpuTextureView> targets) {
+        List<@Nullable GpuFormat> colors = new ArrayList<>(targets.size() + 1);
+        colors.add(color);
+        for (GpuTextureView target : targets) colors.add(target == null ? null : target.texture().getFormat());
+        return KGPassLayouts.of(colors, depth);
     }
 
     public String contentHash() {
         return contentHash;
     }
 
-    /** The {@code kg_surface_id} written to the active shaderpack program while this material draws; 0 = none. */
+    /** The surface this material's draws run inside a shaderpack's program; 0 = none. */
     public int irisSurfaceId() {
         return irisSurfaceId;
     }
@@ -466,55 +485,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         this.irisSurfaceId = id;
     }
 
-    /** Whether the graph samples the captured scene colour ({@code KG_SceneColor}) — under a shaderpack the
-     *  injected program's sampler is bound from {@code SceneCaptureManager} by {@code IrisSurfaceUniform}. */
-    public boolean usesSceneColor() {
-        return usesSceneColor;
-    }
-
     /** Whether a shaderpack program draws this material now, the only reader of its injection-only parts. */
     private boolean drawnByShaderpack() {
         return irisSurfaceId != 0 && IrisCompat.isShaderPackInUse();
-    }
-
-    /** Receives each KilaGraph-managed UBO ({@code KG_Globals}/{@code KG_Transforms}/...) a draw binds onto an Iris
-     *  shaderpack program. */
-    public interface IrisBlockBinder {
-        void bind(String blockName, GpuBufferSlice slice);
-    }
-
-    /** Feed each KilaGraph-managed UBO a draw with {@code bindings} binds to {@code binder} — the vanilla list plus
-     *  the injection-only reconstruction blocks, each with the slice the draw was prepared with (or, for a block that
-     *  isn't captured per draw, its current one). */
-    public void bindIrisBlocks(Bindings bindings, IrisBlockBinder binder) {
-        bindIrisBlocks(uniformBlocks, bindings.blocks, binder);
-        bindIrisBlocks(injectionOnlyBlocks, bindings.injectionBlocks, binder);
-    }
-
-    private static void bindIrisBlocks(List<ShaderUniformBlock> blocks, GpuBufferSlice[] captured, IrisBlockBinder binder) {
-        for (int i = 0; i < blocks.size(); i++) {
-            GpuBufferSlice slice = captured[i] != null ? captured[i] : blocks.get(i).slice();
-            if (slice != null) binder.bind(blocks.get(i).uboName(), slice);
-        }
-    }
-
-    /** Receives each of this material's dynamic samplers (uniform name + resolved view/params) for binding
-     *  onto an Iris shaderpack program at draw. */
-    public interface IrisSamplerBinder {
-        void bind(String samplerName, GpuTextureView view, GpuSampler sampler);
-    }
-
-    /** Feed each dynamic sampler a draw with {@code bindings} binds (with any external-view override applied) to
-     *  {@code binder}, so {@code IrisSurfaceUniform} can bind them onto the shaderpack program. Excludes
-     *  overlay/lightmap/scene (not in the dynamic map); includes the injection-only samplers (e.g.
-     *  {@code kg_NeutralWhite}). */
-    public void bindIrisSamplers(Bindings bindings, IrisSamplerBinder binder) {
-        for (Map.Entry<String, ResolvedSampler> e : bindings.textures.entrySet()) {
-            binder.bind(e.getKey(), e.getValue().view(), e.getValue().sampler());
-        }
-        for (Map.Entry<String, ResolvedSampler> e : bindings.injectionTextures.entrySet()) {
-            binder.bind(e.getKey(), e.getValue().view(), e.getValue().sampler());
-        }
     }
 
     /**
@@ -530,13 +503,6 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         }
         textures.clear();
         textures.putAll(RenderTypeFactory.buildMaterialTextures(compiled));
-        // Keep the injection-only samplers in step too (same lifecycle as textures).
-        injectionOnlyTextures.clear();
-        if (compiled.injectionSnippet() != null) {
-            for (Map.Entry<String, SamplerDefault> e : compiled.injectionSnippet().samplerDefaults().entrySet()) {
-                if (!textures.containsKey(e.getKey())) injectionOnlyTextures.put(e.getKey(), e.getValue());
-            }
-        }
     }
 
     // ---- uniform value setters ---------------------------------------------------------------
@@ -710,43 +676,34 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
                     continue;
                 }
                 SamplerDefault def = e.getValue();
-                AbstractTexture tex = textureManager.getTexture(def.texture());
-                resolved.put(e.getKey(), new ResolvedSampler(tex.getTextureView(), RenderTypeFactory.gpuSampler(def)));
+                TextureHandle tex = textureManager.getTexture(def.texture());
+                resolved.put(e.getKey(), new ResolvedSampler(tex.textureView(), RenderTypeFactory.gpuSampler(def)));
             }
             resolvedTextures = resolved;
-        }
-        if (drawnByShaderpack() && !injectionOnlyTextures.isEmpty()) {
-            var textureManager = Minecraft.getInstance().getTextureManager();
-            Map<String, ResolvedSampler> resolved = new HashMap<>(injectionOnlyTextures.size());
-            for (Map.Entry<String, SamplerDefault> e : injectionOnlyTextures.entrySet()) {
-                SamplerDefault def = e.getValue();
-                AbstractTexture tex = textureManager.getTexture(def.texture());
-                resolved.put(e.getKey(), new ResolvedSampler(tex.getTextureView(), RenderTypeFactory.gpuSampler(def)));
-            }
-            resolvedInjectionTextures = resolved;
         }
     }
 
     /** Bind the material's current values in {@code renderPass} — for a renderer drawing in a pass of its own, after
      *  {@link #prepareUniforms}. (An instanced graph's instances are the renderer's to bind.) */
     public void bindCustomUniforms(RenderPass renderPass) {
-        bind(renderPass, uniforms.slice(), null, resolvedTextures);
+        bind(renderPass, uniforms.slice(), null, null, resolvedTextures);
     }
 
     /** Called from the draw mixin inside the pass: bind what the draw was prepared with, and its instances
      *  ({@code null}: the default instance). */
     public void bindCustomUniforms(RenderPass renderPass, Bindings bindings, @Nullable GpuBufferSlice instances) {
-        bind(renderPass, bindings.material, bindings.blocks, bindings.textures);
+        bind(renderPass, bindings.material, bindings.blocks, bindings.injectionBlocks, bindings.textures);
         if (instanceLayout != null) renderPass.setVertexBuffer(1, instances != null ? instances : bindings.defaultInstance);
     }
 
     private void bind(RenderPass renderPass, @Nullable GpuBufferSlice material, @Nullable GpuBufferSlice[] blocks,
-                      Map<String, ResolvedSampler> textures) {
+                      @Nullable GpuBufferSlice[] injectionBlocks, Map<String, ResolvedSampler> textures) {
         if (material != null) renderPass.setUniform(MaterialUniformLayout.UBO_NAME, material);
-        for (int i = 0; i < uniformBlocks.size(); i++) {
-            ShaderUniformBlock block = uniformBlocks.get(i);
-            GpuBufferSlice slice = blocks != null && blocks[i] != null ? blocks[i] : block.slice();
-            if (slice != null) renderPass.setUniform(block.uboName(), slice);
+        bind(renderPass, uniformBlocks, blocks);
+        if (drawnByShaderpack()) {
+            // The pack's program holds other graphs' values too: ours are under their own name there.
+            if (material != null) renderPass.setUniform(IrisSurfaceRegistry.materialBlockName(irisSurfaceId), material);
+            bind(renderPass, injectionOnlyBlocks, injectionBlocks);
         }
         // Dynamic samplers: the textures resolved before the pass, so setTexture takes effect without rebuilding
         // the RenderType. Binding is a pure pass command (no GPU upload).
@@ -766,12 +723,19 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         }
     }
 
-    /** The MC missing-texture view, a safe placeholder for a scene sampler before the first capture.
-     *  Public so {@code IrisSurfaceUniform} binds the same placeholder on injected shaderpack programs. */
-    public static GpuTextureView missingView() {
+    /** Each of {@code blocks} with the slice {@code captured} for it, or else its current one. */
+    private static void bind(RenderPass renderPass, List<ShaderUniformBlock> blocks, @Nullable GpuBufferSlice[] captured) {
+        for (int i = 0; i < blocks.size(); i++) {
+            GpuBufferSlice slice = captured != null && captured[i] != null ? captured[i] : blocks.get(i).slice();
+            if (slice != null) renderPass.setUniform(blocks.get(i).uboName(), slice);
+        }
+    }
+
+    /** The MC missing-texture view, a safe placeholder for a scene sampler before the first capture. */
+    private static GpuTextureView missingView() {
         return Minecraft.getInstance().getTextureManager()
                 .getTexture(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation())
-                .getTextureView();
+                .textureView();
     }
 
     @Override

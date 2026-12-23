@@ -4,12 +4,15 @@ import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.rendertype.runtime.SceneCaptureManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
-import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.renderer.LevelTargetBundle;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import org.jetbrains.annotations.Nullable;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -33,6 +36,10 @@ import java.util.OptionalDouble;
  */
 @Mixin(LevelRenderer.class)
 public class LevelRendererMixin {
+
+    @Shadow
+    @Final
+    private LevelTargetBundle targets;
 
     @Unique
     private static boolean kilagraph$captureFailed;
@@ -59,17 +66,18 @@ public class LevelRendererMixin {
         kilagraph$capture(); // doesn't throw: the translucent draws still need their pass
         var main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "Main (after scene capture)", main.getColorTextureView(), Optional.empty(),
-                main.getDepthTextureView(), OptionalDouble.empty());
+                () -> "Main (after scene capture)", RenderPassLayouts.COLOR_DEPTH, main.getColorTextureView(),
+                Optional.empty(), main.getDepthTextureView(), OptionalDouble.empty());
+        // What the pass it continues had bound.
         RenderSystem.bindDefaultUniforms(pass);
+        pass.setUniform("WaterMaskSampler", targets.waterMask.get().getColorTextureView(),
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
         kilagraph$translucentPass = pass;
         return pass;
     }
 
     @Inject(method = "executeClassicTransparency", at = @At("RETURN"))
-    private void kilagraph$closeTranslucentPass(ChunkSectionsToRender chunkSectionsToRender,
-                                                FeatureRenderDispatcher.PreparedFrame featureFrame, RenderPass renderPass,
-                                                CallbackInfo ci) {
+    private void kilagraph$closeTranslucentPass(CallbackInfo ci) {
         if (kilagraph$translucentPass != null) {
             kilagraph$translucentPass.close();
             kilagraph$translucentPass = null;
@@ -77,8 +85,7 @@ public class LevelRendererMixin {
     }
 
     @Inject(method = "executeOit", at = @At("HEAD"))
-    private void kilagraph$captureBeforeOit(ChunkSectionsToRender chunkSectionsToRender,
-                                            FeatureRenderDispatcher.PreparedFrame featureFrame, CallbackInfo ci) {
+    private void kilagraph$captureBeforeOit(CallbackInfo ci) {
         kilagraph$capture();
     }
 }

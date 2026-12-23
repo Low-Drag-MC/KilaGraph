@@ -693,6 +693,7 @@ public final class ShaderCompilerGameTest {
     /** Color Target blocks write one output array up to the highest target; the format is in the pipeline key, not the GLSL. */
     public static void colorTargetsDeclareOutputs(GameTestHelper helper) {
         RenderTypeGraph graph = new RenderTypeGraph();
+        CompiledShaderGraph without = compile(graph);
         NodeModel third = addBlock(graph, graph.getFragmentStageModel(), FragmentColorTargetBlock.class);
         setOption(third, FragmentColorTargetBlock.OPTION_TARGET, "3");
         addBlock(graph, graph.getFragmentStageModel(), FragmentColorTargetBlock.class);
@@ -711,8 +712,9 @@ public final class ShaderCompilerGameTest {
         CompiledShaderGraph rgba16f = compile(graph);
         assertEq(helper, "the format is not in the GLSL", fsh, rgba16f.fragmentSource());
         assertFalse(helper, "but is in the pipeline key", rgba8.contentHash().equals(rgba16f.contentHash()));
-        assertTrue(helper, "not injectable under Iris", rgba8.injectionSnippet() == null);
-        String plain = compile(new RenderTypeGraph()).fragmentSource();
+        assertTrue(helper, "injectable under Iris", without.injectionSnippet() != null);
+        assertEq(helper, "a pack's program runs the surface without them", without.injectionSnippet(), rgba8.injectionSnippet());
+        String plain = without.fragmentSource();
         assertTrue(helper, "no targets: plain fragColor", plain.contains("\nlayout(location = 0) out vec4 fragColor;")
                 && !plain.contains(ShaderGraphCompiler.MRT_OUTPUTS));
         helper.succeed();

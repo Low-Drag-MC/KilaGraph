@@ -34,7 +34,6 @@ import com.lowdragmc.lowdraglib2.uitest.ScenarioOptions;
 import com.lowdragmc.lowdraglib2.uitest.TestContext;
 import com.lowdragmc.lowdraglib2.uitest.UIScenario;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -328,11 +327,11 @@ public class RenderTypeNodeSweepScenario implements UIScenario {
             }
             try {
                 var generated = RenderTypeFactory.getOrBuildPipelines(compiled);
-                for (RenderPipeline pipeline : generated.all()) {
-                    if (!KGPipelines.ensureCompiled(pipeline)) {
+                generated.oit().forEach((stage, pipeline) -> {
+                    if (!KGPipelines.ensureCompiled(pipeline, stage.subpass())) {
                         fail(node, label, "the backend rejected " + pipeline.getLocation(), compiled);
                     }
-                }
+                });
                 oitVariants++;
             } finally {
                 material.close();

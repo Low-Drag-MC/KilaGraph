@@ -1,36 +1,33 @@
 package com.lowdragmc.kilagraph.mixin.iris;
 
-import com.lowdragmc.lowdraglib2.Platform;
 import com.mojang.logging.LogUtils;
 import net.neoforged.fml.loading.LoadingModList;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Gates the {@code kilagraph.iris.mixins.json} config so its Iris-targeting mixins are only applied when
  * Iris (or its Forge fork Oculus) is actually present. Without this guard, Mixin would error trying to
  * transform a class that isn't on the classpath. References no Iris type itself.
  *
- * <p>The config is {@code required:false} / {@code defaultRequire:0}: if a future Iris/MC version renames a
+ * <p>The config is {@code required:false} / {@code defaultRequire:0}: if a future Iris version renames a
  * target class or injection point, the mixin silently doesn't land instead of hard-crashing startup. The
- * runtime detects that and degrades loudly — {@link #wasApplied} feeds the handshake in
- * {@code IrisCompat.warnOnceIfSeamsMissing}, and a reload that never reaches the injector trips the
- * behavioural {@code seamDead} latch (covers the require=0 injection-point-miss case, where the class
- * transform still "applies" with zero injections).</p>
+ * runtime detects that and degrades loudly — see {@link #providesBlocks} and {@code IrisCompat}'s {@code seamDead}.</p>
  */
 public class IrisMixinPlugin implements IMixinConfigPlugin {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** Simple names of our mixins whose class transform completed ({@code postApply} fired). Static because
-     *  the mixin service instantiates the plugin, not us. */
-    private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
+    /** Static because the mixin service instantiates the plugin, not us. */
+    private static volatile boolean providesBlocks;
 
     private boolean irisLoaded;
 
@@ -52,7 +49,7 @@ public class IrisMixinPlugin implements IMixinConfigPlugin {
             // mod list not ready — fall through to the classpath probe
         }
         try {
-            Class.forName("net.irisshaders.iris.pipeline.programs.ShaderCreator", false,
+            Class.forName("net.irisshaders.iris.api.v0.IrisApi", false,
                     IrisMixinPlugin.class.getClassLoader());
             return true;
         } catch (Throwable t) {
@@ -65,18 +62,14 @@ public class IrisMixinPlugin implements IMixinConfigPlugin {
         // Kill-switch: read the property directly (this runs at mixin-bootstrap; must not load IrisCompat,
         // which reads the same property for the runtime paths).
         if (!irisLoaded || Boolean.getBoolean("kilagraph.iris.disabled")) return false;
-        // MixinFrontendRenderPassValidation only works around dev-only Iris crashes (draw validation) — skip it
-        // outside dev. NB: mixinClassName is OUR mixin (the 2nd arg); targetClassName is the class being transformed.
-        boolean apply = !mixinClassName.endsWith("MixinFrontendRenderPassValidation") || Platform.isDevEnv();
-        LOGGER.debug("[KilaGraph][Iris] shouldApplyMixin {} -> {} (apply={})", mixinClassName, targetClassName, apply);
-        return apply;
+        LOGGER.debug("[KilaGraph][Iris] shouldApplyMixin {} -> {}", mixinClassName, targetClassName);
+        return true;
     }
 
-    /** Whether the mixin with this simple class name (e.g. {@code "MixinShaderCreator"}) applied to its
-     *  target. NB: with {@code defaultRequire:0} an applied transform can still have matched zero injection
-     *  points — that failure mode is caught behaviourally instead (see the class javadoc). */
-    public static boolean wasApplied(String simpleName) {
-        return APPLIED.contains(simpleName);
+    /** Whether a shaderpack program's draws are given the uniform blocks our surfaces declare: Iris fails one that
+     *  lacks any, so nothing may be injected otherwise. */
+    public static boolean providesBlocks() {
+        return providesBlocks;
     }
 
     @Override public String getRefMapperConfig() { return null; }
@@ -86,6 +79,13 @@ public class IrisMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-        APPLIED.add(mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1));
+        if (!mixinClassName.endsWith("MixinExtendedShader")) return;
+        // An injection point that isn't found leaves the handler uncalled.
+        for (MethodNode method : targetClass.methods) {
+            if (!method.name.equals("apply")) continue;
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn instanceof MethodInsnNode call && call.name.contains("kilagraph$provideBlocks")) providesBlocks = true;
+            }
+        }
     }
 }

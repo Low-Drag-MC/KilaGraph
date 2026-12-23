@@ -13,8 +13,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Rewrites a shaderpack's final GLSL (the {@code source} string Iris hands to GL compilation via
- * {@code ShaderCreator.createShader}) so that KilaGraph materials can run their own surface logic
+ * Rewrites a shaderpack program's GLSL — as Iris holds it once its pack transforms are done, before it adapts it to
+ * the backend ({@code ExtendedShader}) — so that KilaGraph materials can run their own surface logic
  * <em>inside the shaderpack's own gbuffers program</em> — the only way to keep custom shading while a
  * shaderpack owns the gbuffer/lighting passes (see the project plan).
  *
@@ -22,8 +22,7 @@ import java.util.regex.Pattern;
  * {@code IrisCompat} assigns our pipelines to ({@link IrisCompat#drawsWith}); the pack's other programs (terrain,
  * sky, text, ...) compile untouched. Iris compiles <b>one shared program per {@code ShaderKey}</b> (all
  * entities of a key share one), so the injected code must be <b>conditional</b>: it is gated on a
- * {@code uniform int kg_surface_id} that the runtime sets (per draw, via GL) to a non-zero id only while
- * drawing our geometry, and resets to 0 afterwards. When {@code kg_surface_id == 0} the original
+ * {@code uniform int kg_surface_id}, non-zero only for the draws of our geometry. When it is 0 the original
  * shaderpack behaviour is preserved bit-for-bit, so vanilla blocks/entities are never affected.</p>
  *
  * <p>It hijacks the gbuffers base-colour sampler. OptiFine/Iris packs name it inconsistently —
@@ -36,8 +35,7 @@ import java.util.regex.Pattern;
  * program carries <em>every</em> live KilaGraph surface ({@link IrisSurfaceRegistry}) as a
  * {@code kg_surface_<id>(uv)} function plus a dispatch {@code kg_surface(int id, vec2 uv)} switching on the
  * per-draw {@code kg_surface_id}. Each surface's compiled {@code KG_Material}/sampler/managed-UBO
- * declarations are emitted (deduped across surfaces); the runtime binds the active material's data onto the
- * program at draw (see {@link IrisSurfaceUniform}).</p>
+ * declarations are emitted (deduped across surfaces); a draw binds its material's (see {@link IrisPrograms}).</p>
  *
  * <p>Pure string transform (no Iris/Minecraft classes) so it is unit-testable — the surface set is passed in
  * by {@link #injectFragment(String, java.util.List)}; the mixin entry pulls the live
@@ -138,24 +136,17 @@ public final class IrisShaderInjector {
 
     /**
      * Mixin entry point: inject into {@code source} and log (once per program {@code name}) whether the
-     * injection landed — ground truth that our {@code ShaderCreator} mixin is actually rewriting the
+     * injection landed — ground truth that {@code MixinExtendedShader} is actually rewriting the
      * shaderpack's programs. {@code name} is the Iris program name (e.g. {@code entities_solid});
-     * {@code typeName} is the Iris {@code ShaderType} enum name ({@code VERTEX}/{@code FRAGMENT}/...) — a
+     * {@code typeName} is the Iris {@code PatchShaderType} enum name ({@code VERTEX}/{@code FRAGMENT}/...) — a
      * String so this class stays free of Iris types (unit-testable, soft-dep). Fragment sources get the
      * surface-shading injection, vertex sources the displacement read-hijack (see {@link #injectVertex});
-     * every other stage (GEOMETRY/COMPUTE/TESSELATION_*) passes through untouched.
+     * every other stage (GEOMETRY/COMPUTE/TESS_*) passes through untouched.
      */
     public static String inject(String name, String typeName, String source) {
         if (!IrisCompat.ENABLED) return source; // kill-switch (defense in depth if the mixin still applied)
-        IrisCompat.seamAlive(); // the ShaderCreator seam demonstrably works — clear any dead-seam latch
-        try {
-            // Iris is rebuilding its programs; GL may reuse the deleted programs' integer ids, so every
-            // program-id-keyed cache is now unsafe (see IrisCompat.pollPipelineChange for the full story).
-            IrisSurfaceUniform.invalidateCaches();
-        } catch (Throwable ignored) {
-            // cache invalidation must never break the pack compile
-        }
-        if (!IrisCompat.drawsWith(name)) return source; // none of our geometry is drawn with this program
+        IrisCompat.seamAlive(); // the injection seam demonstrably works — clear any dead-seam latch
+        if (!IrisCompat.drawsWith(name) || !IrisCompat.canInject()) return source;
         return switch (typeName) {
             case "FRAGMENT" -> injectGuarded(name, source, fitting(name, typeName, source,
                     IrisSurfaceRegistry.snapshot(), true));
@@ -166,7 +157,7 @@ public final class IrisShaderInjector {
         };
     }
 
-    /** {@link #fit} within this GL's limits for the stage, saying so when a surface in use doesn't fit. */
+    /** {@link #fit} within the device's limits for the stage, saying so when a surface in use doesn't fit. */
     private static List<IrisSurfaceRegistry.Surface> fitting(String name, String typeName, String source,
                                                              List<IrisSurfaceRegistry.Surface> surfaces, boolean fragment) {
         List<IrisSurfaceRegistry.Surface> fitting = fit(source, surfaces, IrisGlslValidator.limits(fragment), fragment);
@@ -187,7 +178,7 @@ public final class IrisShaderInjector {
         static final Limits NONE = new Limits(Integer.MAX_VALUE, Integer.MAX_VALUE);
     }
 
-    private static final Pattern BLOCK_DECL = Pattern.compile("\\buniform\\s+\\w+\\s*\\{");
+    private static final Pattern BLOCK_DECL = Pattern.compile("\\buniform\\s+(\\w+)\\s*\\{");
     private static final Pattern SAMPLER_DECL = Pattern.compile(
             "\\buniform\\s+(?:(?:lowp|mediump|highp)\\s+)?[iu]?sampler\\w*\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?");
 
@@ -221,6 +212,26 @@ public final class IrisShaderInjector {
             fitting.add(s);
         }
         return fitting;
+    }
+
+    /** The samplers {@code surfaces} declare. */
+    static Set<String> samplerNames(List<IrisSurfaceRegistry.Surface> surfaces) {
+        return declared(SAMPLER_DECL, surfaces);
+    }
+
+    /** The uniform blocks {@code surfaces} declare. */
+    static Set<String> blockNames(List<IrisSurfaceRegistry.Surface> surfaces) {
+        return declared(BLOCK_DECL, surfaces);
+    }
+
+    private static Set<String> declared(Pattern pattern, List<IrisSurfaceRegistry.Surface> surfaces) {
+        Set<String> names = new LinkedHashSet<>();
+        for (IrisSurfaceRegistry.Surface surface : surfaces) {
+            for (String unit : surface.declarationUnits()) {
+                for (Matcher m = pattern.matcher(unit); m.find(); ) names.add(m.group(1));
+            }
+        }
+        return names;
     }
 
     private static int count(Pattern pattern, String glsl) {
@@ -257,20 +268,20 @@ public final class IrisShaderInjector {
             lastInjectedGeneration = IrisSurfaceRegistry.generation();
             String out = injectFragment(source, surfaces);
             if (out != source) {
-                // Whole-source GL self-check: if the injected result doesn't compile, hand Iris the original —
+                // Whole-source self-check: if the injected result doesn't compile, hand Iris the original —
                 // the pack can never be broken by us.
                 String err = null;
                 boolean validated = false;
                 try {
-                    err = IrisGlslValidator.compileFragmentError(out);
+                    err = IrisGlslValidator.injectionError(out, source, true);
                     validated = true;
                 } catch (Throwable ignored) {
-                    // no LWJGL/GL in this environment (unit tests) — validation unavailable, accept
+                    // no LWJGL in this environment (unit tests) — validation unavailable, accept
                 }
                 if (validated && err != null) {
                     if (GUARD_LOGGED.add(name)) {
-                        LOGGER.error("[KilaGraph][Iris] injected source for '{}' fails GL compilation — leaving "
-                                + "the shaderpack source untouched. Driver log:\n{}", name, err);
+                        LOGGER.error("[KilaGraph][Iris] injected source for '{}' doesn't compile — leaving "
+                                + "the shaderpack source untouched. Log:\n{}", name, err);
                     }
                     return source;
                 }
@@ -297,7 +308,7 @@ public final class IrisShaderInjector {
         }
     }
 
-    /** {@link #injectGuarded}'s vertex twin: any throw or a failed whole-source <b>vertex</b>-stage GL
+    /** {@link #injectGuarded}'s vertex twin: any throw or a failed whole-source <b>vertex</b>-stage
      *  self-check returns the untouched source — the pack can never be broken; KilaGraph geometry then
      *  renders undisplaced in this program (fragment shading is a separate source and survives). */
     static String injectVertexGuarded(String name, String source, List<IrisSurfaceRegistry.Surface> surfaces) {
@@ -307,15 +318,15 @@ public final class IrisShaderInjector {
                 String err = null;
                 boolean validated = false;
                 try {
-                    err = IrisGlslValidator.compileVertexError(out);
+                    err = IrisGlslValidator.injectionError(out, source, false);
                     validated = true;
                 } catch (Throwable ignored) {
-                    // no LWJGL/GL in this environment (unit tests) — validation unavailable, accept
+                    // no LWJGL in this environment (unit tests) — validation unavailable, accept
                 }
                 if (validated && err != null) {
                     if (GUARD_LOGGED.add(name + "#vsh")) {
-                        LOGGER.error("[KilaGraph][Iris] injected vertex source for '{}' fails GL compilation — "
-                                + "leaving the shaderpack source untouched. Driver log:\n{}", name, err);
+                        LOGGER.error("[KilaGraph][Iris] injected vertex source for '{}' doesn't compile — "
+                                + "leaving the shaderpack source untouched. Log:\n{}", name, err);
                     }
                     return source;
                 }
@@ -553,7 +564,8 @@ public final class IrisShaderInjector {
         String encoded = switch (kind) {
             case "normals" -> "kg_encodeNormal(s.normalTS, s.ao, s.height)";
             case "specular" -> "kg_encodeSpecular(s.smoothness, s.metallic, s.porosity, s.sss, s.emission)";
-            default -> "vec4(s.albedo, s.alpha)";
+            // A pack takes powers of its albedo, which no texture makes negative.
+            default -> "vec4(max(s.albedo, vec3(0.0)), s.alpha)";
         };
         // Fill the per-program normal global (from the pack's own varying or a constant) right before the
         // surface runs, so kg_recon_normal() has a value. Only when some surface reads geometry.

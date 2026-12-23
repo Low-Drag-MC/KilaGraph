@@ -48,8 +48,11 @@ import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.quad;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.rgba;
 
 /**
- * Positions drawn 20 million blocks out, where a float holds a world coordinate to 2 blocks: Tiled World Position and
+ * Positions drawn 16 million blocks out, where a float holds a world coordinate to a block: Tiled World Position and
  * the camera-relative space, in both stages and through a turned camera, against the same arithmetic in doubles.
+ *
+ * <p>Not further: past 2^24 a moving entity can crash the game ({@code BlockGetter#addCollisionsAlongTravel} clamps to
+ * a range whose lower end it rounds to a float).</p>
  */
 @LDLRegisterClient(name = "kg_rt_far_position", group = "kilagraph", registry = UIScenario.REGISTRY,
         environment = RegistrationEnvironment.DEV_ONLY)
@@ -60,8 +63,8 @@ public class FarPositionPixelScenario implements UIScenario {
     private static final String CANVAS = "canvas";
     /** The quad reaches this many blocks from the centre of the view, {@link #AWAY} blocks in front of the camera. */
     private static final float REACH = 4, AWAY = 2;
-    private static final Vec3 EAST = new Vec3(20_000_008.25, -60, 20_000_007.5);
-    private static final Vec3 WEST = new Vec3(-20_000_009.25, -60, -28_999_990.625);
+    private static final Vec3 EAST = new Vec3(16_000_008.25, -60, 16_000_007.5);
+    private static final Vec3 WEST = new Vec3(-16_000_009.25, -60, -16_776_966.625);
 
     @Override
     public void configure(ScenarioOptions options) {
@@ -95,10 +98,10 @@ public class FarPositionPixelScenario implements UIScenario {
         setOption(world, GeometrySpaces.OPTION, GeometrySpaces.WORLD);
         PortModel local = minus(b, world.getOutputsById().get("out"), blockOf(camera));
         wire(b.graph(), b.color(), scaled(b, local, 1 / 16f));
-        ctx.check("it is off by more than half a block somewhere", worst(ctx, b, null, p -> {
+        ctx.check("it is off by more than a quarter of a block somewhere", worst(ctx, b, null, p -> {
             Vec3 world64 = camera.add(p);
             return world64.subtract(new Vec3(blockOf(camera))).scale(1 / 16.0);
-        }) > 0.5f / 16);
+        }) > 0.25f / 16);
     }
 
     private static void tiled(TestContext ctx) {

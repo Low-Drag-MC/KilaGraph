@@ -1,5 +1,6 @@
 package com.lowdragmc.kilagraph.rendertype.runtime;
 
+import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -8,7 +9,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.StagedVertexBuffer;
 import org.jetbrains.annotations.Nullable;
 
@@ -41,6 +42,13 @@ public final class KGMesh implements AutoCloseable {
     @Nullable
     public static KGMesh build(VertexFormat format, PrimitiveTopology topology, Consumer<VertexConsumer> geometry) {
         RenderSystem.assertOnRenderThread();
+        var built = new KGMesh[1];
+        IrisCompat.withPlainVertexFormats(() -> built[0] = buildPlain(format, topology, geometry));
+        return built[0];
+    }
+
+    @Nullable
+    private static KGMesh buildPlain(VertexFormat format, PrimitiveTopology topology, Consumer<VertexConsumer> geometry) {
         try (var bytes = new ByteBufferBuilder(format.getVertexSize() * 64)) {
             var builder = new BufferBuilder(bytes, topology, format);
             geometry.accept(builder);

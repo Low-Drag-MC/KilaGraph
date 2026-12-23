@@ -11,6 +11,7 @@
     "client.SubmitNodeCollectionMixin",
     "client.LevelRendererMixin",
     "client.PipelineCacheAccessor",
+    "client.SubpassBuilderAccessor",
     "client.RenderSystemAccessor"
   ],
   "mixins": [],

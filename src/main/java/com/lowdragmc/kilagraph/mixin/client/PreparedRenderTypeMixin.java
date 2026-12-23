@@ -1,14 +1,12 @@
 package com.lowdragmc.kilagraph.mixin.client;
 
 import com.lowdragmc.kilagraph.Kilagraph;
-import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
-import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceUniform;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGPipelines;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGPreparedRenderType;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.StagedVertexBuffer;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
@@ -80,8 +78,9 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
     private void kilagraph$skipWithoutOit(StagedVertexBuffer.ExecuteInfo info, OitStage stage, RenderPass renderPass,
                                           CallbackInfo ci) {
         var material = kilagraph$material;
-        if (material == null || ((PreparedRenderType) (Object) this).oitPipelineSet() != null) return;
-        if (kilagraph$REPORTED.add(((PreparedRenderType) (Object) this).pipeline())) {
+        var pipelines = ((PreparedRenderType) (Object) this).pipelineProvider();
+        if (material == null || pipelines.apply(stage) != null) return;
+        if (kilagraph$REPORTED.add(pipelines.apply(null))) {
             Kilagraph.LOGGER.warn("[KilaGraph] {} was submitted to an order-independent transparency phase, which its "
                     + "blend can't draw in; skipped", material.contentHash());
         }
@@ -89,18 +88,14 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
     }
 
     /** Skip a draw whose pipeline doesn't compile — Minecraft would fail the frame. The main pipeline compiled when
-     *  the material was built; an OIT phase's compiles at its first draw, a pipeline after a shader reload at its
-     *  next. Also skips the draws of a closed material (its buffers are gone, its pipelines may be), and an Iris
-     *  shadow pass we have no mapping for (it would corrupt the shadow map). */
+     *  the material was built; an OIT stage's compiles at its first draw, as does any for a pass of other formats, and
+     *  a pipeline after a shader reload at its next. Also skips the draws of a closed material: its buffers are gone,
+     *  its pipelines may be. */
     @Inject(method = "draw", at = @At("HEAD"), cancellable = true)
     private void kilagraph$skipBroken(StagedVertexBuffer.ExecuteInfo info, RenderPass renderPass, RenderPipeline pipeline,
                                       CallbackInfo ci) {
         var material = kilagraph$material;
         if (material == null) return;
-        if (IrisCompat.shouldSkipShadowDraw()) {
-            ci.cancel();
-            return;
-        }
         if (material.isClosed() || kilagraph$bindings == null) { // (no bindings: it closed before the prepare)
             if (kilagraph$REPORTED_CLOSED.add(material)) {
                 Kilagraph.LOGGER.warn("[KilaGraph] a render type of a closed material ({}) was drawn; skipped",
@@ -109,7 +104,7 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
             ci.cancel();
             return;
         }
-        if (!KGPipelines.ensureCompiled(pipeline)) {
+        if (!KGPipelines.ensureCompiled(pipeline, renderPass.activeSubpass())) {
             if (kilagraph$REPORTED.add(pipeline)) {
                 Kilagraph.LOGGER.warn("[KilaGraph] pipeline {} of {} doesn't compile; its draws are skipped",
                         pipeline.getLocation(), material.contentHash());
@@ -128,11 +123,6 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
         var bindings = kilagraph$bindings;
         if (material == null || bindings == null) return;
         material.bindCustomUniforms(renderPass, bindings, kilagraph$instances);
-        // Iris: the pack's program is bound later, in setupDraw, where IrisSurfaceUniform writes our surface id and
-        // binds what this draw was prepared with. id 0 = passthrough: left unflagged, it shows the pack's own albedo.
-        if (material.irisSurfaceId() != 0 && IrisCompat.isShaderPackInUse()) {
-            IrisSurfaceUniform.setCurrent(material, bindings);
-        }
     }
 
     /** firstInstance stays 0, so gl_InstanceIndex is the instance's index on both backends. */
@@ -142,18 +132,5 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
             index = 1)
     private int kilagraph$instanceCount(int instanceCount) {
         return kilagraph$material != null ? kilagraph$instanceCount : instanceCount;
-    }
-
-    /** Clear the discriminator after our draw so the next, unrelated draw sharing this program is not
-     *  flagged as ours (the program is still bound here, so the reset reaches it). */
-    @Inject(
-            method = "draw",
-            at = @At(value = "INVOKE", target = "Lcom/mojang/renderpearl/api/commands/RenderPass;drawIndexed(IIIII)V", shift = At.Shift.AFTER))
-    private void kilagraph$resetSurfaceId(StagedVertexBuffer.ExecuteInfo info, RenderPass renderPass,
-                                          RenderPipeline pipeline, CallbackInfo ci) {
-        var material = kilagraph$material;
-        if (material != null && material.irisSurfaceId() != 0 && IrisCompat.isShaderPackInUse()) {
-            IrisSurfaceUniform.clearBoundProgram();
-        }
     }
 }

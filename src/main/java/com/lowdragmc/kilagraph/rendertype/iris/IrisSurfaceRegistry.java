@@ -19,14 +19,14 @@ import java.util.Set;
 /**
  * Tracks the live set of KilaGraph fragment surfaces that must be injected into an Iris shaderpack's shared
  * gbuffers program, each addressed by a non-zero {@code kg_surface_id}. Because Iris compiles <b>one program
- * per {@code ShaderKey}</b>, every KilaGraph material drawn with that key shares the same GL program, so the
+ * per {@code ShaderKey}</b>, every KilaGraph material drawn with that key shares the same program, so the
  * program must contain <em>every</em> material's {@code kg_surface_N(uv)} function and dispatch on the id the
- * runtime sets per draw (see {@link IrisShaderInjector} / {@link IrisSurfaceUniform}).
+ * draw's pipeline selects (see {@link IrisShaderInjector} / {@link IrisPrograms}).
  *
  * <p>Entries are keyed by graph <b>content hash</b> (so the many materials sharing one graph share one id +
  * snippet) and count the materials using them ({@link #register} / {@link #release}). Registering a graph the
  * program doesn't yet contain bumps {@link #generation()} — the cue for {@code IrisCompat} to schedule a shaderpack
- * recompile so {@code createShader} re-runs and picks up the new function. A surface no material uses any more
+ * recompile that picks up the new function. A surface no material uses any more
  * stays, so a graph shown again needs no recompile — but only the {@value #MAX_UNUSED_SURFACES} most recently
  * released ones do: past that the oldest is dropped, and the next compile leaves it out (a live editing session
  * would otherwise grow the injected programs by a surface per edit).</p>
@@ -65,7 +65,7 @@ public final class IrisSurfaceRegistry {
         }
 
         /** This surface with the vertex parts stripped — the fragment-only degrade when the vertex half
-         *  fails standalone GL validation (shading survives, displacement dropped). */
+         *  fails standalone validation (shading survives, displacement dropped). */
         Surface withoutVertex() {
             return new Surface(id, declarationUnits, functions, surfaceFunction,
                     usesGeometry, usesSceneDepth, null, null, List.of());
@@ -78,7 +78,7 @@ public final class IrisSurfaceRegistry {
     private static final Set<String> LOGGED_INCOMPATIBLE = new LinkedHashSet<>();
     /** Content hashes we've already logged the glPosition-block vanilla-only note for (avoid spam). */
     private static final Set<String> LOGGED_LEGACY_VERTEX = new LinkedHashSet<>();
-    /** Content hashes whose surface failed standalone GL validation — permanently passthrough (id 0) this
+    /** Content hashes whose surface failed standalone validation — permanently passthrough (id 0) this
      *  session, never re-validated (the graph source is content-hashed, so the failure is deterministic). */
     private static final Set<String> FAILED_HASHES = new LinkedHashSet<>();
     /** How many surfaces no material uses are kept for a graph shown again (see {@link #release}). */
@@ -136,14 +136,14 @@ public final class IrisSurfaceRegistry {
                             + "transform; fragment shading still injects.", hash);
                 }
                 Surface candidate = build(nextId, snippet);
-                // Standalone GL validation BEFORE the surface enters the registry: a surface that can't
+                // Standalone validation BEFORE the surface enters the registry: a surface that can't
                 // compile would otherwise poison the programs it's injected into (the whole-source fallback in
                 // injectGuarded would then degrade ALL surfaces to passthrough). Rejecting here degrades only this graph.
                 String err = validateStandalone(candidate);
                 if (err != null) {
                     FAILED_HASHES.add(hash);
-                    LOGGER.error("[KilaGraph][Iris] surface for graph {} fails standalone GL validation -> "
-                            + "passthrough (id 0). Driver log:\n{}", hash, err);
+                    LOGGER.error("[KilaGraph][Iris] surface for graph {} fails standalone validation -> "
+                            + "passthrough (id 0). Log:\n{}", hash, err);
                     return 0;
                 }
                 // The vertex half validates separately, and a failure degrades to fragment-only (never
@@ -151,8 +151,8 @@ public final class IrisSurfaceRegistry {
                 if (candidate.hasVertex()) {
                     String verr = validateVertexStandalone(candidate);
                     if (verr != null) {
-                        LOGGER.error("[KilaGraph][Iris] vertex displacement for graph {} fails standalone GL "
-                                + "validation -> fragment-only (undisplaced). Driver log:\n{}", hash, verr);
+                        LOGGER.error("[KilaGraph][Iris] vertex displacement for graph {} fails standalone "
+                                + "validation -> fragment-only (undisplaced). Log:\n{}", hash, verr);
                         candidate = candidate.withoutVertex();
                     }
                 }
@@ -171,25 +171,25 @@ public final class IrisSurfaceRegistry {
         }
     }
 
-    /** GL-compile {@code surface} wrapped in {@link #validationHarness}; {@code null} = valid (or validation
-     *  unavailable — no GL context/LWJGL — in which case we accept, matching pre-hardening behaviour). */
+    /** Compile {@code surface} wrapped in {@link #validationHarness}; {@code null} = valid (or validation
+     *  unavailable, in which case we accept). */
     @Nullable
     private static String validateStandalone(Surface surface) {
         try {
             return IrisGlslValidator.compileFragmentError(validationHarness(surface));
         } catch (Throwable ignored) {
-            return null; // no LWJGL/GL in this environment — validation unavailable, accept
+            return null; // no LWJGL in this environment — validation unavailable, accept
         }
     }
 
-    /** GL-compile the surface's vertex half wrapped in {@link #vertexValidationHarness}; {@code null} = valid
+    /** Compile the surface's vertex half wrapped in {@link #vertexValidationHarness}; {@code null} = valid
      *  (or validation unavailable — accept). */
     @Nullable
     private static String validateVertexStandalone(Surface surface) {
         try {
             return IrisGlslValidator.compileVertexError(vertexValidationHarness(surface));
         } catch (Throwable ignored) {
-            return null; // no LWJGL/GL in this environment — validation unavailable, accept
+            return null; // no LWJGL in this environment — validation unavailable, accept
         }
     }
 

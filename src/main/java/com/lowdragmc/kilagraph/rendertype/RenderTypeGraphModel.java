@@ -4,7 +4,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.ChangeHint;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.GraphElementModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import org.jetbrains.annotations.Nullable;
@@ -99,7 +99,7 @@ public class RenderTypeGraphModel extends ShaderGraphModelBase {
     }
 
     @Override
-    public Tag serializeAdditionalNBT(HolderLookup.Provider provider) {
+    public Tag serializeAdditionalNBT(HolderGetter.Provider provider) {
         var tag = (CompoundTag) super.serializeAdditionalNBT(provider);
         if (!nodePreviewContentKeys.isEmpty()) {
             var previews = new CompoundTag();
@@ -117,7 +117,7 @@ public class RenderTypeGraphModel extends ShaderGraphModelBase {
     }
 
     @Override
-    public void deserializeAdditionalNBT(Tag tag, HolderLookup.Provider provider) {
+    public void deserializeAdditionalNBT(Tag tag, HolderGetter.Provider provider) {
         super.deserializeAdditionalNBT(tag, provider);
         // Clear first so a deserialize replaces (never merges) the persisted shapes.
         nodePreviewContentKeys.clear();

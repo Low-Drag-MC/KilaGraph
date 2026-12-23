@@ -2,10 +2,14 @@ package com.lowdragmc.kilagraph.test.uitest;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
+import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentBaseColorBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentColorTargetBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.basic.Vec3Node;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceDataNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGPassLayouts;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.lowdragmc.lowdraglib2.client.scene.SceneCameraContext;
 import com.lowdragmc.lowdraglib2.client.utils.RenderUtils;
@@ -21,7 +25,6 @@ import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.systems.ScissorState;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
@@ -34,13 +37,18 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureContents;
+import net.minecraft.client.renderer.texture.TextureProvider2d;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceManager;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.function.BiConsumer;
@@ -51,6 +59,7 @@ import net.minecraft.world.phys.Vec3;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 
 /** Shared plumbing for the RenderType GPU scenarios: bare graphs, an off-screen canvas drawn through the real
@@ -130,14 +139,43 @@ final class ShaderTestKit {
         return node;
     }
 
+    /** An Instance Data node reading the per-instance {@code name}. */
+    static NodeModel instanceData(Bare b, String name, String type) {
+        NodeModel node = addNode(b.graph(), InstanceDataNode.class);
+        setOption(node, InstanceDataNode.OPTION_NAME, name);
+        setOption(node, InstanceDataNode.OPTION_TYPE, type);
+        return node;
+    }
+
+    /** Writes {@code value} to the extra colour target at {@code location}. */
+    static void colorTarget(Bare b, int location, String format, Vector4f value) {
+        NodeModel block = addBlock(b.graph(), b.graph().getFragmentStageModel(), FragmentColorTargetBlock.class);
+        setOption(block, FragmentColorTargetBlock.OPTION_TARGET, String.valueOf(location));
+        setOption(block, FragmentColorTargetBlock.OPTION_FORMAT, format);
+        setInputConstant(block, "color", value);
+    }
+
     /** A 2×2 texture; image row 0 is the top. */
-    static DynamicTexture texture(int topLeft, int topRight, int bottomLeft, int bottomRight) {
-        var image = new NativeImage(2, 2, false);
-        image.setPixel(0, 0, topLeft);
-        image.setPixel(1, 0, topRight);
-        image.setPixel(0, 1, bottomLeft);
-        image.setPixel(1, 1, bottomRight);
-        return new DynamicTexture(() -> "KilaGraph uitest texture", image);
+    static TextureProvider2d texture(int topLeft, int topRight, int bottomLeft, int bottomRight) {
+        return texture(2, 2, topLeft, topRight, bottomLeft, bottomRight);
+    }
+
+    /** A texture of {@code argb} pixels, row by row from the top. */
+    static TextureProvider2d texture(int width, int height, int... argb) {
+        return new TextureProvider2d() {
+            @Override
+            public TextureContents prepareState(ResourceManager resources, Identifier id) {
+                var image = new NativeImage(width, height, false);
+                for (int i = 0; i < argb.length; i++) image.setPixel(i % width, i / width, argb[i]);
+                return new TextureContents(image, null);
+            }
+        };
+    }
+
+    /** {@code s} composed of other vertex elements. */
+    static RenderTypeGraph.Settings withFormat(RenderTypeGraph.Settings s, List<String> elements) {
+        return new RenderTypeGraph.Settings(elements, s.vertexFormatMode(), s.blend(), s.depthTest(), s.depthWrite(),
+                s.cull(), s.outputTarget(), s.affectsOutline(), s.sortOnUpload());
     }
 
     /** {@code s} with another colour format and depth offset. */
@@ -153,6 +191,45 @@ final class ShaderTestKit {
                                              boolean cull) {
         return new RenderTypeGraph.Settings(s.vertexFormatElements(), s.vertexFormatMode(), blend, depthTest,
                 depthWrite, cull, s.outputTarget(), false, false);
+    }
+
+    /** Turns improved transparency on and off, until closed. */
+    static final class ImprovedTransparency implements AutoCloseable {
+        private final boolean before = Minecraft.getInstance().options.improvedTransparency().get();
+        @Nullable private Boolean irisShadersBefore;
+
+        /** Takes effect with the next frame. */
+        void set(boolean improved) {
+            // Iris turns it off whenever its shaders are on, with a pack or without one.
+            if (improved && IrisCompat.LOADED && irisShadersBefore == null) {
+                irisShadersBefore = IrisShaders.enabled();
+                IrisShaders.set(false);
+            }
+            Minecraft.getInstance().options.improvedTransparency().set(improved);
+        }
+
+        @Override
+        public void close() {
+            Minecraft.getInstance().options.improvedTransparency().set(before);
+            if (irisShadersBefore != null) IrisShaders.set(irisShadersBefore);
+        }
+    }
+
+    /** Iris's shader switch — only loaded when Iris is. */
+    private static final class IrisShaders {
+        static boolean enabled() {
+            return net.irisshaders.iris.Iris.getIrisConfig().areShadersEnabled();
+        }
+
+        static void set(boolean enabled) {
+            var config = net.irisshaders.iris.Iris.getIrisConfig();
+            config.setShadersEnabled(enabled);
+            try {
+                config.save();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
     }
 
     /** The main camera, which a graph's world positions are relative to. */
@@ -277,29 +354,26 @@ final class ShaderTestKit {
         /** A render pass on this canvas's colour and depth. */
         RenderPass openPass() {
             RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                    () -> "KilaGraph test canvas", target.getColorTextureView(), Optional.empty(),
+                    () -> "KilaGraph test canvas",
+                    KGPassLayouts.of(target.getColorTexture().getFormat(), target.getDepthTexture().getFormat()),
+                    target.getColorTextureView(), Optional.empty(),
                     target.getDepthTextureView(), OptionalDouble.empty());
             RenderSystem.bindDefaultUniforms(pass);
             return pass;
         }
 
-        /** Run {@code body} seen through {@code projection}, with an identity model-view and no scissor. */
+        /** Run {@code body} seen through {@code projection}, with an identity model-view. */
         void withCamera(Matrix4f projection, Runnable body) {
-            ScissorState scissor = new ScissorState(RenderSystem.getScissorStateForRenderTypeDraws());
             var modelView = RenderSystem.getModelViewStack();
             RenderSystem.backupProjectionMatrix();
             modelView.pushMatrix();
             try {
                 RenderSystem.setProjectionMatrix(projectionBuffer.getBuffer(projection), ProjectionType.PERSPECTIVE);
                 modelView.identity();
-                RenderSystem.disableScissorForRenderTypeDraws();
                 SceneCameraContext.set(new Matrix4f(), new Matrix4f(projection));
                 body.run();
             } finally {
                 SceneCameraContext.clear();
-                if (scissor.enabled()) {
-                    RenderSystem.enableScissorForRenderTypeDraws(scissor.x(), scissor.y(), scissor.width(), scissor.height());
-                }
                 modelView.popMatrix();
                 RenderSystem.restoreProjectionMatrix();
             }

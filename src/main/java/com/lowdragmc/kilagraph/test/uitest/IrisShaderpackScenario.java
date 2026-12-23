@@ -2,16 +2,17 @@ package com.lowdragmc.kilagraph.test.uitest;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ColorFormat;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.format.VertexFormatPresets;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisShaderInjector;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceRegistry;
-import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceUniform;
 import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.artistic.gradient.SampleGradientNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
@@ -26,6 +27,8 @@ import com.lowdragmc.kilagraph.rendertype.nodes.math.round.StepNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.SamplerTexture2DNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.TextureNode;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGInstanceBuffer;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGMesh;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.lowdragmc.kilagraph.rendertype.runtime.SceneCaptureManager;
@@ -51,17 +54,19 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.RenderPassLayouts;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
+import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVariant;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
@@ -86,12 +91,16 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputCo
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.bare;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.colorTarget;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposed;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposedTint;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.instanceData;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.local;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.settings;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.texture;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.vec3;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.withFormat;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.withTarget;
 
 /**
  * KilaGraph quads drawn in the world (via {@link SubmitCustomGeometryEvent}) without a pack and under each
@@ -104,14 +113,14 @@ public class IrisShaderpackScenario implements UIScenario {
 
     private static final String[] PACKS = {"BSL_v10.1.3.zip", "ComplementaryReimagined_r5.8.1.zip"};
 
-    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to 2 blocks. */
-    private static final double FEET_X = 20_000_008.5, FEET_Y = -60, FEET_Z = 20_000_000.5;
+    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to a block. */
+    private static final double FEET_X = 16_000_008.5, FEET_Y = -60, FEET_Z = 16_000_000.5;
     /** A known backdrop behind the quads. */
     private static final BlockPos WALL_FROM = BlockPos.containing(FEET_X - 8, -60, FEET_Z + 9), WALL_TO = WALL_FROM.offset(16, 8, 0);
     /** Eye to quad plane, and a quad's half size, in blocks. */
     private static final double DEPTH = 4, HALF = 0.45;
     /** Quad positions on that plane, in blocks right of / above the view centre. */
-    private static final double COL_1 = -3.2, COL_2 = -1.6, COL_3 = 0, COL_4 = 1.6, COL_5 = 3.2,
+    private static final double COL_0 = -4.5, COL_1 = -3.2, COL_2 = -1.6, COL_3 = 0, COL_4 = 1.6, COL_5 = 3.2, COL_6 = 4.5,
             HIGH = 2.05, TOP = 1.0, BOTTOM = -0.9;
     /** Where the displacing graph's quad is submitted, and how far down it moves it. */
     private static final double DISPLACED_UP = -0.6;
@@ -157,8 +166,8 @@ public class IrisShaderpackScenario implements UIScenario {
     @Override
     public void define(ScenarioBuilder s) {
         if (!IrisCompat.ENABLED) {
-            s.step("Iris is not loaded (Vulkan, or the kill-switch) — nothing to test",
-                    ctx -> ctx.log("Iris compatibility needs OpenGL with Iris on the classpath"));
+            s.step("Iris is not loaded, or our integration is off — nothing to test",
+                    ctx -> ctx.log("Iris compatibility needs Iris on the classpath"));
             return;
         }
         BlockPos[] whitePatch = wallPatch(COL_2, MIDDLE), redPatch = wallPatch(COL_4, MIDDLE);
@@ -231,7 +240,8 @@ public class IrisShaderpackScenario implements UIScenario {
                     .step(pack + ": the late graph shades too", ctx -> checkLate(ctx, pack))
                     .step("screenshot", ctx -> ctx.screenshot(tag(pack) + "_late"));
         }
-        s.step("turn the shaderpack off", ctx -> Packs.use(null))
+        s.step("a freed pipeline leaves Iris's maps", IrisShaderpackScenario::checkForgotten)
+                .step("turn the shaderpack off", ctx -> Packs.use(null))
                 .waitUntil("the pack is gone", ctx -> !IrisCompat.isShaderPackInUse())
                 .frames(10)
                 .step("after the pack, KilaGraph draws exact colours again", IrisShaderpackScenario::checkVanilla)
@@ -245,7 +255,7 @@ public class IrisShaderpackScenario implements UIScenario {
                     } catch (RuntimeException e) {
                         ctx.log("could not turn the shaderpack off: " + e);
                     }
-                    if (scene != null) scene.materials.forEach(RenderTypeGraphMaterial::close);
+                    if (scene != null) scene.close();
                     Minecraft.getInstance().getTextureManager().release(CHECKER);
                     Minecraft.getInstance().getTextureManager().release(CUTOUT);
                     Minecraft.getInstance().getTextureManager().release(STALE);
@@ -258,11 +268,9 @@ public class IrisShaderpackScenario implements UIScenario {
     private static void build(TestContext ctx) {
         listen();
         var textures = Minecraft.getInstance().getTextureManager();
-        textures.register(CHECKER, texture(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF));
-        textures.register(CUTOUT, texture(0x00FF00FF, 0xFFFF00FF, 0x00FF00FF, 0xFFFF00FF));
-        var stale = new NativeImage(16, 16, false);
-        stale.fillRect(0, 0, 16, 16, 0x00FFFFFF);
-        textures.register(STALE, new DynamicTexture(() -> "KilaGraph uitest stale units", stale));
+        textures.registerProvider(CHECKER, texture(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF));
+        textures.registerProvider(CUTOUT, texture(0x00FF00FF, 0xFFFF00FF, 0x00FF00FF, 0xFFFF00FF));
+        textures.registerProvider(STALE, texture(0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF));
         Scene scene = new Scene(Minecraft.getInstance().gameRenderer.mainCamera());
         built = scene; // before the first add: a failed compile below must still free what was built
 
@@ -287,6 +295,17 @@ public class IrisShaderpackScenario implements UIScenario {
         Bare hosted = bare();
         wire(hosted.graph(), hosted.color(), exposed(hosted, "Tint", RenderTypeGraphTypes.VEC3, new Vector3f(CYAN)));
         scene.add(ctx, new Host(hosted.graph()).compile(), COL_5, HIGH);
+        // Formats without some of an entity's attributes: no overlay coordinate must not read as the red one.
+        scene.add(ctx, solid(CYAN).settings(s -> withFormat(s, VertexFormatPresets.BLOCK)), COL_0, HIGH);
+        scene.add(ctx, solid(GREEN).settings(s -> withFormat(s, VertexFormatPresets.POSITION_COLOR_TEX)), COL_0, TOP);
+        // Graphs with outputs of their own, which the pack's program doesn't have.
+        scene.add(ctx, solid(BLUE).settings(s -> withTarget(s, ColorFormat.RGBA16F, 0, 0)), COL_0, MIDDLE);
+        Bare targets = solid(YELLOW);
+        colorTarget(targets, 1, "RGBA8", new Vector4f(1, 0, 1, 1));
+        scene.add(ctx, targets, COL_0, BOTTOM);
+        // No texture holds a negative colour: a pack may take its power.
+        scene.add(ctx, solid(new float[]{1, -0.5f, -0.001f}), COL_6, MIDDLE);
+        scene.buildInstanced(ctx);
         // Same pack program after ours: must stay red (the surface id is reset).
         scene.slots.add(new Slot(RenderTypes.entitySolid(WHITE_CONCRETE), COL_5, BOTTOM, 0xFFFF0000));
         // Shown on their own, after what is behind them is recorded.
@@ -297,8 +316,6 @@ public class IrisShaderpackScenario implements UIScenario {
         scene.opaqueCaster = scene.material(ctx, solid(WHITE_RGB));
         scene.clearCaster = scene.material(ctx, clear());
         Packs.onShadowPass(IrisShaderpackScenario::drawCasters);
-        ctx.check("the tint materials share one pipeline",
-                scene.tintA.renderType().pipeline() == scene.tintB.renderType().pipeline());
     }
 
     /** The wall between the two rows reads as grey. */
@@ -313,7 +330,7 @@ public class IrisShaderpackScenario implements UIScenario {
     private static void enable(TestContext ctx, String pack) {
         String name = installed(ctx, pack);
         ctx.require(pack + " (or the folder it unpacks to) is in run/shaderpacks", name != null);
-        scene(ctx).drawsAtPackStart = IrisSurfaceUniform.injectedDraws();
+        scene(ctx).drawsAtPackStart = IrisCompat.injectedDraws();
         Packs.use(name);
     }
 
@@ -354,6 +371,7 @@ public class IrisShaderpackScenario implements UIScenario {
             exact(ctx, "Tint = blue", scene.sample(frame, COL_4, TOP), BLUE);
             checkerQuadrants(ctx, scene, frame, true);
             positionsAndCurves(ctx, scene, frame, true, "");
+            formatsAndInstances(ctx, scene, frame, true, "");
             exact(ctx, "displaced quad at its new place", scene.sample(frame, COL_1, DISPLACED_UP - DROP), GREEN);
             notHue(ctx, "displaced quad gone from its old place", scene.sample(frame, COL_1, DISPLACED_UP), GREEN);
             hue(ctx, "translucent red", scene.sample(frame, COL_4, BOTTOM), RED);
@@ -370,7 +388,7 @@ public class IrisShaderpackScenario implements UIScenario {
         ctx.check("different graphs get different surfaces",
                 scene.magenta.irisSurfaceId() != scene.cyan.irisSurfaceId());
         ctx.check("one graph's materials share a surface", scene.tintA.irisSurfaceId() == scene.tintB.irisSurfaceId());
-        long draws = IrisSurfaceUniform.injectedDraws() - scene.drawsAtPackStart;
+        long draws = IrisCompat.injectedDraws() - scene.drawsAtPackStart;
         ctx.check("our draws ran inside the pack's own program", draws > 0, "> 0", draws);
         var injected = IrisShaderInjector.injectedPrograms();
         ctx.check("only the programs our geometry draws with are injected",
@@ -383,6 +401,7 @@ public class IrisShaderpackScenario implements UIScenario {
             hue(ctx, pack + ": Tint = blue (same graph, own KG_Material)", scene.sample(frame, COL_4, TOP), BLUE);
             checkerQuadrants(ctx, scene, frame, false);
             positionsAndCurves(ctx, scene, frame, false, pack + ": ");
+            formatsAndInstances(ctx, scene, frame, false, pack + ": ");
             hue(ctx, pack + ": displaced quad at its new place", scene.sample(frame, COL_1, DISPLACED_UP - DROP), GREEN);
             notHue(ctx, pack + ": displaced quad gone from its old place", scene.sample(frame, COL_1, DISPLACED_UP), GREEN);
             hue(ctx, pack + ": translucent red", scene.sample(frame, COL_4, BOTTOM), RED);
@@ -390,6 +409,17 @@ public class IrisShaderpackScenario implements UIScenario {
             notHue(ctx, pack + ": a cutout drops its clear half", scene.sample(frame, COL_2 - HALF / 2, BOTTOM), MAGENTA);
             hue(ctx, pack + ": vanilla entitySolid after ours keeps its own colour", scene.sample(frame, COL_5, BOTTOM), RED);
         }
+    }
+
+    /** Iris keeps an assignment for as long as the game runs, unless it is taken back with the pipeline. */
+    private static void checkForgotten(TestContext ctx) {
+        CompiledShaderGraph compiled = solid(new float[]{0.3f, 0.6f, 0.9f}).graph().createCompiler().compile();
+        RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled);
+        ctx.require("the graph compiles", material != null);
+        var pipeline = RenderTypeFactory.getOrBuildPipelines(compiled).main();
+        ctx.check("a material's pipeline is assigned to Iris's programs", Packs.assigned(pipeline));
+        material.close();
+        ctx.check("closing it takes the assignment back", !Packs.assigned(pipeline));
     }
 
     /** A graph new to the registry, created while the pack runs. */
@@ -488,15 +518,15 @@ public class IrisShaderpackScenario implements UIScenario {
         }
     }
 
-    /** Draws the casters in Iris's shadow pass, where a pass on the main target draws into the shadow map (Iris keeps
-     *  its framebuffer bound): only their shadows show. */
+    /** Draws the casters in Iris's shadow pass, where a pass on the main target draws into the shadow map: only their
+     *  shadows show. */
     private static void drawCasters(double cameraX, double cameraY, double cameraZ) {
         Scene scene = built;
         if (!castersShown || scene == null) return;
         var main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         Vec3 camera = new Vec3(cameraX, cameraY, cameraZ);
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "KilaGraph uitest shadow casters", main.getColorTextureView(), Optional.empty(),
+                () -> "KilaGraph uitest shadow casters", RenderPassLayouts.COLOR_DEPTH, main.getColorTextureView(), Optional.empty(),
                 main.getDepthTextureView(), OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             RenderUtils.drawImmediate(pass, scene.opaqueCaster.renderType(), vc -> roof(vc, UNDER_OPAQUE.subtract(camera)));
@@ -542,6 +572,17 @@ public class IrisShaderpackScenario implements UIScenario {
             if (exact) exact(ctx, what, px, want[i]);
             else hue(ctx, what, px, want[i]);
         }
+    }
+
+    private static void formatsAndInstances(TestContext ctx, Scene scene, NativeImage frame, boolean exact, String pack) {
+        halves(ctx, pack + "a graph of the block format", scene, frame, COL_0, HIGH, CYAN, CYAN, exact);
+        halves(ctx, pack + "a graph of position, uv and colour", scene, frame, COL_0, TOP, GREEN, GREEN, exact);
+        halves(ctx, pack + "a graph drawing into RGBA16F", scene, frame, COL_0, MIDDLE, BLUE, BLUE, exact);
+        halves(ctx, pack + "a graph with a colour target", scene, frame, COL_0, BOTTOM, YELLOW, YELLOW, exact);
+        halves(ctx, pack + "a colour below zero", scene, frame, COL_6, MIDDLE, RED, RED, exact);
+        // Drawn after the level, so past the pack: exact colours either way.
+        halves(ctx, pack + "the first instance", scene, frame, COL_6, HIGH, RED, RED, true);
+        halves(ctx, pack + "the second instance", scene, frame, COL_6, TOP, GREEN, GREEN, true);
     }
 
     private static void positionsAndCurves(TestContext ctx, Scene scene, NativeImage frame, boolean exact, String pack) {
@@ -738,6 +779,9 @@ public class IrisShaderpackScenario implements UIScenario {
         final Vec3 center, right, up, toCamera;
         RenderTypeGraphMaterial magenta, cyan, tintA, tintB, checker, displaced, translucent, cutout, late;
         RenderTypeGraphMaterial multiplyWhite, multiplyRed, sceneColor, opaqueCaster, clearCaster;
+        RenderTypeGraphMaterial instanced;
+        KGMesh instancedMesh;
+        KGInstanceBuffer instances;
         /** The blends and Scene Color, drawn while {@link #overlaysShown}. */
         final List<Slot> overlays = new CopyOnWriteArrayList<>();
         volatile boolean overlaysShown;
@@ -746,7 +790,8 @@ public class IrisShaderpackScenario implements UIScenario {
         float groundOpaque, groundClear;
         /** A vanilla entity draw whose albedo/overlay/lightmap bindings are {@link #STALE}. */
         final RenderType stale = RenderType.create("kilagraph:uitest/stale_units",
-                RenderSetup.builder(RenderPipelines.ENTITY_SOLID)
+                RenderSetup.nonOitBuilder(RenderPipelines.entity(
+                                new RenderPipelines.EntityParameters(EntityRenderPipelineVariant.SOLID, null)))
                         .withTexture("Sampler0", STALE)
                         .withTexture("Sampler1", STALE)
                         .withTexture("Sampler2", STALE)
@@ -789,6 +834,38 @@ public class IrisShaderpackScenario implements UIScenario {
             ctx.require("the graph compiles", material != null);
             materials.add(material);
             return material;
+        }
+
+        /** Two instances of one quad, placed and coloured by their data. */
+        void buildInstanced(TestContext ctx) {
+            Bare b = bare();
+            NodeModel position = addNode(b.graph(), PositionNode.class);
+            setOption(position, GeometrySpaces.OPTION, GeometrySpaces.OBJECT);
+            NodeModel shift = addNode(b.graph(), AddNode.class);
+            wire(b.graph(), shift.getInputsById().get("a"), position.getOutputsById().get("out"));
+            wire(b.graph(), shift.getInputsById().get("b"), instanceData(b, "Offset", "VEC3").getOutputsById().get("out"));
+            wire(b.graph(), b.positionIn(), shift.getOutputsById().get("out"));
+            wire(b.graph(), b.color(), instanceData(b, "Tint", "VEC3").getOutputsById().get("out"));
+            instanced = RenderTypeFactory.createMaterial(b.graph());
+            ctx.require("the instanced graph compiles", instanced != null);
+            instancedMesh = KGMesh.build(instanced, vc -> emit(new PoseStack().last(), vc, Vec3.ZERO, -1));
+            instances = instanced.createInstanceBuffer(2);
+        }
+
+        void drawInstanced(Vec3 camera) {
+            for (int i = 0; i < 2; i++) {
+                Vec3 at = at(COL_6, i == 0 ? HIGH : TOP).subtract(camera);
+                instances.set(i, "Offset", (float) at.x, (float) at.y, (float) at.z);
+                instances.set(i, "Tint", i == 0 ? RED : GREEN);
+            }
+            instanced.drawInstanced(instancedMesh, instances, 2, new Matrix4f());
+        }
+
+        void close() {
+            materials.forEach(RenderTypeGraphMaterial::close);
+            if (instances != null) instances.close();
+            if (instancedMesh != null) instancedMesh.close();
+            if (instanced != null) instanced.close();
         }
 
         List<Slot> visibleSlots() {
@@ -865,6 +942,17 @@ public class IrisShaderpackScenario implements UIScenario {
         if (listening) return;
         listening = true;
         NeoForge.EVENT_BUS.addListener(SubmitCustomGeometryEvent.class, IrisShaderpackScenario::submit);
+        NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.AfterLevel.class, IrisShaderpackScenario::afterLevel);
+    }
+
+    private static void afterLevel(RenderLevelStageEvent.AfterLevel event) {
+        Scene scene = shown;
+        if (scene == null) return;
+        var modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix();
+        modelView.mul(event.getModelViewMatrix());
+        scene.drawInstanced(event.getLevelRenderState().cameraRenderState.pos);
+        modelView.popMatrix();
     }
 
     private static void submit(SubmitCustomGeometryEvent event) {
@@ -991,6 +1079,11 @@ public class IrisShaderpackScenario implements UIScenario {
             shadowCallback = true;
             net.irisshaders.iris.api.v0.IrisApi.getInstance().registerShadowRenderCallback(
                     (modelView, projection, x, y, z, tickDelta) -> draw.draw(x, y, z));
+        }
+
+        static boolean assigned(com.mojang.blaze3d.pipeline.RenderPipeline pipeline) {
+            return com.lowdragmc.kilagraph.mixin.iris.IrisPipelinesAccessor.kilagraph$main().containsKey(pipeline)
+                    || com.lowdragmc.kilagraph.mixin.iris.IrisPipelinesAccessor.kilagraph$shadow().containsKey(pipeline);
         }
 
         @Nullable

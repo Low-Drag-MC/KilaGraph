@@ -3,6 +3,7 @@ package com.lowdragmc.kilagraph.rendertype.iris;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -85,5 +86,16 @@ class IrisInjectionFitTest {
     void withoutALimitEverySurfaceFits() {
         assertEquals(List.of(1, 2, 3), fit(PACK, IrisShaderInjector.Limits.NONE, surface(1, true, material(1)),
                 surface(2, false, material(2)), surface(3, false, "uniform sampler2D kg_a[64];\n")));
+    }
+
+    /** What a program must have a binding for once these surfaces are in it. */
+    @Test
+    void namesEveryBlockAndSamplerTheSurfacesDeclare() {
+        var surfaces = List.of(
+                surface(1, false, material(1), GLOBALS, "uniform sampler2D kg_a;\n"),
+                surface(2, false, material(2), GLOBALS, "uniform highp sampler2D kg_b;\nuniform sampler2D kg_c[2];\n"));
+        assertEquals(Set.of("KG_Material_1", "KG_Material_2", "KG_Globals"), IrisShaderInjector.blockNames(surfaces));
+        assertEquals(Set.of("kg_a", "kg_b", "kg_c"), IrisShaderInjector.samplerNames(surfaces));
+        assertEquals(Set.of(), IrisShaderInjector.blockNames(List.of()));
     }
 }

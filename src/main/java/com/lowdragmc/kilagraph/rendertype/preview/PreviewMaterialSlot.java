@@ -42,7 +42,7 @@ public final class PreviewMaterialSlot implements AutoCloseable {
         while (true) {
             if (building != null) {
                 if (RenderTypeFactory.buildInBackground(building) == KGPipelines.State.COMPILING) return;
-                RenderTypeGraphMaterial built = RenderTypeFactory.createPreviewMaterial(building); // null (logged): failed
+                RenderTypeGraphMaterial built = RenderTypeFactory.createMaterial(building); // null (logged): failed
                 if (built != null) {
                     if (material != null) material.close();
                     material = built;

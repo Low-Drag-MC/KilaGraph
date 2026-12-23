@@ -4,6 +4,7 @@ import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.DepthTest;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
+import com.lowdragmc.kilagraph.rendertype.compiler.ColorTarget;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
@@ -14,13 +15,11 @@ import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.SplitNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fog.FogSphericalDistanceNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaDiscardBlock;
-import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentColorTargetBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.NormalNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.PositionNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.UVNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.VertexColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.basic.Vec3Node;
-import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceDataNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceIdNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.CompareNode;
@@ -80,6 +79,7 @@ import com.lowdragmc.kilagraph.rendertype.preview.PreviewMaterialSlot;
 import com.lowdragmc.kilagraph.rendertype.runtime.DynamicShaderSourceRegistry;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGInstanceBuffer;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGMesh;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGPassLayouts;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGPipelines;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGUploadBuffer;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
@@ -92,6 +92,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.registry.RegistrationEnvironment;
 import com.lowdragmc.lowdraglib2.registry.annotation.LDLRegisterClient;
+import com.lowdragmc.lowdraglib2.client.scene.SceneOitTargets;
 import com.lowdragmc.lowdraglib2.uitest.ScenarioBuilder;
 import com.lowdragmc.lowdraglib2.uitest.ScenarioOptions;
 import com.lowdragmc.lowdraglib2.uitest.TestContext;
@@ -113,14 +114,11 @@ import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderBuffers;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.SubmitNodeCollection;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -135,8 +133,6 @@ import org.joml.Vector4f;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Optional;
-import java.util.OptionalDouble;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -145,6 +141,8 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.instanceData;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.colorTarget;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.bare;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposed;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposedTint;
@@ -312,14 +310,13 @@ public class RenderTypePixelScenario implements UIScenario {
         }
     }
 
-    /** Two materials of one graph in one dispatch keep their own uniforms (guards vanilla's merge of equal
-     *  prepared render types, which never fires today because {@code ScissorState} has no equals). */
+    /** Two materials of one graph in one dispatch keep their own uniforms: vanilla merges the draws of equal
+     *  prepared render types. */
     private static void noCrossMaterialBatching(TestContext ctx) {
         Bare graph = exposedTint();
         try (RenderTypeGraphMaterial red = material(ctx, graph);
              RenderTypeGraphMaterial blue = material(ctx, graph)) {
-            ctx.check("both materials share one pipeline",
-                    red.renderType().pipeline() == blue.renderType().pipeline());
+            ctx.check("both materials are of one graph", red.contentHash().equals(blue.contentHash()));
             red.setUniform("Tint", new Vector3f(1, 0, 0));
             blue.setUniform("Tint", new Vector3f(0, 0, 1));
             var pose = new PoseStack();
@@ -422,8 +419,8 @@ public class RenderTypePixelScenario implements UIScenario {
         Identifier checker = Identifier.fromNamespaceAndPath("kilagraph", "uitest/checker");
         Identifier magenta = Identifier.fromNamespaceAndPath("kilagraph", "uitest/magenta");
         var textures = Minecraft.getInstance().getTextureManager();
-        textures.register(checker, texture(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF));
-        textures.register(magenta, texture(0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF));
+        textures.registerProvider(checker, texture(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF));
+        textures.registerProvider(magenta, texture(0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF));
         try {
             Bare b = bare();
             NodeModel source = addNode(b.graph(), TextureNode.class);
@@ -444,10 +441,10 @@ public class RenderTypePixelScenario implements UIScenario {
                 String sampler = material.managedSamplerNames().iterator().next();
                 ctx.check("setTexture swaps the bound texture", material.setTexture(sampler, magenta));
                 expect(ctx, "the swapped texture is what draws", draw(ctx, material, C, C), 1, 0, 1);
-                var view = textures.getTexture(checker).getTextureView();
+                var view = textures.getTexture(checker).textureView();
                 ctx.check("setTextureView binds a raw view",
                         material.setTextureView(sampler, view, RenderSystem.getSamplerCache().getClampToEdge(
-                                com.mojang.renderpearl.api.textures.FilterMode.NEAREST)));
+                                FilterMode.NEAREST)));
                 try (NativeImage img = drawImage(ctx, material, new Matrix4f(), vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1))) {
                     expect(ctx, "the raw view wins over the Identifier binding",
                             rgba(img, Canvas.SIZE / 4, Canvas.SIZE * 3 / 4), 1, 0, 0);
@@ -571,19 +568,19 @@ public class RenderTypePixelScenario implements UIScenario {
         }
     }
 
-    /** Colour targets 1 and 3 (2 left empty) fill their textures in the same draw as the main target. */
+    /** Colour targets 1 and 7, the last (those between left empty), fill their textures in the same draw as the main target. */
     private static void colorTargets(TestContext ctx) {
         Bare b = bare();
         wire(b.graph(), b.color(), vec3(b, 1, 0, 0).getOutputsById().get("out"));
         colorTarget(b, 1, "RGBA8", new Vector4f(0, 1, 0, 1));
-        colorTarget(b, 3, "RGBA16F", new Vector4f(2, 1, 0.5f, 1));
+        colorTarget(b, ColorTarget.MAX_LOCATION, "RGBA16F", new Vector4f(2, 1, 0.5f, 1));
         try (RenderTypeGraphMaterial material = material(ctx, b);
              Canvas second = new Canvas();
              Canvas hdr = new Canvas(GpuFormat.RGBA16_FLOAT)) {
             ctx.check("the material has both targets", material.colorTargets().size() == 2);
             expect(ctx, "none bound: the main target still draws", drawWithColorTargets(ctx, material, C, C), 1, 0, 0);
             material.setColorTarget(1, second.target.getColorTextureView());
-            material.setColorTarget(3, hdr.target.getColorTextureView());
+            material.setColorTarget(ColorTarget.MAX_LOCATION, hdr.target.getColorTextureView());
             second.clear(CLEAR);
             hdr.clear(0);
             // A render type draws in its caller's pass, which has the main target alone.
@@ -595,7 +592,7 @@ public class RenderTypePixelScenario implements UIScenario {
             try (NativeImage img = second.read()) {
                 expect(ctx, "target 1", rgba(img, C, C), 0, 1, 0);
             }
-            expect(ctx, "target 3 keeps 2.0", sampleQuarter(ctx, hdr.target.getColorTextureView()), 0.5f, 0.25f, 0.125f);
+            expect(ctx, "the last target keeps 2.0", sampleQuarter(ctx, hdr.target.getColorTextureView()), 0.5f, 0.25f, 0.125f);
             boolean refused = false;
             try {
                 material.setColorTarget(1, hdr.target.getColorTextureView());
@@ -633,13 +630,6 @@ public class RenderTypePixelScenario implements UIScenario {
         expect(ctx, "blending is off again for the next opaque draw", drawCenter(ctx, opaque), 0.5f, 0, 0);
     }
 
-    private static void colorTarget(Bare b, int location, String format, Vector4f value) {
-        NodeModel block = addBlock(b.graph(), b.graph().getFragmentStageModel(), FragmentColorTargetBlock.class);
-        setOption(block, FragmentColorTargetBlock.OPTION_TARGET, String.valueOf(location));
-        setOption(block, FragmentColorTargetBlock.OPTION_FORMAT, format);
-        setInputConstant(block, "color", value);
-    }
-
     /** The centre of {@code view} scaled by 1/4 (so float values above 1 fit RGBA8), read through a sampling material. */
     private static float[] sampleQuarter(TestContext ctx, GpuTextureView view) {
         Bare reader = bare();
@@ -655,7 +645,7 @@ public class RenderTypePixelScenario implements UIScenario {
 
         try (RenderTypeGraphMaterial read = material(ctx, reader)) {
             ctx.check("the float texture binds", read.setTextureView(read.managedSamplerNames().iterator().next(),
-                    view, RenderSystem.getSamplerCache().getClampToEdge(com.mojang.renderpearl.api.textures.FilterMode.NEAREST)));
+                    view, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)));
             return draw(ctx, read, C, C);
         }
     }
@@ -760,9 +750,14 @@ public class RenderTypePixelScenario implements UIScenario {
         RenderTypeGraphMaterial second = RenderTypeFactory.createMaterial(compiled);
         ctx.require("the graph compiles", first != null && second != null);
         var generated = RenderTypeFactory.getOrBuildPipelines(compiled);
-        ctx.require("it has OIT and colour-target pipelines", generated.oit() != null && generated.colorTargets() != null);
-        boolean allCompiled = true;
-        for (var pipeline : generated.all()) allCompiled &= KGPipelines.ensureCompiled(pipeline);
+        ctx.require("it has OIT and colour-target pipelines", !generated.oit().isEmpty() && generated.colorTargets() != null);
+        boolean allCompiled = KGPipelines.ensureCompiled(generated.colorTargets(), KGPassLayouts.of(
+                List.of(GpuFormat.RGBA8_UNORM, GpuFormat.RGBA8_UNORM), GpuFormat.D32_FLOAT).subpass(0));
+        // The main pipeline is compiled for its own pass; another format is another compile of it, freed as well.
+        allCompiled &= KGPipelines.ensureCompiled(generated.main(), KGPassLayouts.of(GpuFormat.RGBA16_FLOAT, null).subpass(0));
+        for (var oit : generated.oit().entrySet()) {
+            allCompiled &= KGPipelines.ensureCompiled(oit.getValue(), oit.getKey().subpass());
+        }
         ctx.check("all of them compile", allCompiled);
         var shader = DynamicShaderSourceRegistry.shaderId(compiled.contentHash());
         first.close();
@@ -777,7 +772,7 @@ public class RenderTypePixelScenario implements UIScenario {
         ctx.require("the graph compiles again", third != null);
         second.close();
         ctx.check("closing twice doesn't release another material's reference",
-                KGPipelines.isCompiled(third.renderType().pipeline())
+                KGPipelines.isCompiled(RenderTypeFactory.getOrBuildPipelines(compiled).main())
                         && DynamicShaderSourceRegistry.get(shader, ShaderType.VERTEX) != null);
         third.close();
     }
@@ -785,7 +780,10 @@ public class RenderTypePixelScenario implements UIScenario {
     /** A render type of a closed material — prepared before the close, or submitted after it — draws nothing and
      *  compiles nothing, and the material refuses an instanced draw. */
     private static void closedMaterial(TestContext ctx) {
-        RenderTypeGraphMaterial material = material(ctx, exposedTint());
+        CompiledShaderGraph compiled = new ShaderGraphCompiler(exposedTint().graph()).compile();
+        RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled);
+        ctx.require("the graph compiles", material != null);
+        var pipeline = RenderTypeFactory.getOrBuildPipelines(compiled).main();
         expect(ctx, "the material draws", draw(ctx, material, C, C), 1, 0, 0);
         Canvas canvas = canvas(ctx);
         canvas.clear(CLEAR);
@@ -804,7 +802,7 @@ public class RenderTypePixelScenario implements UIScenario {
             expect(ctx, "a render type submitted after the close draws nothing", rgba(img, C, C), 0.2f, 0.2f, 0.2f);
         }
         ctx.check("the render type still knows its material", RenderTypeGraphMaterial.of(material.renderType()) == material);
-        ctx.check("and nothing compiled its freed pipeline again", !KGPipelines.isCompiled(material.renderType().pipeline()));
+        ctx.check("and nothing compiled its freed pipeline again", !KGPipelines.isCompiled(pipeline));
         boolean refused = false;
         try (KGMesh mesh = KGMesh.build(material, vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1))) {
             material.prepareInstanced(mesh, null, 1, new Matrix4f());
@@ -908,75 +906,28 @@ public class RenderTypePixelScenario implements UIScenario {
              RenderTypeGraphMaterial behind = wall ? material(ctx, solid(1, 0, 0, DepthTest.LEQUAL, true)) : null) {
             Canvas canvas = canvas(ctx);
             canvas.clear(CLEAR);
-            int size = Canvas.SIZE;
-            var targets = new ArrayList<TextureTarget>();
-            try {
-                TextureTarget depthBounds = oitTarget(targets, "depth bounds", GpuFormat.RGBA32_FLOAT,
-                        new Vector4f(-Float.MAX_VALUE, 0, 0, 0));
-                TextureTarget depthBoundsCulled = oitTarget(targets, "depth bounds culled", GpuFormat.RGBA32_FLOAT, null);
-                TextureTarget accumulate = oitTarget(targets, "accumulate", GpuFormat.RGBA16_FLOAT, new Vector4f(0));
-                GpuTextureView[] transmittance = new GpuTextureView[LevelRenderer.OIT_TRANSMITTANCE_TARGET_COUNT];
-                for (int i = 0; i < transmittance.length; i++) {
-                    transmittance[i] = oitTarget(targets, "transmittance", GpuFormat.RGBA16_FLOAT, new Vector4f(0))
-                            .getColorTextureView();
-                }
-                var params = new OitRenderPassProvider.Parameters(depthBounds.getColorTextureView(), transmittance,
-                        accumulate.getColorTextureView(), canvas.target.getDepthTextureView());
-                var encoder = RenderSystem.getDevice().createCommandEncoder();
-                var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            try (SceneOitTargets targets = SceneOitTargets.ensure(null, Canvas.SIZE, Canvas.SIZE)) {
                 // A real (reversed-Z) perspective: the phases turn depths linear through the projection.
                 boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
                 Matrix4f projection = new Matrix4f().setPerspective((float) Math.toRadians(90), 1, 64f, 0.5f, zeroToOne);
                 if (backdrop != null) canvas.draw(backdrop, projection, vc -> quad(vc, -64, -64, 64, 64, -32, -1));
                 canvas.withCamera(projection, () -> Canvas.withPrepared(material.renderType(),
                         vc -> quad(vc, -16, -16, 16, 16, -8, -1), (prepared, info) -> {
-                    for (OitStage stage : OitStage.values()) {
-                        try (RenderPass pass = OitRenderPassProvider.createRenderPass(stage, () -> "KilaGraph OIT", params)) {
+                    try (RenderPass pass = targets.openPass(canvas.target.getColorTextureView(),
+                            canvas.target.getDepthTextureView())) {
+                        for (OitStage stage : OitStage.values()) {
                             prepared.drawFromBufferOit(info, stage, pass);
+                            targets.endStage(pass, stage);
                         }
-                        if (stage == OitStage.DEPTH_BOUNDS) {
-                            try (RenderPass pass = encoder.createRenderPass(() -> "KilaGraph OIT cull",
-                                    depthBoundsCulled.getColorTextureView(), Optional.empty(),
-                                    canvas.target.getDepthTextureView(), OptionalDouble.empty())) {
-                                RenderSystem.bindDefaultUniforms(pass);
-                                pass.setPipeline(RenderSystem.getCompiledPipeline(RenderPipelines.BLIT_DEPTH_BOUNDS));
-                                pass.setUniform("InSampler", depthBounds.getColorTextureView(), nearest);
-                                pass.draw(3, 1, 0, 0);
-                                pass.setUniform("DepthBoundsSampler", depthBounds.getColorTextureView(), nearest);
-                                pass.setPipeline(RenderSystem.getCompiledPipeline(RenderPipelines.OIT_DEPTH_BOUNDS_CULL));
-                                pass.draw(3, 1, 0, 0);
-                            }
-                            params.setDepthBoundsTargetView(depthBoundsCulled.getColorTextureView());
-                        }
-                    }
-                    try (RenderPass pass = encoder.createRenderPass(() -> "KilaGraph OIT composite",
-                            canvas.target.getColorTextureView(), Optional.empty(), canvas.target.getDepthTextureView(),
-                            OptionalDouble.empty())) {
-                        RenderSystem.bindDefaultUniforms(pass);
-                        pass.setUniform("Sampler0", accumulate.getColorTextureView(), nearest);
-                        for (int i = 0; i < transmittance.length; i++) pass.setUniform("Coeff" + i, transmittance[i], nearest);
-                        pass.setUniform("DepthBoundsSampler", depthBounds.getColorTextureView(), nearest);
-                        pass.setPipeline(RenderSystem.getCompiledPipeline(RenderPipelines.OIT_COMPOSITE));
-                        pass.draw(3, 1, 0, 0);
+                        targets.composite(pass);
                     }
                 }));
                 if (behind != null) canvas.draw(behind, projection, vc -> quad(vc, -64, -64, 64, 64, -48, -1));
                 try (NativeImage img = canvas.read()) {
                     expect(ctx, what, rgba(img, C, C), r, g, b);
                 }
-            } finally {
-                targets.forEach(TextureTarget::destroyBuffers);
             }
         }
-    }
-
-    /** A canvas-sized colour target for the OIT phases, cleared to {@code clear} (or left as is). */
-    private static TextureTarget oitTarget(List<TextureTarget> targets, String label, GpuFormat format,
-                                           @org.jetbrains.annotations.Nullable Vector4f clear) {
-        var target = new TextureTarget("KilaGraph OIT " + label, Canvas.SIZE, Canvas.SIZE, format, null);
-        targets.add(target);
-        if (clear != null) RenderSystem.getDevice().createCommandEncoder().clearColorTexture(target.getColorTexture(), clear);
-        return target;
     }
 
     private static void depthTest(TestContext ctx) {
@@ -1281,13 +1232,6 @@ public class RenderTypePixelScenario implements UIScenario {
                 expect(ctx, "the frame's draw keeps its own transforms", pixel(img, 0.5f, 0), 0, 0, 0);
             }
         }
-    }
-
-    private static NodeModel instanceData(Bare b, String name, String type) {
-        NodeModel node = addNode(b.graph(), InstanceDataNode.class);
-        setOption(node, InstanceDataNode.OPTION_NAME, name);
-        setOption(node, InstanceDataNode.OPTION_TYPE, type);
-        return node;
     }
 
     /** Scene Color returns exactly the texel of the captured frame it samples. */

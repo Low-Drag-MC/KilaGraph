@@ -3,7 +3,6 @@ package com.lowdragmc.kilagraph.test.uitest;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
-import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.SplitNode;
@@ -15,6 +14,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.math.round.StepNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
+import com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.ImprovedTransparency;
 import com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.Bare;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
@@ -73,10 +73,14 @@ import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.vec3;
         environment = RegistrationEnvironment.DEV_ONLY)
 public class RenderTypeWorldScenario implements UIScenario {
 
-    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to 2 blocks. */
-    private static final double FEET_X = 20_000_008.5, FEET_Y = -60, FEET_Z = 20_000_000.5;
+    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to a block. */
+    private static final double FEET_X = 16_000_008.5, FEET_Y = -60, FEET_Z = 16_000_000.5;
     /** A known backdrop behind the quads. */
     private static final BlockPos WALL_FROM = BlockPos.containing(FEET_X - 8, FEET_Y, FEET_Z + 9), WALL_TO = WALL_FROM.offset(16, 8, 0);
+    /** Translucent terrain before the wall, above the quads: it draws after the scene capture, in the pass the capture
+     *  split; and where it is on the quad plane. */
+    private static final BlockPos GLASS = BlockPos.containing(FEET_X, FEET_Y + 5, FEET_Z + 8);
+    private static final double GLASS_UP = 2.07;
     /** Eye to quad plane, and a quad's half size, in blocks. */
     private static final double DEPTH = 4, HALF = 0.45;
     /** Quad positions on that plane, in blocks right of / above the view centre. */
@@ -96,7 +100,7 @@ public class RenderTypeWorldScenario implements UIScenario {
 
     @Nullable private static volatile Scene shown;
     private static boolean listening;
-    private static boolean improvedTransparencyBefore;
+    @Nullable private static ImprovedTransparency transparency;
     @Nullable private static java.util.concurrent.CompletableFuture<Void> reload;
 
     @Override
@@ -108,12 +112,12 @@ public class RenderTypeWorldScenario implements UIScenario {
     @Override
     public void define(ScenarioBuilder s) {
         s.step("classic transparency", ctx -> {
-                    var option = Minecraft.getInstance().options.improvedTransparency();
-                    improvedTransparencyBefore = option.get();
-                    option.set(false);
+                    transparency = new ImprovedTransparency();
+                    transparency.set(false);
                 })
                 .teleportPlayer(FEET_X, FEET_Y, FEET_Z, 0, 0)
                 .fill(WALL_FROM, WALL_TO, Blocks.CONCRETE.lightGray().defaultBlockState())
+                .fill(GLASS, GLASS, Blocks.STAINED_GLASS.red().defaultBlockState())
                 .awaitClientChunk(WALL_FROM)
                 .waitUntil("the player stands in place", ctx -> ctx.mc().player != null
                         && ctx.mc().player.position().distanceToSqr(FEET_X, FEET_Y, FEET_Z) < 0.01)
@@ -127,12 +131,7 @@ public class RenderTypeWorldScenario implements UIScenario {
                 .step("screenshot", ctx -> ctx.screenshot("classic"))
                 .step("hide the quads, improved transparency", ctx -> {
                     scene(ctx).visible = false;
-                    // Iris turns improved transparency off whenever its shaders are on, with a pack or without one.
-                    if (IrisCompat.LOADED) {
-                        irisShadersBefore = IrisShaders.enabled();
-                        IrisShaders.set(false);
-                    }
-                    Minecraft.getInstance().options.improvedTransparency().set(true);
+                    transparency.set(true);
                 })
                 .waitUntil("the renderer uses it", ctx -> Minecraft.getInstance().gameRenderer.useImprovedTransparency())
                 .frames(10)
@@ -149,31 +148,10 @@ public class RenderTypeWorldScenario implements UIScenario {
                 .teardown("restore transparency, free the materials", ctx -> {
                     Scene scene = shown;
                     shown = null;
-                    Minecraft.getInstance().options.improvedTransparency().set(improvedTransparencyBefore);
+                    if (transparency != null) transparency.close();
+                    transparency = null;
                     if (scene != null) scene.materials.forEach(RenderTypeGraphMaterial::close);
-                    if (irisShadersBefore != null) IrisShaders.set(irisShadersBefore);
-                    irisShadersBefore = null;
                 });
-    }
-
-    /** Whether Iris's shaders were on before the improved half turned them off; {@code null}: untouched. */
-    @Nullable private static Boolean irisShadersBefore;
-
-    /** Iris's shader switch — only loaded when Iris is. */
-    private static final class IrisShaders {
-        static boolean enabled() {
-            return net.irisshaders.iris.Iris.getIrisConfig().areShadersEnabled();
-        }
-
-        static void set(boolean enabled) {
-            var config = net.irisshaders.iris.Iris.getIrisConfig();
-            config.setShadersEnabled(enabled);
-            try {
-                config.save();
-            } catch (java.io.IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
-        }
     }
 
     private static void build(TestContext ctx) {
@@ -246,6 +224,9 @@ public class RenderTypeWorldScenario implements UIScenario {
                     C[0] * w[3][0], C[1] * w[3][1], C[2] * w[3][2]);
             expect(ctx, mode + ": Scene Color shows the wall behind it", scene.sample(frame, COLUMNS[4], ROW),
                     w[4][0], w[4][1], w[4][2]);
+            float[] glass = scene.sample(frame, 0, GLASS_UP);
+            ctx.check(mode + ": translucent terrain draws", glass[0] > glass[1] + 0.1f && glass[0] > glass[2] + 0.1f,
+                    "reddish", rgb(glass));
             float[] m = scene.wallAtModel, k = scene.wallAtBlock;
             expect(ctx, mode + ": a multiply model part over the wall",
                     scene.sample(frame, COLUMNS[MODEL_COLUMN], LOW_ROW), C[0] * m[0], C[1] * m[1], C[2] * m[2]);
