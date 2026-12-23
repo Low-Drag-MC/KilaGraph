@@ -2380,7 +2380,8 @@ public class ShaderGraphCompiler {
         return GLSL_VERSION + "\n\n"
                 + "#moj_import <minecraft:dynamictransforms.glsl>\n"
                 + "#moj_import <minecraft:projection.glsl>\n\n"
-                + "in vec3 Position;\nin vec2 UV0;\nin vec3 Normal;\n\nout vec2 vUv;\nout vec3 vPos;\nout vec3 vNormal;\n\n"
+                // every attribute of the format, read or not: Vulkan numbers them by the format's order
+                + vertexAttributes(PREVIEW_SETTINGS.vertexFormatElements()) + "\nout vec2 vUv;\nout vec3 vPos;\nout vec3 vNormal;\n\n"
                 + "void main() {\n"
                 + "    vUv = UV0;\n"
                 + "    vPos = Position;\n"
