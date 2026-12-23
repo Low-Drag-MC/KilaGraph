@@ -111,6 +111,9 @@ neoForge {
             // "REGISTRYDUMP": For getting the contents of all registries.
             systemProperty 'forge.logging.markers', 'REGISTRIES'
 
+            // Without it the golden tests are not registered: a mod depending on KilaGraph doesn't have these files
+            systemProperty 'kilagraph.golden.dir', file('src/test/resources/kilagraph/golden').absolutePath
+
             // Recommended logging level for the console
             // You can set various levels here.
             // Please read: https://stackoverflow.com/questions/2031163/when-to-use-the-different-log-levels
