@@ -160,6 +160,15 @@ public final class PackSurface {
         return PackPrograms.replaces(ShaderKey.ENTITIES_EYES);
     }
 
+    /**
+     * How a host has the pack in use make a surface glow in its emission colour, by what the pack's programs read and
+     * write. What {@link PackGlow#UNTOLD} leaves to the host is a colour it adds itself, over the frame the pack has
+     * lit: a program of the pack would show it lit, dark at night. That with no pack. Render thread.
+     */
+    public static PackGlow glow() {
+        return PackPrograms.glow();
+    }
+
     /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
     static void validate() {
         PROGRAMS.validate(Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());

@@ -14,8 +14,8 @@ public enum PackSurfaceOutput {
     SURFACE_AND_EMISSION,
     /**
      * The surface's emission colour alone, as the colour, and nothing where it is black: drawn over {@link #SURFACE} by
-     * a host that adds the glow itself, through a program no light reaches (the glowing eyes'). Not in a pack that
-     * draws that program in the place of what is under it ({@link PackSurface#replacesUnderGlow}).
+     * a host that adds the glow itself, through a program no light reaches (the glowing eyes'). Which of the two a pack
+     * takes, {@link PackSurface#glow} says.
      */
     EMISSION
 }

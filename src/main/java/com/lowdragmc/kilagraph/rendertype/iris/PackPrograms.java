@@ -10,17 +10,19 @@ import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.pipeline.programs.ShaderKey;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
 import net.irisshaders.iris.shaderpack.properties.ProgramDirectives;
+import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiPredicate;
 
 /**
  * What the pack in use says of its own programs, which decides the ones a surface is drawn with. Read from what Iris
- * parsed of the pack, its options applied, once per pipeline; no pack is known by its name.
+ * parsed of the pack and linked of it, its options applied, once per pipeline; no pack is known by its name.
  *
  * <p>Render thread. Links against Iris: only touch it when Iris is installed.</p>
  */
@@ -39,6 +41,8 @@ final class PackPrograms {
     // the answers in the pipeline whose serial this is
     private static final Map<ShaderKey, Boolean> REPLACES = new EnumMap<>(ShaderKey.class);
     private static final Map<ShaderKey, PackProgramKey> SEE_THROUGH = new EnumMap<>(ShaderKey.class);
+    @Nullable
+    private static PackGlow glow;
     private static int serial;
 
     private PackPrograms() {}
@@ -57,6 +61,26 @@ final class PackPrograms {
             Factors colour = drawn.length == 0 ? blends.whole() : blends.of(drawn[0]);
             return colour != null && !colour.adds();
         }));
+    }
+
+    /** See {@link PackSurface#glow}. {@link PackGlow#UNTOLD} with no pack. */
+    static PackGlow glow() {
+        IrisRenderingPipeline pipeline = PackVariants.pipeline();
+        if (pipeline == null) return PackGlow.UNTOLD;
+        boolean replaces = replaces(ShaderKey.ENTITIES_EYES); // forgets those of another pipeline
+        if (glow == null) {
+            ShaderInstance entity = pipeline.getShaderMap().getShader(ShaderKey.ENTITIES_SOLID);
+            glow = PackGlow.of(replaces, buffers(pipeline, ShaderKey.ENTITIES_SOLID),
+                    buffers(pipeline, ShaderKey.ENTITIES_EYES),
+                    entity == null ? Set.of() : ActiveUniforms.samplers(entity.getId()).keySet());
+        }
+        return glow;
+    }
+
+    private static int[] buffers(IrisRenderingPipeline pipeline, ShaderKey key) {
+        return ((IrisRenderingPipelineAccessor) pipeline).kilagraph$resolver().resolve(key.getProgram())
+                .map(source -> source.getDirectives().getDrawBuffers())
+                .orElse(new int[0]);
     }
 
     /**
@@ -91,6 +115,7 @@ final class PackPrograms {
         if (now == serial) return;
         REPLACES.clear();
         SEE_THROUGH.clear();
+        glow = null;
         serial = now;
     }
 
