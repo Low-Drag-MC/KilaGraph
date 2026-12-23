@@ -295,15 +295,15 @@ public final class IrisSurfaceRegistry {
 
     /**
      * Suffix the collision-prone identifiers in {@code glsl} with {@code id}: the {@code KG_Material} block
-     * name + its {@code kg_material} instance (different fields per material) and the per-compile gradient
-     * builder prefix {@code kg_grad_} (gradient counters reset per compile). Word-boundary matched so a
-     * larger identifier that merely contains the token is left alone.
+     * name + its {@code kg_material} instance (different fields per material) and the per-compile gradient and
+     * curve builder prefixes {@code kg_grad_}/{@code kg_curve_} (their counters reset per compile). Word-boundary
+     * matched so a larger identifier that merely contains the token is left alone.
      */
     private static String namespace(String glsl, int id) {
         return glsl
                 .replaceAll("\\bKG_Material\\b", "KG_Material_" + id)
                 .replaceAll("\\bkg_material\\b", "kg_material_" + id)
-                .replace("kg_grad_", "kg_grad_" + id + "_");
+                .replaceAll("\\bkg_(grad|curve)_(?=\\d)", "kg_$1_" + id + "_");
     }
 
     /** The GLSL block name carrying the per-material UBO for surface {@code id} (bound at draw). */

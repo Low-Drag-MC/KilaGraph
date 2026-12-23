@@ -23,9 +23,10 @@ import java.util.List;
  * Converts a {@code vec3} between coordinate spaces — Unity's Transform node, adapted to Minecraft's
  * available matrices. Spaces: <b>object</b> (model space — per draw, or per instance on a GPU-instancing
  * pipeline; see the seams below), <b>view</b> (eye space), <b>world</b>
- * (absolute world), <b>clip</b>. Reachable because MC exposes {@code ModelViewMat} (object→view) and
+ * (absolute world), <b>camera_relative</b> (world minus the camera position, exact far from the origin),
+ * <b>clip</b>. Reachable because MC exposes {@code ModelViewMat} (object→view) and
  * {@code ProjMat} (view→clip), and KilaGraph precomputes the inverses + camera view matrix into the
- * {@code KG_Transforms} block (+ the camera world position from {@code globals.glsl}). View is the hub:
+ * {@code KG_Transforms} block (+ the camera world position). View is the hub:
  * {@code from → view → to}. The object↔view leg goes through the compiler's
  * {@link ShaderCompileContext#objectToViewMatrix()} / {@link ShaderCompileContext#viewToObjectMatrix()}
  * seams rather than reading {@code ModelViewMat} directly, so on a GPU-instancing pipeline (no per-draw
@@ -68,9 +69,10 @@ public class TransformNode extends ShaderNode {
     // Transform reaches two spaces the surface-quantity nodes cannot (see GeometrySpaces#SURFACE): clip on
     // both sides, and screen as a target only — a perspective divide has no inverse to read a value back in.
     private static final List<String> SPACES = List.of(GeometrySpaces.OBJECT, GeometrySpaces.VIEW,
-            GeometrySpaces.WORLD, GeometrySpaces.CLIP, GeometrySpaces.TANGENT);
+            GeometrySpaces.WORLD, GeometrySpaces.CLIP, GeometrySpaces.TANGENT, GeometrySpaces.CAMERA_RELATIVE);
     private static final List<String> TARGETS = List.of(GeometrySpaces.OBJECT, GeometrySpaces.VIEW,
-            GeometrySpaces.WORLD, GeometrySpaces.CLIP, GeometrySpaces.SCREEN, GeometrySpaces.TANGENT);
+            GeometrySpaces.WORLD, GeometrySpaces.CLIP, GeometrySpaces.SCREEN, GeometrySpaces.TANGENT,
+            GeometrySpaces.CAMERA_RELATIVE);
     private static final List<String> TYPES = List.of("position", "direction", "normal");
 
     @Override
@@ -141,7 +143,8 @@ public class TransformNode extends ShaderNode {
             // world is absolute; camera-relative = world - cameraPos (positions only), then rotate to view.
             case "world" -> noTranslate
                     ? viewMat(ctx) + " * " + v4
-                    : viewMat(ctx) + " * (" + v4 + " - vec4(" + cameraPos(ctx) + ", 0.0))";
+                    : viewMat(ctx) + " * (" + v4 + " - vec4(" + ctx.cameraWorldPos().code() + ", 0.0))";
+            case "camera_relative" -> viewMat(ctx) + " * " + v4;
             // clip(NDC)→view is an inverse projection: IProjMat * vec4(ndc, 1) yields homogeneous view
             // coords whose w must be divided out to recover the true view-space POSITION (perspective).
             // direction/normal carry no position (w=0) → keep the linear inverse, never divide (by ~0).
@@ -161,7 +164,8 @@ public class TransformNode extends ShaderNode {
             // un-rotate to camera-relative world, then add cameraPos back to get absolute world (positions only).
             case "world" -> noTranslate
                     ? iViewMat(ctx) + " * " + view4
-                    : "(" + iViewMat(ctx) + " * " + view4 + " + vec4(" + cameraPos(ctx) + ", 0.0))";
+                    : "(" + iViewMat(ctx) + " * " + view4 + " + vec4(" + ctx.cameraWorldPos().code() + ", 0.0))";
+            case "camera_relative" -> iViewMat(ctx) + " * " + view4;
             case "clip" -> projMat(ctx) + " * " + view4;
             // view→object, then project onto the object-space tangent basis (see toView).
             case "tangent" -> {
@@ -221,15 +225,6 @@ public class TransformNode extends ShaderNode {
     /** clip→view: the precomputed inverse projection from our KG_Transforms block (no per-pixel inverse). */
     private String iProjMat(ShaderCompileContext ctx) {
         return ctx.transformField("IProjMat", GlslType.MAT4).code();
-    }
-
-    /** Absolute world camera position. MC stores CameraBlockPos = floor(camPos) and CameraOffset =
-     *  floor(camPos) - camPos, so camPos = block - offset — precise arbitrarily far from the origin.
-     *  Always the KG_Transforms split pair (identical values; MC's Globals block isn't reachable inside a
-     *  pack program, and one unconditional source keeps all compile modes identical). */
-    private String cameraPos(ShaderCompileContext ctx) {
-        return "(vec3(" + ctx.transformField("CameraBlockPos", GlslType.VEC3).code() + ") - "
-                + ctx.transformField("CameraOffset", GlslType.VEC3).code() + ")";
     }
 
     @Override

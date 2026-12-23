@@ -1,5 +1,7 @@
 package com.lowdragmc.kilagraph.graph.exec;
 
+import com.lowdragmc.kilagraph.graph.type.Vectors;
+
 import java.util.Objects;
 
 /**
@@ -180,8 +182,8 @@ public final class NumericLane {
     // ---- equality ---------------------------------------------------------------------------
 
     /**
-     * Equality for the {@code Equals} / {@code NotEquals} nodes: numbers compare by value, everything
-     * else by {@link Objects#equals}.
+     * Equality for the nodes that compare values: numbers compare by value, a float vector with a double
+     * one of the same width as if both were double, everything else by {@link Objects#equals}.
      *
      * <p>{@code Objects.equals} alone was the mirror image of the precision bug. {@code Long.equals}
      * requires the other side to be a {@code Long}, so a 5 that arrived as an {@code Integer} and a 5
@@ -190,6 +192,8 @@ public final class NumericLane {
      */
     public static boolean valuesEqual(Object a, Object b) {
         if (a instanceof Number na && b instanceof Number nb) return numbersEqual(na, nb);
+        if (Vectors.isDouble(a) && !Vectors.isDouble(b)) return a.equals(Vectors.convert(b, a.getClass()));
+        if (Vectors.isDouble(b) && !Vectors.isDouble(a)) return b.equals(Vectors.convert(a, b.getClass()));
         return Objects.equals(a, b);
     }
 

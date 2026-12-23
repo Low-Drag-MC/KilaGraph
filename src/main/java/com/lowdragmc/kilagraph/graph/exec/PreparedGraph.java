@@ -685,8 +685,8 @@ public final class PreparedGraph {
         /**
       * Each input's declared type at prepare time, so {@link PreparedGraph#isFresh()} can tell when
       * LDLib2 has swapped a {@code Constant} out from under us. It only does that in
-      * {@code updateConstantForInput} when a redefine makes the port's type incompatible — which
-      * changes neither the port count nor any wire, so nothing else in the snapshot would notice.
+      * {@code updateConstantForInput} when a redefine changes the port's type — which changes
+      * neither the port count nor any wire, so nothing else in the snapshot would notice.
       * A reference compare per input is far cheaper than the map lookup it buys back.
       */
         final TypeHandle[] inputTypes;
@@ -712,7 +712,7 @@ public final class PreparedGraph {
          * <p>No new freshness check is needed, and that is worth stating because it looks like it
          * should be: {@link #isFresh()} already compares {@link #inputTypes} for every input, option
          * ports included, and {@code updateConstantForInput} only ever swaps a {@code Constant} when
-         * the port's type stopped being compatible — which is exactly what that comparison catches.</p>
+         * the port's type changed — which is exactly what that comparison catches.</p>
          */
         final int[] optionInputIndex;
 

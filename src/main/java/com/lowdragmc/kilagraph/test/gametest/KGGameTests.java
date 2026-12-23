@@ -8,6 +8,7 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.ConvertNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DeepGraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DeterminismGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.DifferentialGameTest;
+import com.lowdragmc.kilagraph.test.gametest.blueprint.DoubleVectorGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.EntityNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.ErrorPathGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.ExecCombinationsGameTest;
@@ -77,12 +78,15 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.StringNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.SubgraphExecGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.SubgraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VariableGameTest;
+import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorGoldenGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeExtrasGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorPinTypeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.WirePortalGameTest;
+import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.FarPositionShaderGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.RenderTypeGraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderCompilerGameTest;
+import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderGoldenGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderSubgraphGameTest;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -210,6 +214,8 @@ public final class KGGameTests {
             new Group(PreparedGraphGameTest::registerFunctions, PreparedGraphGameTest::register),
             new Group(SealedGraphConcurrencyGameTest::registerFunctions, SealedGraphConcurrencyGameTest::register),
             new Group(SealedGraphStressGameTest::registerFunctions, SealedGraphStressGameTest::register),
+            new Group(VectorGoldenGameTest::registerFunctions, VectorGoldenGameTest::register),
+            new Group(DoubleVectorGameTest::registerFunctions, DoubleVectorGameTest::register),
             new Group(VectorNodeGameTest::registerFunctions, VectorNodeGameTest::register),
             new Group(VectorNodeExtrasGameTest::registerFunctions, VectorNodeExtrasGameTest::register),
             new Group(VectorPinTypeGameTest::registerFunctions, VectorPinTypeGameTest::register),
@@ -222,6 +228,8 @@ public final class KGGameTests {
     private static final List<Group> RENDER_TYPE_GRAPH = List.of(
             new Group(RenderTypeGraphGameTest::registerFunctions, RenderTypeGraphGameTest::register),
             new Group(ShaderCompilerGameTest::registerFunctions, ShaderCompilerGameTest::register),
+            new Group(ShaderGoldenGameTest::registerFunctions, ShaderGoldenGameTest::register),
+            new Group(FarPositionShaderGameTest::registerFunctions, FarPositionShaderGameTest::register),
             new Group(ShaderSubgraphGameTest::registerFunctions, ShaderSubgraphGameTest::register));
 
     public static void init(IEventBus eventBus) {

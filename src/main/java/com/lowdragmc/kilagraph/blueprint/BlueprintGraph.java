@@ -56,6 +56,10 @@ public class BlueprintGraph extends Graph {
         // KilaGraph collections
         types.add(KGTypeHandles.LIST);
         types.add(KGTypeHandles.MAP);
+        // the float vectors are registered by the vector nodes' own ports
+        types.add(KGTypeHandles.VEC2D);
+        types.add(KGTypeHandles.VEC3D);
+        types.add(KGTypeHandles.VEC4D);
         // Minecraft (LDLib2-provided)
         types.add(TypeHandles.DIRECTION);
         types.add(TypeHandles.BLOCK);

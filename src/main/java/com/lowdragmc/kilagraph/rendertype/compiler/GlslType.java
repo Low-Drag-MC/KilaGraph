@@ -28,7 +28,10 @@ public enum GlslType {
     GRADIENT("KG_Gradient", 0),
     /** A Unity-style float curve ({@code KG_Curve} struct). Opaque like {@link #GRADIENT}: it never does
      *  arithmetic, only feeds {@code kg_sampleCurve(...)}. See {@link CurveGlsl}. */
-    CURVE("KG_Curve", 0);
+    CURVE("KG_Curve", 0),
+    /** The camera's block ({@code kg_transforms.CameraBlockPos}). No graph port carries it, so like the opaque
+     *  types it has no float components; read as a number it converts through {@code vec3}. */
+    IVEC3("ivec3", 0);
 
     private final String glsl;
     private final int components;
@@ -57,7 +60,7 @@ public enum GlslType {
      *  smoothly interpolated in GLSL, so a vsh {@code out}/fsh {@code in} of one requires the {@code flat}
      *  qualifier (else the shader fails to link). */
     public boolean requiresFlat() {
-        return this == INT || this == BOOL;
+        return this == INT || this == BOOL || this == IVEC3;
     }
 
     /** The float-vector type for a given component count (1&rarr;FLOAT, 2&rarr;VEC2, ...). */

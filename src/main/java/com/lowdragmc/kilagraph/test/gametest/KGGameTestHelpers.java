@@ -20,7 +20,12 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.VariableNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import java.util.Objects;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import org.joml.Vector2f;
 
 /**
@@ -105,6 +110,16 @@ public final class KGGameTestHelpers {
     /** Wire an output port -> input port. */
     public static void wire(Graph graph, PortModel dst, PortModel src) {
         graph.graphModel.createWire(dst, src);
+    }
+
+    public static CompoundTag save(CustomGraphModelImpl model, HolderLookup.Provider provider) {
+        var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, provider);
+        model.serialize(out);
+        return out.buildResult();
+    }
+
+    public static void load(CustomGraphModelImpl model, CompoundTag saved, HolderLookup.Provider provider) {
+        model.deserialize(TagValueInput.create(ProblemReporter.DISCARDING, provider, saved));
     }
 
     // ---- subgraphs, i.e. blueprint "functions" -----------------------------------------

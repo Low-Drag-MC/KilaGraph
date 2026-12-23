@@ -15,7 +15,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefi
 /**
  * Unity's Camera node: the current camera's spatial + projection properties.
  * <ul>
- *   <li>{@code Position} — absolute world camera position (from {@code Globals.CameraBlockPos} + {@code CameraOffset}).</li>
+ *   <li>{@code Position} — absolute world camera position ({@code KG_Transforms}' {@code CameraBlockPos - CameraOffset}).</li>
  *   <li>{@code Direction} — camera forward (world space), {@code IViewMat * (0,0,-1)}.</li>
  *   <li>{@code Up} — camera up (world space), {@code IViewMat * (0,1,0)}.</li>
  *   <li>{@code Right} — camera right (world space), {@code IViewMat * (1,0,0)}.</li>
@@ -49,10 +49,7 @@ public class CameraNode extends ShaderNode {
     public void compile(ShaderCompileContext ctx) {
         // All camera data from KilaGraph's own KG_Transforms block (same values as Minecraft's
         // Globals/Projection, no #moj_import) — keeps camera-reading graphs injectable under a shaderpack.
-        // Absolute world camera position, MC's exact precision-split form: camPos = block - offset.
-        ctx.output("Position", new ShaderExpr("(vec3("
-                + ctx.transformField("CameraBlockPos", GlslType.VEC3).code() + ") - "
-                + ctx.transformField("CameraOffset", GlslType.VEC3).code() + ")", GlslType.VEC3));
+        ctx.output("Position", ctx.cameraWorldPos());
         ctx.output("ScreenSize", ctx.screenSize());
 
         // Camera basis in world space: view-space axes transformed by the inverse view matrix (view->world).

@@ -15,8 +15,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefi
  * {@code a != b}, the inverse of {@code Equals}. Both inputs are typed UNKNOWN unless a type is picked
  * ({@link ComparedType}).
  *
- * <p>Numbers compare by value, everything else by {@code Objects.equals} — see
- * {@link NumericLane#valuesEqual} for why that distinction has to exist.</p>
+ * <p>See {@link NumericLane#valuesEqual} for what counts as equal.</p>
  */
 @NodeAttribute(name = "cmp_neq", group = "compare", graphTypes = BlueprintGraph.class)
 public class NotEqualsNode extends AnnotatedNode {
@@ -34,8 +33,8 @@ public class NotEqualsNode extends AnnotatedNode {
             ctx.addInputPort("a", TypeHandles.UNKNOWN);
             ctx.addInputPort("b", TypeHandles.UNKNOWN);
         } else {
-            ComparedType.addInput(ctx, this, "a", type);
-            ComparedType.addInput(ctx, this, "b", type);
+            ComparedType.addInput(ctx, "a", type);
+            ComparedType.addInput(ctx, "b", type);
         }
     }
 

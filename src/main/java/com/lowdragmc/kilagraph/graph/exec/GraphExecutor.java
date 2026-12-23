@@ -1,9 +1,12 @@
 package com.lowdragmc.kilagraph.graph.exec;
 
 import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
+import com.lowdragmc.kilagraph.graph.type.KGTypeHandles;
+import com.lowdragmc.kilagraph.graph.type.Vectors;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.port.PortDirection;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
@@ -20,6 +23,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.WirePortalModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.ModifierFlags;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -752,10 +756,7 @@ public final class GraphExecutor {
         VariableStore childStore = childStoreFor(node);
         for (PreparedGraph.SubBinding bind : node.subBindings) {
             if (bind.isExec() || !bind.read() || bind.outerIn() == null) continue;
-            Object value = bind.outerInIndex() >= 0
-                    ? pullInput(node, bind.outerInIndex(), Object.class)
-                    : pullInput(bind.outerIn(), Object.class);
-            childStore.put(bind.decl().getName(), value);
+            bindParameter(childStore, node, bind);
         }
         var childExec = checkoutChild(node, inner, childStore);
         var subFrame = new SubgraphFrame(childExec, this, frame, node, inner);
@@ -782,7 +783,7 @@ public final class GraphExecutor {
             if (mods == null || !mods.hasFlag(ModifierFlags.READ)) continue;
             PortModel outerInput = lookupSubgraphPort(sub, v, true, mods);
             if (outerInput == null) continue;
-            childStore.put(v.getName(), pullInput(outerInput, Object.class));
+            childStore.put(v.getName(), asDeclared(v.getDataTypeHandle(), pullInput(outerInput, Object.class)));
         }
         var childExec = checkoutChild(null, inner, childStore);
         var subFrame = new SubgraphFrame(childExec, this, frame, node, inner);
@@ -800,6 +801,19 @@ public final class GraphExecutor {
      * index 0 every time.</p>
      */
     @Nullable private Map<PreparedGraph.Node, List<GraphExecutor>> subPool;
+
+    /**
+     * Bind the value feeding {@code bind}'s call-site input to its parameter in {@code childStore}
+     * ({@link #asDeclared}), without boxing a number when the call site's snapshot knows the input.
+     */
+    private void bindParameter(VariableStore childStore, PreparedGraph.Node node, PreparedGraph.SubBinding bind) {
+        TypeHandle type = bind.decl().getDataTypeHandle();
+        if (bind.outerInIndex() >= 0) {
+            storeAsDeclared(childStore.cell(bind.decl().getName()), type, node, bind.outerInIndex());
+        } else {
+            childStore.put(bind.decl().getName(), asDeclared(type, pullInput(bind.outerIn(), Object.class)));
+        }
+    }
 
     /**
      * A child executor for {@code inner}, taken from the pool if one is free.
@@ -1401,8 +1415,10 @@ public final class GraphExecutor {
         if (n.op != Intrinsics.NONE && opt(Opt.INTRINSICS) && evalIntrinsic(n)) return;
         switch (n.dataKind) {
             // 1) Constant node — read the constant value directly.
-            case CONSTANT -> writeAllOutputs(n,
-                    n.constantNode.tryGetValue(n.constantNode.getDataType()).result().orElse(null));
+            case CONSTANT -> {
+                var constant = n.constantNode.tryGetValue(Object.class);
+                writeAllOutputs(n, constant.isSuccess() ? constant.getOrThrow() : null);
+            }
 
             // 2) Variable node — defer to the environment (which checks store then default).
             case VARIABLE -> evaluateVariable(n);
@@ -1830,17 +1846,28 @@ public final class GraphExecutor {
      * {@code Object} — which boxed every float on the way out of the port table — and then put that
      * box into a {@code Map<String,Object>}. Here the producing slot's kind is read directly and raw
      * bits are copied across.</p>
+     *
+     * <p>The value is stored as the type the input declares ({@link #asDeclared}).</p>
      */
     void assignVariable(PreparedGraph.Node owner, int inputIndex, String name) {
         if (name == null || name.isEmpty()) return;
+        TypeHandle type = owner.inputTypes[inputIndex];
         if (!opt(Opt.VARIABLE_CELLS)) {
-            env.variables().put(name, pullInput(owner, inputIndex, Object.class));
+            env.variables().put(name, asDeclared(type, pullInput(owner, inputIndex, Object.class)));
             return;
         }
-        VarCell cell = cellFor(owner.index, name);
+        storeAsDeclared(cellFor(owner.index, name), type, owner, inputIndex);
+    }
+
+    /**
+     * The value feeding {@code owner}'s input {@code inputIndex} into {@code cell} ({@link #asDeclared}).
+     * A number stays in its lane, converted there if its kind has to change.
+     */
+    private void storeAsDeclared(VarCell cell, @Nullable TypeHandle type, PreparedGraph.Node owner, int inputIndex) {
         int srcSlot = owner.inputSourceSlots[inputIndex];
+        byte declared = laneKindOf(type);
         if (srcSlot < 0) {
-            cell.setObject(readConstant(owner.inputConstants[inputIndex], Object.class));
+            storeObjectAsDeclared(cell, type, declared, readConstant(owner.inputConstants[inputIndex], Object.class));
             return;
         }
         PreparedGraph.Node src = owner.inputSourceOwners[inputIndex];
@@ -1849,8 +1876,94 @@ public final class GraphExecutor {
             return;
         }
         byte k = kinds[srcSlot];
-        if (k == KIND_OBJECT) cell.setObject(slots[srcSlot]);
-        else cell.setNum(k, nums[srcSlot]);
+        if (k == KIND_OBJECT) {
+            storeObjectAsDeclared(cell, type, declared, slots[srcSlot]);
+            return;
+        }
+        long bits = nums[srcSlot];
+        if (declared != KIND_OBJECT) {
+            cell.setNum(declared, declared == k ? bits : convertNum(k, declared, bits));
+        } else if (type != null && convertsOutOfLane(type.resolve())) {
+            cell.setObject(asDeclared(type, boxed(k, bits)));
+        } else {
+            cell.setNum(k, bits);
+        }
+    }
+
+    private static void storeObjectAsDeclared(VarCell cell, @Nullable TypeHandle type, byte declared, @Nullable Object value) {
+        if (declared != KIND_OBJECT && value instanceof Number n) {
+            cell.setNum(declared, switch (declared) {
+                case KIND_FLOAT -> Float.floatToRawIntBits(n.floatValue());
+                case KIND_DOUBLE -> Double.doubleToRawLongBits(n.doubleValue());
+                case KIND_INT -> n.intValue();
+                default -> n.longValue();
+            });
+        } else {
+            cell.setObject(asDeclared(type, value));
+        }
+    }
+
+    /**
+     * A value as a variable declared {@code type} holds it, whether {@code SetVar} writes it or a
+     * subgraph call binds it to a parameter.
+     *
+     * <p>A wire only checks that its two ends are compatible and leaves the conversion to the reading
+     * node. A variable has none, so without this a Float variable set from double math would hold a
+     * {@code Double} and a host reading it by its declaration would meet the wrong class.</p>
+     *
+     * <p>A VECTOR variable takes any width and precision as it is, and a value no pin would convert is
+     * left alone.</p>
+     */
+    static Object asDeclared(@Nullable TypeHandle type, @Nullable Object value) {
+        if (value == null || type == null || KGTypeHandles.VECTOR.equals(type)
+                || !(type.resolve() instanceof Class<?> declared) || declared.isInstance(value)) {
+            return value;
+        }
+        Object vector = Vectors.convert(value, declared);
+        if (vector == null) vector = Vectors.reshape(value, declared);
+        if (vector != null) return vector;
+        Object coerced = EvalContext.coerce(value, declared);
+        return coerced == null ? value : coerced;
+    }
+
+    private static byte laneKindOf(@Nullable TypeHandle type) {
+        if (type == null) return KIND_OBJECT;
+        var t = type.resolve();
+        if (t == Float.class) return KIND_FLOAT;
+        if (t == Double.class) return KIND_DOUBLE;
+        if (t == Integer.class) return KIND_INT;
+        if (t == Long.class) return KIND_LONG;
+        return KIND_OBJECT;
+    }
+
+    /**
+     * The declared classes outside the four lane kinds that {@link EvalContext#coerce} turns a number
+     * into; anything else (Number, Object, an UNKNOWN pin) keeps the number, and its lane, as it is.
+     */
+    private static boolean convertsOutOfLane(Type declared) {
+        return declared == String.class || declared == Short.class || declared == Byte.class;
+    }
+
+    /**
+     * A lane value of kind {@code from} as kind {@code to}, with the result {@code Number.xxxValue()}
+     * gives — a long to a float must round once, not through a double.
+     */
+    static long convertNum(byte from, byte to, long bits) {
+        return switch (to) {
+            case KIND_FLOAT -> Float.floatToRawIntBits(switch (from) {
+                case KIND_DOUBLE -> (float) Double.longBitsToDouble(bits);
+                case KIND_INT -> (float) (int) bits;
+                case KIND_LONG -> (float) bits;
+                default -> Float.intBitsToFloat((int) bits);
+            });
+            case KIND_DOUBLE -> Double.doubleToRawLongBits(numAsDouble(from, bits));
+            case KIND_INT -> switch (from) {
+                case KIND_FLOAT -> (int) Float.intBitsToFloat((int) bits);
+                case KIND_DOUBLE -> (int) Double.longBitsToDouble(bits);
+                default -> (int) bits;
+            };
+            default -> numAsLong(from, bits);
+        };
     }
 
     /** The cell {@code name} resolves to for the node at {@code nodeIndex}. @see #varCells */
@@ -1892,10 +2005,7 @@ public final class GraphExecutor {
             VariableStore childStore = childStoreFor(node);
             for (PreparedGraph.SubBinding bind : node.subBindings) {
                 if (bind.isExec() || !bind.read() || bind.outerIn() == null) continue;
-                Object value = bind.outerInIndex() >= 0
-                        ? pullInput(node, bind.outerInIndex(), Object.class)
-                        : pullInput(bind.outerIn(), Object.class);
-                childStore.put(bind.decl().getName(), value);
+                bindParameter(childStore, node, bind);
             }
             GraphExecutor childExec = checkoutChild(node, inner, childStore);
             // The child has run nothing yet, so nothing has resolved its graph. runOutputs() used to
@@ -1928,7 +2038,7 @@ public final class GraphExecutor {
             if (mods == null || !mods.hasFlag(ModifierFlags.READ)) continue;
             PortModel outerInput = lookupSubgraphPort(sub, v, true, mods);
             if (outerInput == null) continue;
-            childStore.put(v.getName(), pullInput(outerInput, Object.class));
+            childStore.put(v.getName(), asDeclared(v.getDataTypeHandle(), pullInput(outerInput, Object.class)));
         }
 
         var childEnv = env.createChild(childStore);
@@ -2087,8 +2197,8 @@ public final class GraphExecutor {
 
     /**
      * For a graph OUTPUT variable: find a writer-form {@link IVariableNode} (one with an INPUT-side
-     * port — the "set" representation) and pull its value. Falls back to env store, then to the
-     * variable's declared default.
+     * port — the "set" representation) and pull its value, as the variable's declared type
+     * ({@link #asDeclared}). Falls back to env store, then to the variable's declared default.
      */
     private Object resolveOutputVariable(VariableDeclarationModelBase v, CustomGraphModelImpl gm) {
         if (opt(Opt.SUBGRAPH_PRERESOLVE) && prepared != null) return resolveOutputValue(v);
@@ -2102,7 +2212,7 @@ public final class GraphExecutor {
             var inputs = n.getInputsById();
             if (inputs.isEmpty()) continue;
             PortModel inputPort = inputs.values().iterator().next();
-            return pullInput(inputPort, Object.class);
+            return asDeclared(v.getDataTypeHandle(), pullInput(inputPort, Object.class));
         }
         // No writer node — fall back to env, then default.
         if (env.variables().contains(v.getName())) return env.variables().get(v.getName());
@@ -2124,7 +2234,7 @@ public final class GraphExecutor {
             for (PreparedGraph.Node n : prepared.variableWriters()) {
                 IVariable refVar = n.variableNode.getVariable();
                 if (refVar == null || !Objects.equals(refVar.getName(), wanted)) continue;
-                return pullInput(n, 0, Object.class);
+                return asDeclared(v.getDataTypeHandle(), pullInput(n, 0, Object.class));
             }
         }
         if (env.variables().contains(v.getName())) return env.variables().get(v.getName());
