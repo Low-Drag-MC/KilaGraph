@@ -26,15 +26,10 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
-import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import org.slf4j.Logger;
 
@@ -49,6 +44,11 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.capturing;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.fixture;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.read;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.report;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.write;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
@@ -66,7 +66,6 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
  * they did. Each node's pins under each combination are kept too, so a pin added to an old node fails even
  * where the old outputs' GLSL is unchanged.</p>
  */
-@GameTestHolder(Kilagraph.MODID)
 public final class ShaderGoldenGameTest {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -83,10 +82,10 @@ public final class ShaderGoldenGameTest {
     private ShaderGoldenGameTest() {
     }
 
-    @GameTest(template = "empty", timeoutTicks = 2400)
+    @GameTest(templateNamespace = Kilagraph.MODID, template = "empty", timeoutTicks = 2400)
     @PrefixGameTestTemplate(false)
     public static void shaderNodesCompileAsInV21_1_0_19(GameTestHelper helper) {
-        Path file = goldenDir().resolve(FILE);
+        Path file = fixture(FILE);
         if (capturing()) {
             List<String> problems = new ArrayList<>();
             CompoundTag captured = capture(problems);
@@ -379,44 +378,5 @@ public final class ShaderGoldenGameTest {
             if (!expected.contains(key)) return "unexpected " + key + " = " + actual.get(key);
         }
         return "equal";
-    }
-
-    private static boolean capturing() {
-        return Boolean.getBoolean("kilagraph.golden.capture");
-    }
-
-    /** The project's own fixtures, found from the run directory up. */
-    private static Path goldenDir() {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) dir = dir.getParent();
-        return (dir == null ? Path.of("") : dir).resolve("src/test/resources/kilagraph/golden");
-    }
-
-    private static void write(GameTestHelper helper, Path file, CompoundTag tag) {
-        try {
-            Files.createDirectories(file.getParent());
-            NbtIo.writeCompressed(tag, file);
-        } catch (IOException e) {
-            helper.fail("could not write " + file + ": " + e);
-        }
-    }
-
-    private static CompoundTag read(GameTestHelper helper, Path file) {
-        try {
-            return NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
-        } catch (IOException e) {
-            helper.fail("could not read " + file + ": " + e);
-            return null;
-        }
-    }
-
-    private static void report(GameTestHelper helper, List<String> failures, String what) {
-        if (failures.isEmpty()) {
-            helper.succeed();
-            return;
-        }
-        StringBuilder sb = new StringBuilder(failures.size() + " of " + what + " differ:");
-        for (int i = 0; i < Math.min(8, failures.size()); i++) sb.append("\n").append(failures.get(i));
-        helper.fail(sb.toString());
     }
 }

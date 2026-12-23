@@ -36,11 +36,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
-import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Quaternionf;
 import org.joml.Vector2f;
@@ -49,8 +46,6 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.slf4j.Logger;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -59,6 +54,11 @@ import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.capturing;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.fixture;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.read;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.report;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.write;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
@@ -76,7 +76,6 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
  * always did, and a graph saved before must load with the same wires, constants and options, its
  * constants re-saving to the same bytes.</p>
  */
-@GameTestHolder(Kilagraph.MODID)
 public final class VectorGoldenGameTest {
 
     private static final String EVAL_FILE = "vector_eval_v21_1_0_19.nbt";
@@ -93,10 +92,10 @@ public final class VectorGoldenGameTest {
     private VectorGoldenGameTest() {
     }
 
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(templateNamespace = Kilagraph.MODID, template = "empty", timeoutTicks = 400)
     @PrefixGameTestTemplate(false)
     public static void vectorNodesAnswerAsInV21_1_0_19(GameTestHelper helper) {
-        Path file = goldenDir().resolve(EVAL_FILE);
+        Path file = fixture(EVAL_FILE);
         if (capturing()) {
             write(helper, file, captureEval());
             helper.succeed();
@@ -118,11 +117,11 @@ public final class VectorGoldenGameTest {
         report(helper, failures, cases.size() + " cases");
     }
 
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(templateNamespace = Kilagraph.MODID, template = "empty", timeoutTicks = 400)
     @PrefixGameTestTemplate(false)
     public static void graphSavedByV21_1_0_19Loads(GameTestHelper helper) {
         HolderLookup.Provider provider = helper.getLevel().registryAccess();
-        Path file = goldenDir().resolve(GRAPH_FILE);
+        Path file = fixture(GRAPH_FILE);
         if (capturing()) {
             write(helper, file, captureGraph(provider));
             helper.succeed();
@@ -136,11 +135,11 @@ public final class VectorGoldenGameTest {
      * come back with the same pins in the same order and type, its wires and constants intact, and the
      * new precision option reading float — save the position inputs, now double ({@link #DOUBLE_SINCE}).
      */
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(templateNamespace = Kilagraph.MODID, template = "empty", timeoutTicks = 400)
     @PrefixGameTestTemplate(false)
     public static void positionNodesSavedByV21_1_0_19Load(GameTestHelper helper) {
         HolderLookup.Provider provider = helper.getLevel().registryAccess();
-        Path file = goldenDir().resolve(MC_GRAPH_FILE);
+        Path file = fixture(MC_GRAPH_FILE);
         if (capturing()) {
             write(helper, file, captureMcGraph(provider));
             helper.succeed();
@@ -763,46 +762,5 @@ public final class VectorGoldenGameTest {
         float[] out = new float[raw.length];
         for (int i = 0; i < raw.length; i++) out[i] = Float.intBitsToFloat(raw[i]);
         return out;
-    }
-
-    // ---- files
-
-    private static boolean capturing() {
-        return Boolean.getBoolean("kilagraph.golden.capture");
-    }
-
-    /** The project's own fixtures, found from the run directory up. */
-    private static Path goldenDir() {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) dir = dir.getParent();
-        return (dir == null ? Path.of("") : dir).resolve("src/test/resources/kilagraph/golden");
-    }
-
-    private static void write(GameTestHelper helper, Path file, CompoundTag tag) {
-        try {
-            Files.createDirectories(file.getParent());
-            NbtIo.writeCompressed(tag, file);
-        } catch (IOException e) {
-            helper.fail("could not write " + file + ": " + e);
-        }
-    }
-
-    private static CompoundTag read(GameTestHelper helper, Path file) {
-        try {
-            return NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
-        } catch (IOException e) {
-            helper.fail("could not read " + file + ": " + e);
-            return null;
-        }
-    }
-
-    private static void report(GameTestHelper helper, List<String> failures, String what) {
-        if (failures.isEmpty()) {
-            helper.succeed();
-            return;
-        }
-        StringBuilder sb = new StringBuilder(failures.size() + " of " + what + " differ:");
-        for (int i = 0; i < Math.min(8, failures.size()); i++) sb.append("\n").append(failures.get(i));
-        helper.fail(sb.toString());
     }
 }
