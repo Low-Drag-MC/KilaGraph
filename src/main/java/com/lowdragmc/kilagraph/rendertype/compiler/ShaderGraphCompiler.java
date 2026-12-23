@@ -902,6 +902,8 @@ public class ShaderGraphCompiler {
         // Vertex-injection: the position is the kg_vpos/kg_vnormal function parameter — the pack's own
         // iris_Position attribute (its ModelOffset equivalent stays outside f, added by the pack's chain).
         if (injectionVertex) return new ShaderExpr("kg_pos", GlslType.VEC3);
+        // A node preview is all fragment: the position it can read is the preview mesh's, as a varying.
+        if (preview && !injection) return new ShaderExpr("vPos", GlslType.VEC3);
         addInclude("minecraft:dynamictransforms.glsl");
         // A driven Position block replaces the mesh position for the WHOLE vsh — gl_Position, the fog
         // distances, kg_modelPos and the view direction all read this single seam.

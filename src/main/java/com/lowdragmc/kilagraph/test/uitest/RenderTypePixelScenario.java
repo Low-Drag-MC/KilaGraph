@@ -11,7 +11,9 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.format.VertexFormatPresets;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.SplitNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.fog.FogSphericalDistanceNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaDiscardBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.NormalNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.PositionNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.UVNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.VertexColorNode;
@@ -153,6 +155,7 @@ public class RenderTypePixelScenario implements UIScenario {
                 .step("camera planes and eye depth are reconstructed from the projection", RenderTypePixelScenario::depthReconstruction)
                 .step("the vertex stage moves geometry", RenderTypePixelScenario::vertexStage)
                 .step("custom vertex layouts deliver their attributes", RenderTypePixelScenario::vertexLayouts)
+                .step("a node preview reads its quad's attributes", RenderTypePixelScenario::nodePreview)
                 .step("Scene Color samples the captured frame", RenderTypePixelScenario::sceneColor)
                 .teardown("free the canvas", ctx -> {
                     Canvas canvas = ctx.get(CANVAS, null);
@@ -559,6 +562,28 @@ public class RenderTypePixelScenario implements UIScenario {
             } finally {
                 material.close();
             }
+        }
+    }
+
+    /** What a node's thumbnail draws: the port's value over a quad, its attributes read from the preview's own format. */
+    private static void nodePreview(TestContext ctx) {
+        int x = Canvas.SIZE * 5 / 8, y = Canvas.SIZE * 3 / 8;
+        float u = (x + 0.5f) / Canvas.SIZE, v = 1 - (y + 0.5f) / Canvas.SIZE;
+        preview(ctx, UVNode.class, x, y, u, v, 0);
+        preview(ctx, PositionNode.class, x, y, u * 2 - 1, v * 2 - 1, 0.5f);
+        preview(ctx, NormalNode.class, x, y, 0, 0, 1);
+        // a vertex-only node, which reads the position as the vertex stage does
+        float distance = new Vector3f(u * 2 - 1, v * 2 - 1, 0.5f).length();
+        preview(ctx, FogSphericalDistanceNode.class, x, y, distance, distance, distance);
+    }
+
+    private static void preview(TestContext ctx, Class<? extends Node> nodeClass, int x, int y, float r, float g, float b) {
+        Bare graph = bare();
+        var out = addNode(graph.graph(), nodeClass).getOutputsById().get("out");
+        RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(new ShaderGraphCompiler(graph.graph()).compilePreview(out));
+        ctx.require("the preview of " + nodeClass.getSimpleName() + " compiles", material != null);
+        try (material; NativeImage img = drawImage(ctx, material, new Matrix4f(), vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1))) {
+            expect(ctx, "the preview of " + nodeClass.getSimpleName(), rgba(img, x, y), r, g, b);
         }
     }
 
