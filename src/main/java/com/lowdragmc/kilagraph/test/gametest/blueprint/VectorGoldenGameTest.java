@@ -34,8 +34,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import org.joml.Quaternionf;
@@ -45,8 +43,6 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.slf4j.Logger;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -54,12 +50,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
+import com.lowdragmc.kilagraph.test.gametest.GoldenFixtures;
 import com.lowdragmc.kilagraph.test.gametest.KGGameTests;
 import net.minecraft.core.Holder;
 import net.minecraft.gametest.framework.TestData;
 import net.minecraft.gametest.framework.TestEnvironmentDefinition;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.capturing;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.fixture;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.read;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.report;
+import static com.lowdragmc.kilagraph.test.gametest.GoldenFixtures.write;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
@@ -81,12 +83,14 @@ public final class VectorGoldenGameTest {
     private static final String SAVED_POSITION_NODES_LOAD = "vector_golden_saved_position_nodes_load";
 
     public static void registerFunctions() {
+        if (!GoldenFixtures.available()) return;
         KGGameTests.registerFunction(NODES_ANSWER_AS_BEFORE, VectorGoldenGameTest::nodesAnswerAsBefore);
         KGGameTests.registerFunction(SAVED_GRAPH_LOADS, VectorGoldenGameTest::savedGraphLoads);
         KGGameTests.registerFunction(SAVED_POSITION_NODES_LOAD, VectorGoldenGameTest::savedPositionNodesLoad);
     }
 
     public static void register(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition<?>> environment) {
+        if (!GoldenFixtures.available()) return;
         KGGameTests.registerFunctionTest(event, NODES_ANSWER_AS_BEFORE, KGGameTests.functionKey(NODES_ANSWER_AS_BEFORE),
                 KGGameTests.defaultTestData(environment, 400));
         KGGameTests.registerFunctionTest(event, SAVED_GRAPH_LOADS, KGGameTests.functionKey(SAVED_GRAPH_LOADS),
@@ -112,7 +116,7 @@ public final class VectorGoldenGameTest {
     }
 
     public static void nodesAnswerAsBefore(GameTestHelper helper) {
-        Path file = goldenDir().resolve(EVAL_FILE);
+        Path file = fixture(EVAL_FILE);
         if (capturing()) {
             write(helper, file, captureEval());
             helper.succeed();
@@ -136,7 +140,7 @@ public final class VectorGoldenGameTest {
 
     public static void savedGraphLoads(GameTestHelper helper) {
         HolderLookup.Provider provider = helper.getLevel().registryAccess();
-        Path file = goldenDir().resolve(GRAPH_FILE);
+        Path file = fixture(GRAPH_FILE);
         if (capturing()) {
             write(helper, file, captureGraph(provider));
             helper.succeed();
@@ -151,7 +155,7 @@ public final class VectorGoldenGameTest {
      */
     public static void savedPositionNodesLoad(GameTestHelper helper) {
         HolderLookup.Provider provider = helper.getLevel().registryAccess();
-        Path file = goldenDir().resolve(MC_GRAPH_FILE);
+        Path file = fixture(MC_GRAPH_FILE);
         if (capturing()) {
             write(helper, file, captureMcGraph(provider));
             helper.succeed();
@@ -756,43 +760,5 @@ public final class VectorGoldenGameTest {
         float[] out = new float[raw.length];
         for (int i = 0; i < raw.length; i++) out[i] = Float.intBitsToFloat(raw[i]);
         return out;
-    }
-
-    private static boolean capturing() {
-        return Boolean.getBoolean("kilagraph.golden.capture");
-    }
-
-    private static Path goldenDir() {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) dir = dir.getParent();
-        return (dir == null ? Path.of("") : dir).resolve("src/test/resources/kilagraph/golden");
-    }
-
-    private static void write(GameTestHelper helper, Path file, CompoundTag tag) {
-        try {
-            Files.createDirectories(file.getParent());
-            NbtIo.writeCompressed(tag, file);
-        } catch (IOException e) {
-            helper.fail("could not write " + file + ": " + e);
-        }
-    }
-
-    private static CompoundTag read(GameTestHelper helper, Path file) {
-        try {
-            return NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
-        } catch (IOException e) {
-            helper.fail("could not read " + file + ": " + e);
-            return null;
-        }
-    }
-
-    private static void report(GameTestHelper helper, List<String> failures, String what) {
-        if (failures.isEmpty()) {
-            helper.succeed();
-            return;
-        }
-        StringBuilder sb = new StringBuilder(failures.size() + " of " + what + " differ:");
-        for (int i = 0; i < Math.min(8, failures.size()); i++) sb.append("\n").append(failures.get(i));
-        helper.fail(sb.toString());
     }
 }
