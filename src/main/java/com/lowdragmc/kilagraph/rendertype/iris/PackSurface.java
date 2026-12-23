@@ -153,8 +153,8 @@ public final class PackSurface {
     /**
      * Whether the pack in use puts what its glowing eyes' program draws in the place of what is there, rather than
      * adding it: one whose buffers hold data yet to be lit. A {@link PackSurfaceOutput#EMISSION} pass would black out
-     * there what it only faintly glows over, so a host draws {@link PackSurfaceOutput#SURFACE_AND_EMISSION} instead.
-     * False with no pack. Render thread.
+     * there what it only faintly glows over; what a host draws instead, {@link #glow} says. False with no pack. Render
+     * thread.
      */
     public static boolean replacesUnderGlow() {
         return PackPrograms.replaces(ShaderKey.ENTITIES_EYES);

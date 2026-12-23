@@ -12,6 +12,7 @@ import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
 import net.irisshaders.iris.shaderpack.properties.ProgramDirectives;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL20;
 import org.slf4j.Logger;
 
 import java.util.EnumMap;
@@ -67,12 +68,13 @@ final class PackPrograms {
     static PackGlow glow() {
         IrisRenderingPipeline pipeline = PackVariants.pipeline();
         if (pipeline == null) return PackGlow.UNTOLD;
-        boolean replaces = replaces(ShaderKey.ENTITIES_EYES); // forgets those of another pipeline
+        validate(pipeline);
         if (glow == null) {
             ShaderInstance entity = pipeline.getShaderMap().getShader(ShaderKey.ENTITIES_SOLID);
-            glow = PackGlow.of(replaces, buffers(pipeline, ShaderKey.ENTITIES_SOLID),
+            glow = PackGlow.of(replaces(ShaderKey.ENTITIES_EYES), buffers(pipeline, ShaderKey.ENTITIES_SOLID),
                     buffers(pipeline, ShaderKey.ENTITIES_EYES),
-                    entity == null ? Set.of() : ActiveUniforms.samplers(entity.getId()).keySet());
+                    entity == null ? Set.of() : ActiveUniforms.samplers(entity.getId()).keySet(),
+                    entity != null && GL20.glGetUniformLocation(entity.getId(), "nightVision") >= 0);
         }
         return glow;
     }
