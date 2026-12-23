@@ -2138,7 +2138,29 @@ public class ShaderGraphCompiler {
     private static void appendFunctions(StringBuilder sb, StageScope scope) {
         if (scope.functions.isEmpty()) return;
         sb.append('\n');
-        for (String fn : scope.functions.values()) sb.append(fn).append('\n');
+        for (var fn : scope.functions.entrySet()) {
+            if (providedByInclude(scope, fn.getKey())) continue;
+            sb.append(fn.getValue()).append('\n');
+        }
+    }
+
+    /** Functions each Minecraft include defines — an inline copy (FogGlsl/LightGlsl) is dropped when the
+     *  stage imports the include too, or the driver sees a redefinition. */
+    private static final Map<String, Set<String>> INCLUDE_FUNCTIONS = Map.of(
+            "minecraft:fog.glsl", Set.of("linear_fog_value", "total_fog_value", "apply_fog",
+                    "fog_spherical_distance", "fog_cylindrical_distance"),
+            "minecraft:light.glsl", Set.of("minecraft_compute_light", "minecraft_mix_light_separate",
+                    "minecraft_mix_light"),
+            "minecraft:projection.glsl", Set.of("projection_from_position"),
+            "minecraft:sample_lightmap.glsl", Set.of("sample_lightmap"),
+            "minecraft:matrix.glsl", Set.of("mat2_rotate_z"));
+
+    private static boolean providedByInclude(StageScope scope, String function) {
+        for (String include : scope.includes) {
+            Set<String> provided = INCLUDE_FUNCTIONS.get(include);
+            if (provided != null && provided.contains(function)) return true;
+        }
+        return false;
     }
 
     /** Append each used KG-managed UBO's std140 declaration, sorted by name so the generated source (and

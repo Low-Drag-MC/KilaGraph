@@ -4,8 +4,10 @@ import com.lowdragmc.kilagraph.graph.util.INodeDescription;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CurveGlsl;
+import com.lowdragmc.kilagraph.rendertype.compiler.FogGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.GradientGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.InjectionSnippet;
+import com.lowdragmc.kilagraph.rendertype.compiler.LightGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.compiler.StageError;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissionBlock;
@@ -131,7 +133,7 @@ public final class ShaderGoldenGameTest {
                 continue;
             }
             CompoundTag actual = compileCase(cls, c.getCompoundOrEmpty("options"), c.getStringOr("port", ""), c.getStringOr("target", ""));
-            CompoundTag expected = declareStructs(c.getCompoundOrEmpty("result"));
+            CompoundTag expected = corrected(c.getCompoundOrEmpty("result"));
             if (!expected.equals(actual)) failures.add(caseName(c) + ": " + firstDifference(expected, actual));
         }
         // a fixture of mostly incompatible or failed cases would compare nothing
@@ -159,11 +161,17 @@ public final class ShaderGoldenGameTest {
         report(helper, failures, cases.size() + " cases");
     }
 
+    private static final Map<String, List<String>> INCLUDED = Map.of(
+            "fog.glsl", List.of(FogGlsl.FN_LINEAR_FOG_VALUE, FogGlsl.FN_TOTAL_FOG_VALUE, FogGlsl.FN_APPLY_FOG,
+                    FogGlsl.FN_FOG_SPHERICAL_DISTANCE, FogGlsl.FN_FOG_CYLINDRICAL_DISTANCE),
+            "light.glsl", List.of(LightGlsl.FN_COMPUTE_LIGHT, LightGlsl.FN_MIX_LIGHT_SEPARATE, LightGlsl.FN_MIX_LIGHT));
+
     /**
-     * The one thing the release got wrong: its shaderpack snippets used the gradient and curve structs in places
-     * without declaring them, so the pack's program did not compile. Those are expected to declare them now.
+     * The two things the release got wrong, both GLSL that did not compile. Its shaderpack snippets used the gradient
+     * and curve structs in places without declaring them, and a stage importing {@code fog.glsl} or {@code light.glsl}
+     * could define that include's functions a second time.
      */
-    private static CompoundTag declareStructs(CompoundTag result) {
+    private static CompoundTag corrected(CompoundTag result) {
         String injection = result.getStringOr("injection", "");
         for (var struct : Map.of("KG_Gradient", GradientGlsl.STRUCT, "KG_Curve", CurveGlsl.STRUCT).entrySet()) {
             if (injection.contains(struct.getKey()) && !injection.contains("struct " + struct.getKey())) {
@@ -172,6 +180,14 @@ public final class ShaderGoldenGameTest {
         }
         CompoundTag out = result.copy();
         if (result.contains("injection")) out.putString("injection", injection);
+        for (String stage : List.of("vsh", "fsh")) {
+            String source = result.getStringOr(stage, "");
+            for (var include : INCLUDED.entrySet()) {
+                if (!source.contains("#moj_import <minecraft:" + include.getKey() + ">")) continue;
+                for (String fn : include.getValue()) source = source.replace(fn + "\n", "");
+                out.putString(stage, source);
+            }
+        }
         return out;
     }
 
