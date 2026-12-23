@@ -1,12 +1,24 @@
 package com.lowdragmc.kilagraph.test.uitest;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
+import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
+import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.channel.SplitNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.PositionNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.TiledWorldPositionNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.interpolation.LerpNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.range.OneMinusNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.round.StepNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.Bare;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.registry.RegistrationEnvironment;
 import com.lowdragmc.lowdraglib2.registry.annotation.LDLRegisterClient;
 import com.lowdragmc.lowdraglib2.uitest.ScenarioBuilder;
@@ -42,8 +54,11 @@ import java.util.List;
 import java.util.Locale;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.bare;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposed;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.settings;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.vec3;
 
@@ -51,24 +66,29 @@ import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.vec3;
  * KilaGraph quads drawn into a real world frame (via {@link SubmitCustomGeometryEvent}), so through the level
  * renderer's own passes, against a wall of known colour — with classic transparency, and with improved
  * (order-independent) transparency, where blended custom geometry draws in the OIT phases or, for a blend they
- * can't express, in the solid phase — as does that blend through a model and a block submit.
+ * can't express, in the solid phase — as does that blend through a model and a block submit. Blended quads below take
+ * their colour and alpha from the camera-relative and tiled world positions and from a curve.
  */
 @LDLRegisterClient(name = "kg_rt_world", group = "kilagraph", registry = UIScenario.REGISTRY,
         environment = RegistrationEnvironment.DEV_ONLY)
 public class RenderTypeWorldScenario implements UIScenario {
 
-    /** On the superflat surface, looking due south. */
-    private static final double FEET_X = 0.5, FEET_Y = -60, FEET_Z = 0.5;
+    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to 2 blocks. */
+    private static final double FEET_X = 20_000_008.5, FEET_Y = -60, FEET_Z = 20_000_000.5;
     /** A known backdrop behind the quads. */
-    private static final BlockPos WALL_FROM = new BlockPos(-8, -60, 9), WALL_TO = new BlockPos(8, -52, 9);
+    private static final BlockPos WALL_FROM = BlockPos.containing(FEET_X - 8, FEET_Y, FEET_Z + 9), WALL_TO = WALL_FROM.offset(16, 8, 0);
     /** Eye to quad plane, and a quad's half size, in blocks. */
     private static final double DEPTH = 4, HALF = 0.45;
     /** Quad positions on that plane, in blocks right of / above the view centre. */
     private static final double[] COLUMNS = {-3.2, -1.6, 0, 1.6, 3.2};
     private static final double ROW = 1.0;
-    /** A row below: a model part and a block model, each of the multiply material, at columns 1 and 3. */
+    /** A row below: a model part and a block model, each of the multiply material, at columns 1 and 3; between them
+     *  the quads that are {@link #split} down the middle. */
     private static final double LOW_ROW = -0.8;
     private static final int MODEL_COLUMN = 1, BLOCK_COLUMN = 3;
+    private static final int CAMERA_RELATIVE_COLUMN = 0, TILED_COLUMN = 2, CURVE_COLUMN = 4;
+    private static final int[] SPLIT_COLUMNS = {CAMERA_RELATIVE_COLUMN, TILED_COLUMN, CURVE_COLUMN};
+    private static final String[] SPLIT_NAMES = {"camera-relative position", "tiled world position", "curve"};
     private static final int FULL_BRIGHT = 0x00F000F0;
     private static final float TOL = 5f / 255f;
     /** The blended quads' colour, (0.5, 0.25, 0). */
@@ -130,9 +150,9 @@ public class RenderTypeWorldScenario implements UIScenario {
                     Scene scene = shown;
                     shown = null;
                     Minecraft.getInstance().options.improvedTransparency().set(improvedTransparencyBefore);
+                    if (scene != null) scene.materials.forEach(RenderTypeGraphMaterial::close);
                     if (irisShadersBefore != null) IrisShaders.set(irisShadersBefore);
                     irisShadersBefore = null;
-                    if (scene != null) scene.materials.forEach(RenderTypeGraphMaterial::close);
                 });
     }
 
@@ -169,6 +189,11 @@ public class RenderTypeWorldScenario implements UIScenario {
         scene.multiply = scene.add(ctx, blended(BlendMode.MULTIPLY, 1), 3);
         scene.sceneColor = scene.add(ctx, sceneColor(), 4);
         ctx.check("a multiply draws in the solid phase", scene.multiply.drawsInSolidPhase());
+        // Facing south, x falls from left to right.
+        scene.add(ctx, split(PositionNode.class, "out", (float) -COLUMNS[CAMERA_RELATIVE_COLUMN],
+                GeometrySpaces.OPTION, GeometrySpaces.CAMERA_RELATIVE), CAMERA_RELATIVE_COLUMN, LOW_ROW);
+        scene.add(ctx, split(TiledWorldPositionNode.class, "position", 0.5f, "size", 1), TILED_COLUMN, LOW_ROW);
+        scene.add(ctx, curve(), CURVE_COLUMN, LOW_ROW);
         // Culled, so of the model's and the block's faces only those toward the camera multiply the wall.
         Bare culled = blended(BlendMode.MULTIPLY, 1)
                 .settings(s -> settings(s, s.blend(), s.depthTest(), s.depthWrite(), true));
@@ -201,6 +226,10 @@ public class RenderTypeWorldScenario implements UIScenario {
             for (int i = 0; i < COLUMNS.length; i++) scene.wall[i] = scene.sample(frame, COLUMNS[i], ROW);
             scene.wallAtModel = scene.sample(frame, COLUMNS[MODEL_COLUMN], LOW_ROW);
             scene.wallAtBlock = scene.sample(frame, COLUMNS[BLOCK_COLUMN], LOW_ROW);
+            for (int i = 0; i < SPLIT_COLUMNS.length; i++) {
+                scene.wallLeft[i] = scene.sample(frame, COLUMNS[SPLIT_COLUMNS[i]] - HALF / 2, LOW_ROW);
+                scene.wallRight[i] = scene.sample(frame, COLUMNS[SPLIT_COLUMNS[i]] + HALF / 2, LOW_ROW);
+            }
         }
     }
 
@@ -222,6 +251,14 @@ public class RenderTypeWorldScenario implements UIScenario {
                     scene.sample(frame, COLUMNS[MODEL_COLUMN], LOW_ROW), C[0] * m[0], C[1] * m[1], C[2] * m[2]);
             expect(ctx, mode + ": a multiply block model over the wall",
                     scene.sample(frame, COLUMNS[BLOCK_COLUMN], LOW_ROW), C[0] * k[0], C[1] * k[1], C[2] * k[2]);
+            for (int i = 0; i < SPLIT_COLUMNS.length; i++) {
+                double column = COLUMNS[SPLIT_COLUMNS[i]];
+                float[] l = scene.wallLeft[i], r = scene.wallRight[i];
+                expect(ctx, mode + ": 3/4 red where the " + SPLIT_NAMES[i] + " is above",
+                        scene.sample(frame, column - HALF / 2, LOW_ROW), 0.75f + 0.25f * l[0], 0.25f * l[1], 0.25f * l[2]);
+                expect(ctx, mode + ": 1/4 green where the " + SPLIT_NAMES[i] + " is below",
+                        scene.sample(frame, column + HALF / 2, LOW_ROW), 0.75f * r[0], 0.25f + 0.75f * r[1], 0.75f * r[2]);
+            }
         }
     }
 
@@ -264,6 +301,44 @@ public class RenderTypeWorldScenario implements UIScenario {
         return graph;
     }
 
+    /** {@link #split} where {@code node}'s {@code out} has x above {@code edge}. */
+    private static Bare split(Class<? extends Node> nodeClass, String out, float edge, String option, Object value) {
+        Bare graph = bare();
+        NodeModel node = addNode(graph.graph(), nodeClass);
+        setOption(node, option, value);
+        NodeModel split = addNode(graph.graph(), SplitNode.class);
+        wire(graph.graph(), split.getInputsById().get("in"), node.getOutputsById().get(out));
+        NodeModel step = addNode(graph.graph(), StepNode.class);
+        setInputConstant(step, "a", edge);
+        wire(graph.graph(), step.getInputsById().get("b"), split.getOutputsById().get("r"));
+        return split(graph, step.getOutputsById().get("out"));
+    }
+
+    /** {@link #split} on the left half of the quad, by a curve over its uv. */
+    private static Bare curve() {
+        Bare graph = bare();
+        NodeModel sample = addNode(graph.graph(), SampleCurveNode.class);
+        wire(graph.graph(), sample.getInputsById().get("curve"),
+                exposed(graph, "Ramp", RenderTypeGraphTypes.CURVE, IrisShaderpackScenario.stepCurve(true)));
+        return split(graph, sample.getOutputsById().get("value"));
+    }
+
+    /** Red at alpha 0.75 where {@code above} is 1, green at alpha 0.25 where it is 0, blended over what is behind. */
+    private static Bare split(Bare graph, PortModel above) {
+        NodeModel below = addNode(graph.graph(), OneMinusNode.class);
+        wire(graph.graph(), below.getInputsById().get("a"), above);
+        NodeModel combine = addNode(graph.graph(), CombineNode.class);
+        wire(graph.graph(), combine.getInputsById().get("r"), above);
+        wire(graph.graph(), combine.getInputsById().get("g"), below.getOutputsById().get("out"));
+        wire(graph.graph(), graph.color(), combine.getOutputsById().get("rgb"));
+        NodeModel alpha = addNode(graph.graph(), LerpNode.class);
+        setInputConstant(alpha, "a", 0.25f);
+        setInputConstant(alpha, "b", 0.75f);
+        wire(graph.graph(), alpha.getInputsById().get("t"), above);
+        wire(graph.graph(), graph.alphaIn(), alpha.getOutputsById().get("out"));
+        return graph.settings(s -> settings(s, BlendMode.TRANSLUCENT, s.depthTest(), false, false));
+    }
+
     /** The captured scene at the fragment's own screen position: in front of the wall, it shows the wall. */
     private static Bare sceneColor() {
         Bare graph = bare().settings(s -> settings(s, BlendMode.TRANSLUCENT, s.depthTest(), false, false));
@@ -279,9 +354,9 @@ public class RenderTypeWorldScenario implements UIScenario {
         if (scene == null || !scene.visible) return;
         Vec3 camera = event.getLevelRenderState().cameraRenderState.pos;
         var collector = event.getSubmitNodeCollector();
-        for (int i = 0; i < scene.quads.size(); i++) {
-            Vec3 center = scene.at(COLUMNS[scene.columns.get(i)], ROW).subtract(camera);
-            collector.submitCustomGeometry(event.getPoseStack(), scene.quads.get(i).renderType(),
+        for (Quad quad : scene.quads) {
+            Vec3 center = scene.at(COLUMNS[quad.column()], quad.row()).subtract(camera);
+            collector.submitCustomGeometry(event.getPoseStack(), quad.material().renderType(),
                     (pose, vc) -> scene.emit(pose, vc, center));
         }
         PoseStack poseStack = event.getPoseStack();
@@ -300,19 +375,20 @@ public class RenderTypeWorldScenario implements UIScenario {
         poseStack.popPose();
     }
 
+    private record Quad(RenderTypeGraphMaterial material, int column, double row) {}
+
     private static final class Scene {
         /** Every material, closed at teardown. */
         final List<RenderTypeGraphMaterial> materials = new ArrayList<>();
-        /** The quads, one per column. */
-        final List<RenderTypeGraphMaterial> quads = new ArrayList<>();
-        final List<Integer> columns = new ArrayList<>();
+        final List<Quad> quads = new ArrayList<>();
         final ModelPart cube = cube();
         final List<BlockStateModelPart> stone = stone();
         /** The quad plane in world space. */
         final Vec3 center, right, up, toCamera;
         RenderTypeGraphMaterial opaque, translucent, additive, multiply, sceneColor, multiplyCulled;
-        /** The wall at each column, and behind the model and the block, while the scene is hidden. */
+        /** The wall at each column, and behind what is in the row below, while the scene is hidden. */
         final float[][] wall = new float[COLUMNS.length][];
+        final float[][] wallLeft = new float[SPLIT_COLUMNS.length][], wallRight = new float[SPLIT_COLUMNS.length][];
         float[] wallAtModel, wallAtBlock;
         volatile boolean visible;
 
@@ -327,11 +403,14 @@ public class RenderTypeWorldScenario implements UIScenario {
         }
 
         RenderTypeGraphMaterial add(TestContext ctx, Bare graph, int column) {
+            return add(ctx, graph, column, ROW);
+        }
+
+        RenderTypeGraphMaterial add(TestContext ctx, Bare graph, int column, double row) {
             RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(graph.graph());
             ctx.require("the graph compiles", material != null);
             materials.add(material);
-            quads.add(material);
-            columns.add(column);
+            quads.add(new Quad(material, column, row));
             return material;
         }
 

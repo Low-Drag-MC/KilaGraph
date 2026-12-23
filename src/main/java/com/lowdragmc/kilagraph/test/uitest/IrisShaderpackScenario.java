@@ -656,7 +656,7 @@ public class IrisShaderpackScenario implements UIScenario {
         return b;
     }
 
-    private static RenderTypeGraphTypes.CurveValue stepCurve(boolean falling) {
+    static RenderTypeGraphTypes.CurveValue stepCurve(boolean falling) {
         float before = falling ? 1 : 0, after = 1 - before;
         return new RenderTypeGraphTypes.CurveValue(new ArrayList<>(List.of(
                 line(0, before, 0.5f, before), line(0.5f, before, 0.5f, after), line(0.5f, after, 1, after))), 0, 1);
