@@ -257,6 +257,7 @@ public class ShaderGraphCompiler {
         current = fragment;
         FragmentOutputs out = compileFragmentOutputs(fragmentStage);
         ShaderExpr litColor = isLit() ? vanillaLighting(out) : null;
+        String emission = out.emission == null ? "" : addEmission(out.emission);
         String epilogue = fragmentEpilogue();
 
         // 2) Vertex position (gl_Position).
@@ -276,7 +277,7 @@ public class ShaderGraphCompiler {
         line("gl_Position = " + position.code() + ";");
 
         String vsh = assembleVertex();
-        String fsh = assembleFragment(out, litColor, epilogue);
+        String fsh = assembleFragment(out, litColor, emission, epilogue);
         return new CompiledShaderGraph(vsh, fsh, layout, allBuiltinUniforms(),
                 new ArrayList<>(stageErrors.values()), graph.getSettings(),
                 new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
@@ -548,6 +549,15 @@ public class ShaderGraphCompiler {
      */
     protected ShaderExpr surfaceVertexNormal() {
         return modelNormal();
+    }
+
+    /**
+     * The statement adding the Emission block's colour to {@code kg_baseColor}, the lit or plain colour of the graph's
+     * own program; a surface compile hands it on apart. A host that also draws the glow alone writes it to do either,
+     * by a uniform. Called where {@link #fragmentEpilogue()} is, for a graph with that block.
+     */
+    protected String addEmission(ShaderExpr emission) {
+        return "    kg_baseColor += " + emission.code() + ";\n";
     }
 
     /**
@@ -2194,9 +2204,11 @@ public class ShaderGraphCompiler {
     /**
      * @param litColor a lit graph's base colour after the lighting added without a shader pack (see {@link
      *                 #vanillaLighting}), or null for an unlit graph
+     * @param emission {@link #addEmission}, empty without an Emission block
      * @param epilogue {@link #fragmentEpilogue()}
      */
-    private String assembleFragment(FragmentOutputs out, @Nullable ShaderExpr litColor, String epilogue) {
+    private String assembleFragment(FragmentOutputs out, @Nullable ShaderExpr litColor, String emission,
+                                    String epilogue) {
         StringBuilder sb = new StringBuilder();
         sb.append(GLSL_VERSION).append("\n\n");
         emitIncludes(sb, fragment);
@@ -2219,9 +2231,7 @@ public class ShaderGraphCompiler {
         String alpha = out.alpha != null ? out.alpha.code() : "1.0";
         sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
         sb.append("    float kg_alpha = ").append(alpha).append(";\n");
-        if (out.emission != null) {
-            sb.append("    kg_baseColor += ").append(out.emission.code()).append(";\n");
-        }
+        sb.append(emission);
         if (out.alphaDiscardCutoff != null) {
             sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
         }

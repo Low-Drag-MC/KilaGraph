@@ -23,6 +23,15 @@ import java.util.function.UnaryOperator;
 public record PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite,
                               boolean ownBlend) {
 
+    /**
+     * Draws an entity with the texture that is bound and nothing of a graph's, as the pack's own programs for entities
+     * do: for a program of its for blocks ({@link PackProgramKey#WATER_AS_ENTITY}). Never {@linkplain
+     * PackVariants#release released}: there is one of these a pack.
+     */
+    public static final PackVariantSpec TEXTURED_ENTITY =
+            perStage(PackVariantNames.hash64("kilagraph:textured_entity/2"), false,
+                    PackTerrainAsEntity::texturedVertex, PackTerrainAsEntity::fragment);
+
     /** A spec whose program takes the pack's blend. */
     public PackVariantSpec(long hash, boolean shadow, UnaryOperator<Map<PatchShaderType, String>> rewrite) {
         this(hash, shadow, rewrite, false);

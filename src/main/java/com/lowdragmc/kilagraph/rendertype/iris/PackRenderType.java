@@ -5,7 +5,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.runtime.SurfaceValues;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
-import net.irisshaders.iris.pipeline.programs.ShaderKey;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -60,7 +59,7 @@ public final class PackRenderType {
         drawing = null;
         if (released || broken != null) return null;
         try {
-            ShaderKey key = PackSurfaceKeys.current(kind);
+            PackProgramKey key = PackSurfaceKeys.current(kind);
             if (key == null) return null;
             if (pack == null) {
                 // one draw per render type: no pass of its own for the glow

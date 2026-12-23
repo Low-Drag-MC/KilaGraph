@@ -19,7 +19,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -29,7 +28,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * A {@link CompiledSurface} drawn through the shader pack's own programs: for each Iris {@link ShaderKey} a variant of
+ * A {@link CompiledSurface} drawn through the shader pack's own programs: for each {@link PackProgramKey} a variant of
  * the pack's program with the graph's vertex code at the top of its {@code main()} and its surface standing in for
  * the textures the pack reads ({@link PackSurfaceInjector}), so the pack lights, shadows and post-processes it like
  * its own geometry.
@@ -51,11 +50,10 @@ public final class PackSurface {
     // the vertex attributes Iris's patch renames to iris_<name>
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
 
-    private static final PackVariantCache<ShaderKey, PackSurfaceProgram.Created> PROGRAMS = new PackVariantCache<>();
+    private static final PackVariantCache<PackProgramKey, PackSurfaceProgram.Created> PROGRAMS =
+            new PackVariantCache<>();
     // unreleased surfaces by content hash: the variants of a hash are freed when the last one is released
     private static final Map<Long, Integer> USERS = new HashMap<>();
-
-    private static final int KEYS = ShaderKey.values().length;
 
     private final CompiledSurface surface;
     private final PackSurfaceOutput output;
@@ -65,10 +63,11 @@ public final class PackSurface {
     private final String unsupported;
     private final long hash;
     private final boolean ownBlend;
-    private final Map<ShaderKey, PackVariantSpec> specs = new EnumMap<>(ShaderKey.class);
+    // by the key's index, as the answers are
+    private final PackVariantSpec[] specs = new PackVariantSpec[PackProgramKey.COUNT];
     // the final answers for each key (a program, or why there is none) in the pipeline whose serial this is: a host asks
     // several times per draw, and only a build still running needs asking about again
-    private final PackSurfaceProgram.Created[] answers = new PackSurfaceProgram.Created[KEYS];
+    private final PackSurfaceProgram.Created[] answers = new PackSurfaceProgram.Created[PackProgramKey.COUNT];
     private int answersSerial;
     private boolean released;
 
@@ -158,7 +157,7 @@ public final class PackSurface {
      * False with no pack. Render thread.
      */
     public static boolean replacesUnderGlow() {
-        return PackVariants.replaces(ShaderKey.ENTITIES_EYES);
+        return PackPrograms.replaces(ShaderKey.ENTITIES_EYES);
     }
 
     /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
@@ -181,7 +180,30 @@ public final class PackSurface {
      * built or when it cannot be (see {@link #status}). Starts the build. Render thread.
      */
     @Nullable
+    public PackSurfaceProgram program(PackProgramKey key) {
+        PackSurfaceProgram.Created answer = answer(key);
+        return answer == null ? null : answer.program();
+    }
+
+    /** {@link #program(PackProgramKey)} for the program Iris draws under {@code key}. */
+    @Nullable
     public PackSurfaceProgram program(ShaderKey key) {
+        return program(PackProgramKey.of(key));
+    }
+
+    /**
+     * Whether there is to be no program for {@code key} in the current pipeline, so a host draws the surface another
+     * way rather than wait for it. Starts the build. Render thread.
+     */
+    public boolean failed(PackProgramKey key) {
+        if (unsupported != null) return true;
+        PackSurfaceProgram.Created answer = answer(key);
+        return answer != null && answer.program() == null;
+    }
+
+    /** The program, or that there is none; null while it is being built, and with no pack. */
+    @Nullable
+    private PackSurfaceProgram.Created answer(PackProgramKey key) {
         if (unsupported != null) return null;
         checkLive();
         var pipelines = Iris.getPipelineManager();
@@ -191,7 +213,7 @@ public final class PackSurface {
             Arrays.fill(answers, null);
             answersSerial = serial;
         }
-        PackSurfaceProgram.Created answer = answers[key.ordinal()];
+        PackSurfaceProgram.Created answer = answers[key.index()];
         if (answer == null) {
             PackVariant variant = PackVariants.request(key, spec(key));
             if (variant.ready()) {
@@ -201,9 +223,9 @@ public final class PackSurface {
             } else {
                 return null;
             }
-            answers[key.ordinal()] = answer;
+            answers[key.index()] = answer;
         }
-        return answer.program();
+        return answer;
     }
 
     private void checkLive() {
@@ -215,14 +237,25 @@ public final class PackSurface {
      * a shader's {@code apply()} and {@code clear()}.
      */
     @Nullable
-    public PackSurfaceProgram await(ShaderKey key) {
+    public PackSurfaceProgram await(PackProgramKey key) {
         if (unsupported != null) return null;
         PackVariant variant = PackVariants.get(key, spec(key));
         return variant.ready() ? created(variant, key).program() : null;
     }
 
-    /** Where the variant for {@code key} is, and why it failed if it did. Starts the build. Render thread. */
+    /** {@link #await(PackProgramKey)} for the program Iris draws under {@code key}. */
+    @Nullable
+    public PackSurfaceProgram await(ShaderKey key) {
+        return await(PackProgramKey.of(key));
+    }
+
+    /** {@link #status(PackProgramKey)} for the program Iris draws under {@code key}. */
     public PackVariant status(ShaderKey key) {
+        return status(PackProgramKey.of(key));
+    }
+
+    /** Where the variant for {@code key} is, and why it failed if it did. Starts the build. Render thread. */
+    public PackVariant status(PackProgramKey key) {
         if (unsupported != null) {
             return new PackVariant(PackVariant.Status.FAILED, null, "", unsupported, PackVariantTimings.NONE);
         }
@@ -233,7 +266,7 @@ public final class PackSurface {
                 : new PackVariant(PackVariant.Status.FAILED, null, variant.name(), error, variant.timings());
     }
 
-    private PackSurfaceProgram.Created created(PackVariant variant, ShaderKey key) {
+    private PackSurfaceProgram.Created created(PackVariant variant, PackProgramKey key) {
         var pipelines = Iris.getPipelineManager();
         var table = PROGRAMS.table(Objects.requireNonNull(pipelines.getPipelineNullable()),
                 pipelines.getVersionCounterForSodiumShaderReload());
@@ -248,30 +281,38 @@ public final class PackSurface {
         return created;
     }
 
-    private PackVariantSpec spec(ShaderKey key) {
+    private PackVariantSpec spec(PackProgramKey key) {
         checkLive();
-        return specs.computeIfAbsent(key, k -> {
-            Set<String> attributes = attributes(k);
+        PackVariantSpec spec = specs[key.index()];
+        if (spec == null) {
+            Set<String> attributes = attributes(key.setup());
             PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
             PackSurfaceOutput output = this.output;
-            boolean shadow = k.isShadow();
-            return new PackVariantSpec(hash, shadow,
-                    stages -> rewrite(injector, output, shadow, stages, attributes), ownBlend && !shadow);
-        });
+            spec = new PackVariantSpec(hash, key.isShadow(),
+                    stages -> rewrite(injector, output, key, stages, attributes), ownBlend && !key.isShadow());
+            specs[key.index()] = spec;
+        }
+        return spec;
     }
 
     private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector, PackSurfaceOutput output,
-                                                        boolean shadow, Map<PatchShaderType, String> stages,
+                                                        PackProgramKey key, Map<PatchShaderType, String> stages,
                                                         Set<String> attributes) {
         if (stages.get(PatchShaderType.TESS_CONTROL) != null || stages.get(PatchShaderType.TESS_EVAL) != null) {
             throw new IllegalStateException("the pack's program has tessellation stages");
         }
         String geometry = stages.get(PatchShaderType.GEOMETRY);
+        String packVertex = Objects.requireNonNull(stages.get(PatchShaderType.VERTEX));
+        String packFragment = Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT));
+        String flash = null;
+        if (key.terrainAsEntity()) {
+            packVertex = PackTerrainAsEntity.vertex(packVertex);
+            flash = PackTerrainAsEntity.unreadFlash(packFragment);
+        }
         stages.put(PatchShaderType.VERTEX,
-                injector.vertex(Objects.requireNonNull(stages.get(PatchShaderType.VERTEX)), attributes,
-                        geometry != null, output, shadow).source());
+                injector.vertex(packVertex, attributes, geometry != null, output, key.isShadow()).source());
         if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
-        var fragment = injector.fragment(Objects.requireNonNull(stages.get(PatchShaderType.FRAGMENT)), output);
+        var fragment = injector.fragment(packFragment, output, flash);
         if (!fragment.residualReads().isEmpty()) {
             LOGGER.debug("[KilaGraph] pack reads left on its own textures: {}", fragment.residualReads());
         }

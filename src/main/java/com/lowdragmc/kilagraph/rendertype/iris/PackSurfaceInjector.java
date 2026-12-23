@@ -279,14 +279,21 @@ public final class PackSurfaceInjector {
         return fragment(patched, PackSurfaceOutput.SURFACE);
     }
 
+    /** {@link #fragment(String, PackSurfaceOutput, String)} for a program that flashes a hurt entity itself. */
+    public Result fragment(String patched, PackSurfaceOutput output) {
+        return fragment(patched, output, null);
+    }
+
     /**
      * The fragment stage of a variant.
      *
      * @param patched the pack program's fragment stage as Iris patched it
      * @param output  what the pack is given as the surface
+     * @param flash   the {@code vec4} of the program's to flash the surface's colour with, by its alpha
+     *                ({@link PackTerrainAsEntity#unreadFlash}), or null for none
      * @throws IllegalArgumentException if the stage has no single {@code main()}
      */
-    public Result fragment(String patched, PackSurfaceOutput output) {
+    public Result fragment(String patched, PackSurfaceOutput output, @Nullable String flash) {
         boolean emission = output == PackSurfaceOutput.EMISSION;
         var forwarded = PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet());
         var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
@@ -329,6 +336,7 @@ public final class PackSurfaceInjector {
                     .append("kgv_share * (2.0 - kgv_share));\n");
             if (!surface.setsEmissiveness()) definitions.append("    kg_s.emission = kgv_share * kgv_share;\n");
         }
+        if (flash != null) definitions.append(PackTerrainAsEntity.flashed("kg_s.albedo", flash));
         if (cuts) definitions.append("    if (").append(CUT).append(") kg_s.alpha = 0.0;\n");
         definitions.append("}\n");
         definitions.append("vec4 ").append(READS.get(Role.ALBEDO)).append("(vec2 kgv_uv) {\n")

@@ -1,6 +1,5 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
-import com.lowdragmc.kilagraph.mixin.iris.BlendModeOverrideAccessor;
 import com.lowdragmc.kilagraph.mixin.iris.IrisRenderingPipelineAccessor;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.shaders.Program;
@@ -8,8 +7,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.blending.AlphaTest;
-import net.irisshaders.iris.gl.blending.BlendMode;
-import net.irisshaders.iris.gl.blending.BlendModeOverride;
 import net.irisshaders.iris.gl.program.IrisProgramTypes;
 import net.irisshaders.iris.gl.state.ShaderAttributeInputs;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
@@ -19,7 +16,6 @@ import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import net.irisshaders.iris.pipeline.transform.TransformPatcher;
 import net.irisshaders.iris.shaderpack.loading.ProgramId;
 import net.irisshaders.iris.shaderpack.programs.ProgramSource;
-import net.irisshaders.iris.shaderpack.properties.ProgramDirectives;
 import net.minecraft.Util;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.jetbrains.annotations.Nullable;
@@ -34,7 +30,6 @@ import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +74,7 @@ public final class PackVariants {
     // the attributes MixinShaderInstance binds as iris_<name> for an ExtendedShader
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "Normal", "UV0", "UV1", "UV2");
 
-    private static final PackVariantCache<ShaderKey, Slot> CACHE = new PackVariantCache<>(Slot::drop);
+    private static final PackVariantCache<PackProgramKey, Slot> CACHE = new PackVariantCache<>(Slot::drop);
     private static final Slot NO_PACK_SLOT = new Slot(unavailable(NO_PACK), null);
     // Builds the driver is still compiling, oldest first.
     private static final List<Slot> PENDING = new ArrayList<>();
@@ -89,9 +84,6 @@ public final class PackVariants {
     @Nullable
     private static Boolean parallelCompile;
     private static int releases;
-    // replaces()' answers in the pipeline whose serial this is
-    private static final Map<ShaderKey, Boolean> REPLACES = new EnumMap<>(ShaderKey.class);
-    private static int replacesSerial;
 
     private PackVariants() {}
 
@@ -102,8 +94,13 @@ public final class PackVariants {
      *
      * <p>Render thread only. Safe while a shader is applied: starting a build only patches the sources.</p>
      */
-    public static PackVariant request(ShaderKey key, PackVariantSpec spec) {
+    public static PackVariant request(PackProgramKey key, PackVariantSpec spec) {
         return slot(key, spec).variant;
+    }
+
+    /** {@link #request(PackProgramKey, PackVariantSpec)} for the program Iris draws under {@code key}. */
+    public static PackVariant request(ShaderKey key, PackVariantSpec spec) {
+        return request(PackProgramKey.of(key), spec);
     }
 
     /**
@@ -112,13 +109,18 @@ public final class PackVariants {
      * <p>Render thread only, and never between a shader's {@code apply()} and {@code clear()}: linking runs Iris's
      * program setup and creates framebuffers, which is not safe in the middle of a draw.</p>
      */
-    public static PackVariant get(ShaderKey key, PackVariantSpec spec) {
+    public static PackVariant get(PackProgramKey key, PackVariantSpec spec) {
         Slot slot = slot(key, spec);
         if (slot.build != null) {
             PENDING.remove(slot);
             if (submit(slot)) finish(slot);
         }
         return slot.variant;
+    }
+
+    /** {@link #get(PackProgramKey, PackVariantSpec)} for the program Iris draws under {@code key}. */
+    public static PackVariant get(ShaderKey key, PackVariantSpec spec) {
+        return get(PackProgramKey.of(key), spec);
     }
 
     /**
@@ -187,51 +189,24 @@ public final class PackVariants {
         return null;
     }
 
-    /**
-     * Whether the pack in use draws {@code key}'s program in the place of what is there, by the blend it gives the
-     * program or Iris does, rather than adding to it. False with no pack, and for a program drawn with the draw's own
-     * blend. Answered once per pipeline.
-     */
-    static boolean replaces(ShaderKey key) {
+    /** The pipeline variants are built in now, or null when none can be. */
+    @Nullable
+    static IrisRenderingPipeline pipeline() {
         RenderSystem.assertOnRenderThread();
-        if (unavailableReason() != null) return false;
-        var pipelines = Iris.getPipelineManager();
-        IrisRenderingPipeline pipeline = (IrisRenderingPipeline) Objects.requireNonNull(pipelines.getPipelineNullable());
-        int serial = CACHE.table(pipeline, pipelines.getVersionCounterForSodiumShaderReload()).serial();
-        if (serial != replacesSerial) {
-            REPLACES.clear();
-            replacesSerial = serial;
-        }
-        return REPLACES.computeIfAbsent(key, k -> ((IrisRenderingPipelineAccessor) pipeline).kilagraph$resolver()
-                .resolve(k.getProgram())
-                .map(source -> replaces(source.getDirectives(), k))
-                .orElse(false));
+        return unavailableReason() != null ? null
+                : (IrisRenderingPipeline) Iris.getPipelineManager().getPipelineNullable();
     }
 
-    private static boolean replaces(ProgramDirectives directives, ShaderKey key) {
-        // of its buffers, the first drawn to is the colour's
-        int[] drawn = directives.getDrawBuffers();
-        for (var buffer : directives.getBufferBlendOverrides()) {
-            if (drawn.length > 0 && buffer.index() == drawn[0]) return !adds(buffer.blendMode());
-        }
-        BlendModeOverride blend = directives.getBlendModeOverride().orElse(key.getProgram().getBlendModeOverride());
-        if (blend == null) return false;
-        if (!(blend instanceof BlendModeOverrideAccessor access)) {
-            LOGGER.warn("[KilaGraph] cannot read the blend of {} (unsupported Iris version?): taken to add", key);
-            return false;
-        }
-        return !adds(access.kilagraph$blendMode());
+    /** A number of {@code pipeline}'s own, for what is kept as long as it is the one in use. */
+    static int serial(IrisRenderingPipeline pipeline) {
+        return CACHE.table(pipeline, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload()).serial();
     }
 
-    private static boolean adds(@Nullable BlendMode mode) {
-        return mode != null && mode.dstRgb() == GL11.GL_ONE;
-    }
-
-    private static Slot slot(ShaderKey key, PackVariantSpec spec) {
+    private static Slot slot(PackProgramKey key, PackVariantSpec spec) {
         RenderSystem.assertOnRenderThread();
         if (spec.shadow() != key.isShadow()) {
             throw new IllegalArgumentException("a " + (spec.shadow() ? "shadow" : "non-shadow") + " spec for key "
-                    + key.getName());
+                    + key.name());
         }
         String unavailable = unavailableReason();
         if (unavailable != null) {
@@ -243,7 +218,7 @@ public final class PackVariants {
         var table = CACHE.table(pipeline, pipelines.getVersionCounterForSodiumShaderReload());
         Slot slot = table.get(spec.hash(), key);
         if (slot == null) {
-            slot = start(pipeline, key, spec, PackVariantNames.name(key.getName(), table.serial(), spec.hash()));
+            slot = start(pipeline, key, spec, PackVariantNames.name(key.name(), table.serial(), spec.hash()));
             if (slot.variant.status() != PackVariant.Status.UNAVAILABLE) table.put(spec.hash(), key, slot);
             if (slot.build != null) PENDING.add(slot);
         }
@@ -251,16 +226,16 @@ public final class PackVariants {
     }
 
     /** Patches the program's sources and starts their rewrite on a background thread. */
-    private static Slot start(IrisRenderingPipeline pipeline, ShaderKey key, PackVariantSpec spec, String name) {
+    private static Slot start(IrisRenderingPipeline pipeline, PackProgramKey key, PackVariantSpec spec, String name) {
         var access = (IrisRenderingPipelineAccessor) pipeline;
         Optional<ProgramSource> source;
         try {
-            source = access.kilagraph$resolver().resolve(key.getProgram());
+            source = access.kilagraph$resolver().resolve(key.source());
         } catch (LinkageError e) {
             return new Slot(disable("KilaGraph's IrisRenderingPipeline accessor is broken: " + e), null);
         }
         if (source.isEmpty()) {
-            return new Slot(failed(key, name, "the pack has no program for " + key.getProgram()
+            return new Slot(failed(key, name, "the pack has no program for " + key.source()
                     + ", so Iris draws it with a fallback shader", PackVariantTimings.NONE), null);
         }
         if (key.isShadow() && !pipeline.hasShadowRenderTargets()) {
@@ -270,7 +245,8 @@ public final class PackVariants {
         long started = System.nanoTime();
         Map<PatchShaderType, String> patched;
         try {
-            patched = Objects.requireNonNull(patch(pipeline, access, source.get(), key, name), "no patched sources");
+            patched = Objects.requireNonNull(patch(pipeline, access, source.get(), key.setup(), name),
+                    "no patched sources");
         } catch (LinkageError e) {
             return new Slot(disable("Iris's TransformPatcher.patchVanilla changed: " + e), null);
         } catch (RuntimeException e) {
@@ -335,7 +311,7 @@ public final class PackVariants {
         if (Boolean.TRUE.equals(parallelCompile) && rewritten.sources().get(PatchShaderType.GEOMETRY) == null
                 && rewritten.sources().get(PatchShaderType.TESS_CONTROL) == null
                 && rewritten.sources().get(PatchShaderType.TESS_EVAL) == null) {
-            build.prelink = prelink(build.key, build.vertex, build.fragment);
+            build.prelink = prelink(build.key.setup(), build.vertex, build.fragment);
         }
         build.submitNanos = System.nanoTime() - start;
         slot.variant = new PackVariant(PackVariant.Status.PENDING, null, build.name, null,
@@ -422,7 +398,7 @@ public final class PackVariants {
         slot.build = null;
         long linkStart = System.nanoTime();
         String name = build.name;
-        ShaderKey key = build.key;
+        PackProgramKey key = build.key;
         String compileError = compileError(build.vertex, "vertex");
         if (compileError == null) compileError = compileError(build.fragment, "fragment");
         if (compileError != null || Program.Type.VERTEX.getPrograms().containsKey(name)
@@ -463,8 +439,8 @@ public final class PackVariants {
         try {
             PackVariantRequest.begin(request);
             shader = key.isShadow()
-                    ? access.kilagraph$createShadowShader(name, build.source, key)
-                    : access.kilagraph$createShader(name, build.source, key);
+                    ? access.kilagraph$createShadowShader(name, build.source, key.setup())
+                    : access.kilagraph$createShader(name, build.source, key.setup());
         } catch (IOException | RuntimeException e) {
             error = e;
         } catch (LinkageError e) {
@@ -557,8 +533,8 @@ public final class PackVariants {
         if (stage != null) stage.close();
     }
 
-    private static PackVariant failed(ShaderKey key, String name, String error, PackVariantTimings timings) {
-        LOGGER.warn("[KilaGraph] pack variant {} of {} failed: {}", name, key.getName(), error);
+    private static PackVariant failed(PackProgramKey key, String name, String error, PackVariantTimings timings) {
+        LOGGER.warn("[KilaGraph] pack variant {} of {} failed: {}", name, key, error);
         return new PackVariant(PackVariant.Status.FAILED, null, name, error, timings);
     }
 
@@ -632,7 +608,7 @@ public final class PackVariants {
     /** A build: rewriting in the background, then {@linkplain #submitted() submitted} and compiling in the driver. */
     private static final class Build {
         final IrisRenderingPipeline pipeline;
-        final ShaderKey key;
+        final PackProgramKey key;
         final PackVariantSpec spec;
         final String name;
         final Optional<ProgramSource> source;
@@ -651,7 +627,7 @@ public final class PackVariants {
         /** {@link #prelink}'s program, or 0. */
         int prelink;
 
-        Build(IrisRenderingPipeline pipeline, ShaderKey key, PackVariantSpec spec, String name,
+        Build(IrisRenderingPipeline pipeline, PackProgramKey key, PackVariantSpec spec, String name,
               Optional<ProgramSource> source, Map<PatchShaderType, String> patched,
               CompletableFuture<Rewritten> rewriting, long started, long patchNanos) {
             this.pipeline = pipeline;

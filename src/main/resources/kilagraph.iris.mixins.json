@@ -8,6 +8,7 @@
     "BlendModeOverrideAccessor",
     "ExtendedShaderMixin",
     "IrisRenderingPipelineAccessor",
+    "IrisRenderingPipelineMixin",
     "ShaderCreatorMixin",
     "ShaderInstanceMixin"
   ],
