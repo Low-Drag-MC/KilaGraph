@@ -23,6 +23,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.gui.IGraphTool;
 import com.lowdragmc.lowdraglib2.utils.virtuallevel.TrackedDummyWorld;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import lombok.Getter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.network.chat.Component;
@@ -52,6 +53,9 @@ public class ShaderPreviewTool extends UIElement implements IGraphTool {
 
     @Nullable
     private final Label errorLabel;
+    /** The material being drawn; {@code null} until the first successful compile (a failed one keeps the last). */
+    @Getter
+    @Nullable
     private RenderTypeGraphMaterial material;
     private boolean lastCompileFailed = false;
     /** The graph change-version last compiled; skip recompiling while it's unchanged. */

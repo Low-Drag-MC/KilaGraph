@@ -62,6 +62,9 @@ public final class IrisSurfaceUniform {
     /** Sampler uniform location per "program:samplerName" (avoids a glGetUniformLocation every draw). */
     private static final Map<String, Integer> SAMPLER_LOCATION = new HashMap<>();
 
+    /** Draws that ran inside an injected pack program (diagnostics). */
+    private static long injectedDraws;
+
     /** Highest legal UBO binding point + 1, queried once; our high binding points sit just below it. */
     private static int maxUboBindings = -1;
     /** {@code GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS}, queried once; our sampler units sit just below it. */
@@ -86,6 +89,11 @@ public final class IrisSurfaceUniform {
         SAMPLER_LOCATION.clear();
     }
 
+    /** How many draws so far ran inside an injected shaderpack program. */
+    public static long injectedDraws() {
+        return injectedDraws;
+    }
+
     /** Record the material of the draw we're about to issue (set before {@code drawIndexed}). */
     public static void setCurrent(@Nullable RenderTypeGraphMaterial material) {
         currentMaterial = material;
@@ -105,6 +113,7 @@ public final class IrisSurfaceUniform {
         // + samplers through the normal RenderType.draw path, and re-binding them here (to our high units)
         // would clobber that correct binding — which showed up as a wrong/garbage albedo texture.
         if (location(program) < 0) return;
+        injectedDraws++;
         writeSurfaceId(program, currentSurfaceId);
         bindMaterialBlocks(program);
         bindMaterialSamplers(program);
