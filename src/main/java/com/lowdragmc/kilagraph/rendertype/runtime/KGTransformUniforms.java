@@ -33,14 +33,18 @@ import java.nio.ByteBuffer;
  *     mat4 ViewMat;        // world -> view    (camera rotation)
  *     mat4 IViewMat;       // view  -> world   = inverse(ViewMat)
  *     mat4 IProjMat;       // clip  -> view    = inverse(ProjMat)
+ *     mat4 ModelViewMat;   // object -> view   (Minecraft's own, mirrored — see declareGlsl)
+ *     mat4 ProjMat;        // view  -> clip    (Minecraft's own, mirrored)
+ *     ivec3 CameraBlockPos; // floor(camPos)
+ *     vec3 CameraOffset;    // floor(camPos) - camPos, in (-1, 0]
  * } kg_transforms;
  * }</pre>
  *
- * <p>The world camera <em>position</em> is intentionally NOT here — it duplicates Minecraft's
- * {@code globals.glsl} ({@code CameraBlockPos} + {@code CameraOffset}, a precision-split form that is more
- * accurate far from the origin), so the Transform node's world translation reads that instead. World here
- * means <em>absolute world</em>: {@code world = IViewMat * view + cameraWorldPos}, with {@code ViewMat}
- * carrying only the camera rotation. Updated once per frame at {@code RenderType.draw} HEAD (before any
+ * <p>World here means <em>absolute world</em>: {@code world = IViewMat * view + cameraWorldPos}, with
+ * {@code ViewMat} carrying only the camera rotation and {@code cameraWorldPos = CameraBlockPos - CameraOffset}.
+ * The block is an integer, so whatever must stay exact past 16,777,216 blocks — where a float has no fractional
+ * bits left — takes it as one and adds only the small parts in float (the Tiled World Position node), or never
+ * adds it at all (the camera-relative space). Updated once per frame at {@code RenderType.draw} HEAD (before any
  * pass — {@code writeToBuffer} is illegal inside a pass) via {@link #prepareUpload()}; bound inside the
  * pass via {@link #slice()}.</p>
  *
@@ -149,8 +153,9 @@ public final class KGTransformUniforms {
         }
         projMat.invert(iProjMat);
         viewMat.invert(iViewMat);
-        // Camera position: consumed only by INJECTED fragments (previews never inject and keep reading
-        // Minecraft's Globals form), so the main world camera is always the right source. Same split as MC:
+        // Camera position: every node that needs one reads this pair, in every compile mode. Always the main world
+        // camera's — a renderer publishing its own view through SceneCameraContext gives no position, so an
+        // off-screen scene's absolute world is offset by the player's camera. Same split as MC:
         // CameraBlockPos = floor(camPos), CameraOffset = floor(camPos) - camPos (exact in double, tiny in float).
         var camPos = Minecraft.getInstance().gameRenderer.getMainCamera().position();
         camBlockX = (int) Math.floor(camPos.x);

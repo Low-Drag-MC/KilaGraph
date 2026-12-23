@@ -289,6 +289,22 @@ public final class ShaderCompileContext {
         return compiler.cameraFar();
     }
 
+    /** Absolute world camera position, from {@code KG_Transforms}' precision-split pair. A float, so far from the
+     *  origin prefer {@link #cameraBlockPosInt()} and {@link #cameraBlockOffset()}, which stay exact. */
+    public ShaderExpr cameraWorldPos() {
+        return compiler.cameraWorldPos();
+    }
+
+    /** The camera's block as an {@code ivec3} — exact at any distance from the origin. */
+    public ShaderExpr cameraBlockPosInt() {
+        return compiler.cameraBlockPosInt();
+    }
+
+    /** {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
+    public ShaderExpr cameraBlockOffset() {
+        return compiler.cameraBlockOffset();
+    }
+
     /** Allocate a temp variable in the current stage holding {@code expr}, returning a reference. */
     public ShaderExpr temp(GlslType type, String code) {
         return compiler.hoist(type, code);
@@ -371,6 +387,12 @@ public final class ShaderCompileContext {
     /** The vertex position in absolute world space — the Position node's "World" output. */
     public ShaderExpr worldSpacePosition() {
         return compiler.worldSpacePosition();
+    }
+
+    /** The vertex position in world axes relative to the camera — exact far from the origin; the Position
+     *  node's "World (Camera Relative)" output. Valid in every compile mode but a per-node preview. */
+    public ShaderExpr cameraRelativeWorldPosition() {
+        return compiler.cameraRelativeWorldPosition();
     }
 
     /** The surface position in tangent space — the Position node's "Tangent" output.

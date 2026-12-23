@@ -222,11 +222,9 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
     }
 
     private static GlslType glslType(String type) {
-        try {
-            return GlslType.valueOf(normalizeType(type));
-        } catch (IllegalArgumentException e) {
-            return GlslType.FLOAT;
-        }
+        // the types a port may declare, not every GlslType: anything else is a float, as handleOf reads it
+        String name = normalizeType(type);
+        return INPUT_TYPES.contains(name) ? GlslType.valueOf(name) : GlslType.FLOAT;
     }
 
     /** The valid GLSL types a port may declare, surfaced to the configurator's type pickers. */
@@ -305,7 +303,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
             case VEC3 -> "vec3(0.0)";
             case VEC4 -> "vec4(0.0)";
             case MAT4 -> "mat4(1.0)";
-            case SAMPLER2D, GRADIENT, CURVE -> "0"; // unreachable (opaque outputs are dropped)
+            case SAMPLER2D, GRADIENT, CURVE, IVEC3 -> "0"; // unreachable (not output types)
         };
     }
 

@@ -25,11 +25,13 @@ import java.util.List;
  * via {@link ShaderCompileContext#meshPosition()}).
  *
  * <p>Spaces: <b>object</b> (per-draw model space), <b>view</b> (eye space, {@code ModelViewMat · pos}),
- * <b>world</b> (absolute world — the view point un-rotated by {@code IViewMat} plus the camera world position
- * from {@code globals.glsl}, matching {@link com.lowdragmc.kilagraph.rendertype.nodes.math.vector.TransformNode}'s
+ * <b>world</b> (absolute world — the view point un-rotated by {@code IViewMat} plus the camera world position,
+ * matching {@link com.lowdragmc.kilagraph.rendertype.nodes.math.vector.TransformNode}'s
  * object→world), <b>tangent</b> (the object position projected onto the surface's tangent basis — see
  * {@link ShaderCompileContext#tangentBasis(String)}, which derives that basis because Minecraft carries no
- * per-vertex tangent). Unity's Absolute-World isn't offered — "world" here is already absolute. The per-node
+ * per-vertex tangent), <b>camera_relative</b> (world axes with the camera at the origin — world minus the camera
+ * position, which stays exact far from the origin where absolute world has no fractional bits left). Unity's
+ * Absolute-World isn't offered — "world" here is already absolute. The per-node
  * preview has no real vertex stage, so it shows the preview mesh's forwarded object position ({@code vPos})
  * for every space (the preview camera's degenerate matrices make the world/view transforms meaningless —
  * like {@code meshNormal}'s preview).</p>
@@ -41,7 +43,7 @@ public class PositionNode extends ShaderNode {
         return Component.translatable("kg.node.rt_position.tooltip");
     }
 
-    private static final List<String> SPACES = GeometrySpaces.SURFACE;
+    private static final List<String> SPACES = GeometrySpaces.POSITION;
 
     @Override
     public void onDefineOptions(IOptionDefinitionContext context) {
@@ -60,20 +62,19 @@ public class PositionNode extends ShaderNode {
         String space = choice(GeometrySpaces.OPTION, GeometrySpaces.WORLD, SPACES);
         // Injection FIRST — injection implies isPreview(), and the preview branch's vPos is a preview-quad
         // varying that does NOT exist in an injected shaderpack fragment. The view-space position is
-        // reconstructed from gl_FragCoord (reconstructedViewPos); object/world derive via KG_Transforms —
-        // all three spaces are exact under a shaderpack.
+        // reconstructed from gl_FragCoord (reconstructedViewPos); the other spaces derive from it via
+        // KG_Transforms — all of them exact under a shaderpack.
         if (ctx.isInjection()) {
             ShaderExpr view = ctx.temp(GlslType.VEC3, ctx.reconstructedViewPos().code());
             String out = switch (space) {
                 case GeometrySpaces.VIEW -> view.code();
                 case GeometrySpaces.OBJECT -> "(" + ctx.transformField("IModelViewMat", GlslType.MAT4).code()
                         + " * vec4(" + view.code() + ", 1.0)).xyz";
-                // The seam reconstructs its own object position under injection, so it needs no help here.
+                // These two seams reconstruct the position themselves under injection, so they need no help here.
                 case GeometrySpaces.TANGENT -> ctx.tangentSpacePosition().code();
+                case GeometrySpaces.CAMERA_RELATIVE -> ctx.cameraRelativeWorldPosition().code();
                 default /* world */ -> "(mat3(" + ctx.transformField("IViewMat", GlslType.MAT4).code()
-                        + ") * " + view.code() + " + (vec3("
-                        + ctx.transformField("CameraBlockPos", GlslType.VEC3).code() + ") - "
-                        + ctx.transformField("CameraOffset", GlslType.VEC3).code() + "))";
+                        + ") * " + view.code() + " + " + ctx.cameraWorldPos().code() + ")";
             };
             ctx.output("out", new ShaderExpr(out, GlslType.VEC3));
             return;
@@ -90,6 +91,7 @@ public class PositionNode extends ShaderNode {
             case GeometrySpaces.OBJECT -> ctx.objectSpacePosition();
             case GeometrySpaces.VIEW -> ctx.viewSpacePosition();
             case GeometrySpaces.TANGENT -> ctx.tangentSpacePosition();
+            case GeometrySpaces.CAMERA_RELATIVE -> ctx.cameraRelativeWorldPosition();
             default /* world */ -> ctx.worldSpacePosition();
         };
         ctx.output("out", out);
@@ -102,7 +104,7 @@ public class PositionNode extends ShaderNode {
 
     @Override
     public List<String> optionChoices(String optionId) {
-        return GeometrySpaces.optionChoices(optionId);
+        return GeometrySpaces.optionChoices(optionId, SPACES);
     }
 
     @Override
@@ -117,6 +119,8 @@ public class PositionNode extends ShaderNode {
                     + cameraWorldPos;
                 // tangent
                 out = vec3(dot(pos, T), dot(pos, B),
-                           dot(pos, N));""";
+                           dot(pos, N));
+                // world (camera relative)
+                out = mat3(IViewMat) * viewPos;""";
     }
 }

@@ -2313,9 +2313,9 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "fsh declares KG_Transforms", fsh.contains("uniform KG_Transforms"));
         assertTrue(helper, "fsh references ModelViewMat (object->view)", fsh.contains("ModelViewMat"));
         // object->world = ModelViewMat (to view) then IViewMat + camera position (view to absolute world);
-        // the camera position comes from MC's globals.glsl (precision-split), not our KG block.
+        // the camera position is the precision-split pair of the same block.
         assertTrue(helper, "fsh references the inverse camera view matrix", fsh.contains("kg_transforms.IViewMat"));
-        assertTrue(helper, "fsh reads the camera position from globals", fsh.contains("CameraBlockPos"));
+        assertTrue(helper, "fsh reads the camera position", fsh.contains("kg_transforms.CameraBlockPos"));
 
         // clip→view uses the precomputed inverse projection (kg_transforms.IProjMat), not a per-pixel inverse.
         RenderTypeGraph clipGraph = new RenderTypeGraph();

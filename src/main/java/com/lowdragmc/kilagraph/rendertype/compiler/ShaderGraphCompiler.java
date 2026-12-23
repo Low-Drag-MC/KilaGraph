@@ -609,6 +609,7 @@ public class ShaderGraphCompiler {
             // Defensive: GRADIENT/CURVE are opaque and never flow as varyings, so these are unreachable in practice.
             case GRADIENT -> new ShaderExpr("kg_gradientDefault()", GlslType.GRADIENT);
             case CURVE -> new ShaderExpr("kg_curveDefault()", GlslType.CURVE);
+            case IVEC3 -> new ShaderExpr("ivec3(0)", GlslType.IVEC3);
         };
     }
 
@@ -1009,8 +1010,44 @@ public class ShaderGraphCompiler {
         String mv = transformField("ModelViewMat", GlslType.MAT4).code();
         String iView = transformField("IViewMat", GlslType.MAT4).code();
         return new ShaderExpr("((" + iView + " * " + mv + " * vec4(" + obj.code() + ", 1.0)).xyz"
-                + " + (vec3(" + transformField("CameraBlockPos", GlslType.VEC3).code() + ") - "
-                + transformField("CameraOffset", GlslType.VEC3).code() + "))", GlslType.VEC3);
+                + " + " + cameraWorldPos().code() + ")", GlslType.VEC3);
+    }
+
+    /**
+     * World-space vertex position relative to the camera: world axes, camera at the origin — the view position
+     * un-rotated by {@code IViewMat}, without the camera position added. Every number in it is small, so unlike
+     * {@link #worldSpacePosition()} it stays exact far from the world origin (a float has no fractional bits past
+     * 16,777,216). The Position node's "World (Camera Relative)" output.
+     *
+     * <p>Built on {@link #viewSpacePosition()}, so a pipeline that overrides that seam gets this one consistent with
+     * it — or, under injection, on the reconstructed view position, so nodes need no branch of their own.</p>
+     */
+    protected ShaderExpr cameraRelativeWorldPosition() {
+        ShaderExpr view = injection ? reconstructedViewPos() : viewSpacePosition();
+        return new ShaderExpr("(mat3(" + transformField("IViewMat", GlslType.MAT4).code() + ") * " + view.code() + ")",
+                GlslType.VEC3);
+    }
+
+    // ---- camera position: KG_Transforms' split pair, the same in every compile mode ------------
+    // CameraBlockPos = floor(camPos) as an ivec3 and CameraOffset = floor(camPos) - camPos, so that
+    // camPos = block - offset. Minecraft's own Globals block holds the same pair but is not reachable from a
+    // pack program; see KGTransformUniforms.
+
+    /** The camera's block as an {@code ivec3} — exact at any distance from the origin, where the float
+     *  {@link #cameraWorldPos()} skips odd blocks past 16,777,216. */
+    protected ShaderExpr cameraBlockPosInt() {
+        return transformField("CameraBlockPos", GlslType.IVEC3);
+    }
+
+    /** {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
+    protected ShaderExpr cameraBlockOffset() {
+        return transformField("CameraOffset", GlslType.VEC3);
+    }
+
+    /** Absolute world camera position. A float: past 16,777,216 blocks out it has no fractional bits left. */
+    protected ShaderExpr cameraWorldPos() {
+        return new ShaderExpr("(vec3(" + cameraBlockPosInt().code() + ") - " + cameraBlockOffset().code() + ")",
+                GlslType.VEC3);
     }
 
     /** Object/model-space surface normal (normalized) — the Normal node's "Object" output. */
@@ -1365,7 +1402,8 @@ public class ShaderGraphCompiler {
      * A {@code KG_Transforms} field accessor (e.g. {@code kg_transforms.ViewMat}), flagging the pipeline to
      * declare + bind the block. Used by the Transform node for World-space / reverse-direction matrices that
      * Minecraft's {@code DynamicTransforms}/{@code Projection} blocks don't expose. The {@code type} is the
-     * accessor's GLSL type ({@code MAT4} for the matrices, {@code VEC3} for {@code CameraPos}).
+     * accessor's GLSL type ({@code MAT4} for the matrices, {@code IVEC3}/{@code VEC3} for the camera's
+     * {@code CameraBlockPos}/{@code CameraOffset}).
      */
     protected ShaderExpr transformField(String field, GlslType type) {
         useUniformBlock(KGTransformUniforms.BLOCK);
@@ -2156,6 +2194,12 @@ public class ShaderGraphCompiler {
         if (from == GlslType.SAMPLER2D || target == GlslType.SAMPLER2D
                 || from == GlslType.MAT4 || target == GlslType.MAT4) {
             return new ShaderExpr(code, target); // not convertible; keep code, retag
+        }
+        // An integer block position read as a number: through vec3, then as any vec3 converts.
+        if (from == GlslType.IVEC3) {
+            from = GlslType.VEC3;
+            code = "vec3(" + code + ")";
+            if (target == GlslType.VEC3) return new ShaderExpr(code, target);
         }
         // Normalise int/bool to float for arithmetic targets.
         if ((from == GlslType.INT || from == GlslType.BOOL) && target.isFloatVector()) {

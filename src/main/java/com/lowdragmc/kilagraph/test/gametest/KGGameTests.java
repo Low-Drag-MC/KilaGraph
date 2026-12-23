@@ -83,6 +83,7 @@ import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeExtrasGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorNodeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.VectorPinTypeGameTest;
 import com.lowdragmc.kilagraph.test.gametest.blueprint.WirePortalGameTest;
+import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.FarPositionShaderGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.RenderTypeGraphGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderCompilerGameTest;
 import com.lowdragmc.kilagraph.test.gametest.rendertypegraph.ShaderGoldenGameTest;
@@ -228,6 +229,7 @@ public final class KGGameTests {
             new Group(RenderTypeGraphGameTest::registerFunctions, RenderTypeGraphGameTest::register),
             new Group(ShaderCompilerGameTest::registerFunctions, ShaderCompilerGameTest::register),
             new Group(ShaderGoldenGameTest::registerFunctions, ShaderGoldenGameTest::register),
+            new Group(FarPositionShaderGameTest::registerFunctions, FarPositionShaderGameTest::register),
             new Group(ShaderSubgraphGameTest::registerFunctions, ShaderSubgraphGameTest::register));
 
     public static void init(IEventBus eventBus) {
