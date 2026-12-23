@@ -105,6 +105,8 @@ import com.lowdragmc.lowdraglib2.Platform;
 import com.lowdragmc.lowdraglib2.math.GradientColor;
 import com.lowdragmc.lowdraglib2.math.curve.ExplicitCubicBezierCurve2;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.BlockNode;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.GraphElementModel;
@@ -219,6 +221,7 @@ public final class ShaderCompilerGameTest {
     private static final String INJECTION_GEOMETRY = "rendertype_injection_geometry_nodes";
     private static final String INJECTION_UNIVERSAL = "rendertype_injection_all_nodes";
     private static final String INJECTION_GATE = "rendertype_injection_blacklist_gate";
+    private static final String INJECTION_STRUCTS = "rendertype_injection_declares_its_structs";
 
     private static final String TANGENT_BASIS_PER_STAGE = "rendertype_tangent_basis_per_stage";
     private static final String TANGENT_ATTRIBUTE = "rendertype_tangent_attribute";
@@ -319,6 +322,7 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunction(INJECTION_GEOMETRY, ShaderCompilerGameTest::injectionGeometryNodes);
         KGGameTests.registerFunction(INJECTION_UNIVERSAL, ShaderCompilerGameTest::injectionAllNodesCompatible);
         KGGameTests.registerFunction(INJECTION_GATE, ShaderCompilerGameTest::injectionBlacklistGate);
+        KGGameTests.registerFunction(INJECTION_STRUCTS, ShaderCompilerGameTest::injectionDeclaresItsStructs);
     }
 
     public static void register(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition<?>> environment) {
@@ -411,6 +415,7 @@ public final class ShaderCompilerGameTest {
         KGGameTests.registerFunctionTest(event, INJECTION_GEOMETRY, KGGameTests.functionKey(INJECTION_GEOMETRY), d);
         KGGameTests.registerFunctionTest(event, INJECTION_UNIVERSAL, KGGameTests.functionKey(INJECTION_UNIVERSAL), d);
         KGGameTests.registerFunctionTest(event, INJECTION_GATE, KGGameTests.functionKey(INJECTION_GATE), d);
+        KGGameTests.registerFunctionTest(event, INJECTION_STRUCTS, KGGameTests.functionKey(INJECTION_STRUCTS), d);
     }
 
     private static CompiledShaderGraph compile(RenderTypeGraph graph) {
@@ -1230,6 +1235,54 @@ public final class ShaderCompilerGameTest {
         NodeModel attr = addNode(graph, VertexAttributeInputNode.class); // default = Position -> preview vPos
         wire(graph, emission.getInputsById().get("color"), attr.getOutputsById().get("out"));
         assertTrue(helper, "leaked preview varying rejects the snippet", injectionSnippet(graph) == null);
+        helper.succeed();
+    }
+
+    /**
+     * A gradient or curve is a GLSL struct, and a pack program knows neither: whatever stage reads one, constant or
+     * EXPOSED, the snippet must declare the struct before anything uses it. An undeclared one fails the injected
+     * program's compile, and the surface silently falls back to the pack's own shading.
+     */
+    public static void injectionDeclaresItsStructs(GameTestHelper helper) {
+        record Kind(String struct, TypeHandle type, Object value, Class<? extends Node> constant, String output,
+                    Class<? extends Node> sample, String input, String result) {}
+        for (Kind k : java.util.List.of(
+                new Kind("KG_Gradient", RenderTypeGraphTypes.GRADIENT, RenderTypeGraphTypes.GradientValue.defaultValue(),
+                        GradientNode.class, "gradient", SampleGradientNode.class, "gradient", "color"),
+                new Kind("KG_Curve", RenderTypeGraphTypes.CURVE, RenderTypeGraphTypes.CurveValue.defaultValue(),
+                        CurveNode.class, "curve", SampleCurveNode.class, "curve", "value"))) {
+            for (boolean vertex : new boolean[]{false, true}) {
+                for (boolean exposed : new boolean[]{false, true}) {
+                    String at = k.struct() + (vertex ? " in the vertex stage" : " in the fragment stage")
+                            + (exposed ? ", exposed" : ", constant");
+                    RenderTypeGraph graph = new RenderTypeGraph();
+                    NodeModel sink = vertex
+                            ? addBlock(graph, graph.getVertexStageModel(), VertexModelPositionBlock.class)
+                            : addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class);
+                    NodeModel sample = addNode(graph, k.sample());
+                    if (exposed) {
+                        var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(
+                                "V", k.type(), k.value(), VariableKind.INPUT);
+                        variable.setScope(VariableScope.EXPOSED);
+                        var node = graph.graphModel.createVariableNode(variable, new Vector2f(0, 0), null, null);
+                        wire(graph, sample.getInputsById().get(k.input()), node.getOutputPort());
+                    } else {
+                        wire(graph, sample.getInputsById().get(k.input()),
+                                addNode(graph, k.constant()).getOutputsById().get(k.output()));
+                    }
+                    wire(graph, sink.getInputsById().get(vertex ? "position" : "color"),
+                            sample.getOutputsById().get(k.result()));
+                    var snippet = injectionSnippet(graph);
+                    assertTrue(helper, at + ": injectable", snippet != null);
+                    assertEq(helper, at + ": displaces", vertex, snippet.hasVertex());
+                    String decls = String.join("\n", snippet.declarationUnits());
+                    int struct = decls.indexOf("struct " + k.struct() + " {");
+                    assertTrue(helper, at + ": the struct is declared, got\n" + decls, struct >= 0);
+                    int block = decls.indexOf("uniform KG_Material");
+                    assertTrue(helper, at + ": before the material block", block < 0 || struct < block);
+                }
+            }
+        }
         helper.succeed();
     }
 

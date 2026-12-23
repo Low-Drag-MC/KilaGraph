@@ -3,6 +3,8 @@ package com.lowdragmc.kilagraph.test.gametest.rendertypegraph;
 import com.lowdragmc.kilagraph.graph.util.INodeDescription;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.CurveGlsl;
+import com.lowdragmc.kilagraph.rendertype.compiler.GradientGlsl;
 import com.lowdragmc.kilagraph.rendertype.compiler.InjectionSnippet;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.compiler.StageError;
@@ -129,7 +131,7 @@ public final class ShaderGoldenGameTest {
                 continue;
             }
             CompoundTag actual = compileCase(cls, c.getCompoundOrEmpty("options"), c.getStringOr("port", ""), c.getStringOr("target", ""));
-            CompoundTag expected = c.getCompoundOrEmpty("result");
+            CompoundTag expected = declareStructs(c.getCompoundOrEmpty("result"));
             if (!expected.equals(actual)) failures.add(caseName(c) + ": " + firstDifference(expected, actual));
         }
         // a fixture of mostly incompatible or failed cases would compare nothing
@@ -155,6 +157,22 @@ public final class ShaderGoldenGameTest {
         if (pins.size() < 100) failures.add("only " + pins.size() + " pin lists in " + file);
         LOGGER.info("[KGGolden] shader: {} cases, {} compiled over {} nodes", cases.size(), compiled, compiledNodes.size());
         report(helper, failures, cases.size() + " cases");
+    }
+
+    /**
+     * The one thing the release got wrong: its shaderpack snippets used the gradient and curve structs in places
+     * without declaring them, so the pack's program did not compile. Those are expected to declare them now.
+     */
+    private static CompoundTag declareStructs(CompoundTag result) {
+        String injection = result.getStringOr("injection", "");
+        for (var struct : Map.of("KG_Gradient", GradientGlsl.STRUCT, "KG_Curve", CurveGlsl.STRUCT).entrySet()) {
+            if (injection.contains(struct.getKey()) && !injection.contains("struct " + struct.getKey())) {
+                injection = struct.getValue() + "\n" + injection;
+            }
+        }
+        CompoundTag out = result.copy();
+        if (result.contains("injection")) out.putString("injection", injection);
+        return out;
     }
 
     // ---- capture

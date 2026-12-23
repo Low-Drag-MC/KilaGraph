@@ -410,7 +410,9 @@ public class ShaderGraphCompiler {
         // main-only sampler would just be inactive, and Sampler1/2 must never leak into the snippet).
         MaterialUniformLayout blockLayout = fullLayout != null ? fullLayout : layout;
         List<String> decls = new ArrayList<>();
-        if (blockLayout.hasGradientField() || fragment.usesGradient) decls.add(GradientGlsl.STRUCT);
+        // one shared list for the pack's fragment AND vertex source, so either stage needing a struct declares it
+        if (blockLayout.hasGradientField() || fragment.usesGradient || vertex.usesGradient) decls.add(GradientGlsl.STRUCT);
+        if (blockLayout.hasCurveField() || fragment.usesCurve || vertex.usesCurve) decls.add(CurveGlsl.STRUCT);
         if (!blockLayout.isEmpty()) decls.add(blockLayout.blockGlsl());
         for (String s : layout.samplers()) decls.add("uniform sampler2D " + s + ";");
         uniformBlocks.stream()

@@ -184,11 +184,13 @@ class IrisShaderInjectorTest {
 
     @Test
     void registryNamespacesCollisionProneIdentifiers() {
-        // Two distinct graphs both mint KG_Material/kg_material and a kg_grad_0 builder — they must not
+        // Two distinct graphs both mint KG_Material/kg_material and the kg_grad_0/kg_curve_0 builders — they must not
         // collide once the registry suffixes them with the surface id.
         var raw = snippet(
                 List.of("layout(std140) uniform KG_Material {\n    vec4 kg_c;\n} kg_material;\n"),
-                List.of("vec4 kg_grad_0() { return vec4(0.0); }\n"),
+                List.of("vec4 kg_grad_0() { return vec4(0.0); }\n",
+                        "KG_Curve kg_curve_0() { return kg_curveDefault(); }\n",
+                        "float kg_sampleCurve(KG_Curve c, float t) { return t; }\n"),
                 "    vec4 f_0 = kg_material.kg_c * kg_grad_0();\n",
                 "f_0.rgb, f_0.a, vec3(0.0,0.0,1.0), 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0", false, false);
         var one = IrisSurfaceRegistry.build(1, raw);
@@ -197,6 +199,9 @@ class IrisShaderInjectorTest {
         assertTrue(one.declarationUnits().get(0).contains("uniform KG_Material_1"), "block namespaced by id 1");
         assertTrue(one.surfaceFunction().contains("kg_material_1.kg_c"), "accessor namespaced by id 1");
         assertTrue(one.functions().get(0).contains("kg_grad_1_0()"), "gradient builder namespaced by id 1");
+        assertEquals("KG_Curve kg_curve_1_0() { return kg_curveDefault(); }\n", one.functions().get(1),
+                "curve builder namespaced by id 1, the shared default left alone");
+        assertEquals(raw.functions().get(2), one.functions().get(2), "a helper every surface shares keeps its name");
         assertTrue(one.surfaceFunction().startsWith("kg_Surface kg_surface_1(vec2 kg_uv) {"),
                 "function returns the shared kg_Surface struct");
         assertTrue(one.surfaceFunction().contains("return kg_Surface(f_0.rgb, f_0.a,"),
