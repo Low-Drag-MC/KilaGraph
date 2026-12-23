@@ -98,10 +98,12 @@ public class EvaluationEnvironment {
      * <p>Not {@code tryGetDefaultValue(...).result().orElse(null)}: a {@code DataResult} that
      * succeeded with a null value throws from {@code result()} ({@code Optional.of(null)}), so that
      * spelling turned every unset reference variable into a crash of the whole run.
+     *
+     * <p>Asked for as {@code Object}: a VECTOR variable holds other classes than the one its type resolves to.</p>
      */
     @Nullable
     public static Object defaultValueOf(IVariable variable) {
-        var result = variable.tryGetDefaultValue(variable.getDataType());
+        var result = variable.tryGetDefaultValue(Object.class);
         return result.isSuccess() ? result.getOrThrow() : null;
     }
 }

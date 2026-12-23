@@ -1415,8 +1415,10 @@ public final class GraphExecutor {
         if (n.op != Intrinsics.NONE && opt(Opt.INTRINSICS) && evalIntrinsic(n)) return;
         switch (n.dataKind) {
             // 1) Constant node — read the constant value directly.
-            case CONSTANT -> writeAllOutputs(n,
-                    n.constantNode.tryGetValue(n.constantNode.getDataType()).result().orElse(null));
+            case CONSTANT -> {
+                var constant = n.constantNode.tryGetValue(Object.class);
+                writeAllOutputs(n, constant.isSuccess() ? constant.getOrThrow() : null);
+            }
 
             // 2) Variable node — defer to the environment (which checks store then default).
             case VARIABLE -> evaluateVariable(n);

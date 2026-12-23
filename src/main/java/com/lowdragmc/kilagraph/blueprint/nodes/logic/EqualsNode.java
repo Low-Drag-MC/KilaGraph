@@ -20,7 +20,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefi
  * {@code Objects.equals} was the trap: {@code Long.equals} demands a {@code Long} on the other side,
  * so a 5 that arrived as an {@code Integer} and a 5 that arrived as a {@code Float} came out unequal.
  * Which of the two a wire carries depends on whichever node produced it, and no player has any way to
- * know that. Everything that is not a number still compares with {@code Objects.equals}.</p>
+ * know that. The same goes for a vector's precision; everything else compares with {@code Objects.equals}.</p>
  *
  * <p>The inputs take any values unless a type is picked ({@link ComparedType}).</p>
  */
