@@ -2,8 +2,13 @@ package com.lowdragmc.kilagraph.test.gametest.blueprint;
 
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
+import com.lowdragmc.kilagraph.blueprint.nodes.compare.NotEqualsNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.exec.EntryNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.exec.SetVarNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.list.ListContainsNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.list.ListIndexOfNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.list.ListRemoveNode;
+import com.lowdragmc.kilagraph.blueprint.nodes.logic.EqualsNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.EntityInfoBlocks;
 import com.lowdragmc.kilagraph.blueprint.nodes.mc.entity.EntityInfoNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.mc.geometry.AabbNodes;
@@ -359,13 +364,18 @@ public final class DoubleVectorGameTest {
             var init = v.getInitializationModel();
             assertTrue(helper, v.getName() + " lost its initial value", init != null && !init.isDeserializeFailed());
             assertEq(helper, v.getName() + " initial value", values.get(v.getName()), init.getValue());
+            assertEq(helper, v.getName() + " read by a node", values.get(v.getName()),
+                    evaluate(loaded, varNode(loaded.graphModel, v).getOutputPort()));
         }
         assertEq(helper, "variables read back", values.size(), seen);
         for (var c : List.of(Map.entry(c4, (Object) new Vector4f(9, 8, 7, 6)), Map.entry(c2d, (Object) new Vector2d(FAR_X, FAR_Z)))) {
             var node = (ConstantNodeModel) loaded.graphModel.getModel(c.getKey().getNodeModel().getUid());
             assertTrue(helper, "constant node lost its value", node.getConstant() != null && !node.getConstant().isDeserializeFailed());
             assertEq(helper, "constant node value", c.getValue(), node.getConstant().getValue());
+            assertEq(helper, "constant node read by a node", c.getValue(), evaluate(loaded, node.getOutputPort()));
         }
+        g.graphModel.createVariable("unwritten", KGTypeHandles.VECTOR, new Vector2f(3, 4), VariableKind.OUTPUT);
+        assertEq(helper, "an output nothing writes", new Vector2f(3, 4), new GraphExecutor(g).runOutputs().get("unwritten"));
 
         // what a Vector3 has always been written as, and read back on the type alone
         var v3 = new TypeConstant();
@@ -445,6 +455,44 @@ public final class DoubleVectorGameTest {
         assertEq(helper, "ToVec3 fill carried over", 2.5, toVec.getInputConstantsById().get("fill").getValue());
         assertEq(helper, "ToVec3 at DOUBLE", new Vector3d(FAR_X, 1, 2.5), evaluate(g, toVec.getOutputsById().get("out")));
         helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void theSameVectorIsEqualAcrossPrecision(GameTestHelper helper) {
+        List<Object[]> equal = List.of(
+                new Object[]{new Vector2f(1.5f, -2), new Vector2d(1.5, -2)},
+                new Object[]{new Vector3f(1.5f, 64, -2.25f), new Vector3d(1.5, 64, -2.25)},
+                new Object[]{new Vector4f(1, 2, 3, 0.1f), new Vector4d(1, 2, 3, 0.1f)});
+        List<Object[]> different = List.of(
+                new Object[]{new Vector3f(1.5f, 64, 0), new Vector3d(1.5, 64, 1e-9)},
+                new Object[]{new Vector3f((float) FAR_X, 0, 0), new Vector3d(FAR_X, 0, 0)},
+                new Object[]{new Vector2f(1, 2), new Vector3d(1, 2, 0)},
+                new Object[]{1f, new Vector3d(1, 0, 0)});
+        for (boolean same : new boolean[]{true, false}) {
+            for (Object[] pair : same ? equal : different) {
+                for (boolean swap : new boolean[]{false, true}) {
+                    Object a = pair[swap ? 1 : 0], b = pair[swap ? 0 : 1];
+                    String at = a.getClass().getSimpleName() + a + " and " + b.getClass().getSimpleName() + b;
+                    assertEq(helper, at + ": Equals", same, far(EqualsNode.class, "in1", a, "in2", b));
+                    assertEq(helper, at + ": Not Equals", !same, far(NotEqualsNode.class, "a", a, "b", b));
+                    List<Object> list = List.of("first", a);
+                    assertEq(helper, at + ": List Contains", same, inList(ListContainsNode.class, list, b));
+                    assertEq(helper, at + ": List Index Of", same ? 1 : -1, inList(ListIndexOfNode.class, list, b));
+                    assertEq(helper, at + ": List Remove", same ? List.of("first") : list, inList(ListRemoveNode.class, list, b));
+                }
+            }
+        }
+        assertEq(helper, "a whole number is found whatever its type", 1, inList(ListIndexOfNode.class, List.of(4, 5), 5f));
+        helper.succeed();
+    }
+
+    private static Object inList(Class<? extends Node> cls, List<Object> list, Object value) {
+        BlueprintGraph g = newGraph();
+        NodeModel node = addNode(g, cls);
+        wire(g, node.getInputsById().get("list"), valueSource(g.graphModel, "list", List.class, list));
+        wire(g, node.getInputsById().get("value"), valueSource(g.graphModel, "value", value.getClass(), value));
+        return eval(g, node, "out");
     }
 
     // ---- position nodes: double when placed, as saved when loaded
