@@ -24,6 +24,7 @@ import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -33,6 +34,7 @@ import org.joml.Vector3f;
 
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import net.minecraft.world.phys.Vec3;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -92,9 +94,18 @@ final class ShaderTestKit {
 
     /** An EXPOSED variable (a {@code KG_Material} field) in {@code b}'s graph; returns its node's output. */
     static PortModel exposed(Bare b, String name, TypeHandle type, Object defaultValue) {
+        return variable(b, name, type, defaultValue, VariableScope.EXPOSED);
+    }
+
+    /** A LOCAL variable, whose value is baked into the shader. */
+    static PortModel local(Bare b, String name, TypeHandle type, Object value) {
+        return variable(b, name, type, value, VariableScope.LOCAL);
+    }
+
+    private static PortModel variable(Bare b, String name, TypeHandle type, Object defaultValue, VariableScope scope) {
         var variable = (VariableDeclarationModelBase) b.graph().graphModel.createVariable(
                 name, type, defaultValue, VariableKind.INPUT);
-        variable.setScope(VariableScope.EXPOSED);
+        variable.setScope(scope);
         return b.graph().graphModel.createVariableNode(variable, new Vector2f(), null, null).getOutputPort();
     }
 
@@ -124,16 +135,41 @@ final class ShaderTestKit {
                 depthWrite, cull, s.outputTarget(), false, false);
     }
 
-    /** One quad at depth {@code z} covering {@code [x0,x1]×[y0,y1]}; uv runs 0..1 left→right, bottom→top. */
-    static void quad(VertexConsumer vc, float x0, float y0, float x1, float y1, float z, int argb) {
-        vertex(vc, x0, y0, z, 0, 0, argb);
-        vertex(vc, x1, y0, z, 1, 0, argb);
-        vertex(vc, x1, y1, z, 1, 1, argb);
-        vertex(vc, x0, y1, z, 0, 1, argb);
+    /** The main camera, which a graph's world positions are relative to. */
+    static Vec3 cameraPosition() {
+        return Minecraft.getInstance().gameRenderer.getMainCamera().position();
     }
 
-    private static void vertex(VertexConsumer vc, float x, float y, float z, float u, float v, int argb) {
-        vc.addVertex(x, y, z)
+    /** An orthographic projection {@code half} blocks to each side, near 0.5 and far 64. */
+    static Matrix4f ortho(float half) {
+        return new Matrix4f().setOrtho(-half, half, -half, half, 0.5f, 64f, RenderSystem.getDevice().isZZeroToOne());
+    }
+
+    /** Draw {@code emit}'s geometry through {@code material} into whatever is bound now. */
+    static void drawNow(RenderTypeGraphMaterial material, Consumer<VertexConsumer> emit) {
+        var type = material.renderType();
+        try (var bytes = new ByteBufferBuilder(type.bufferSize())) {
+            var builder = new BufferBuilder(bytes, type.mode(), type.format());
+            emit.accept(builder);
+            type.draw(builder.buildOrThrow());
+        }
+    }
+
+    /** One quad at depth {@code z} covering {@code [x0,x1]×[y0,y1]}; uv runs 0..1 left→right, bottom→top. */
+    static void quad(VertexConsumer vc, float x0, float y0, float x1, float y1, float z, int argb) {
+        quad(vc, new Matrix4f(), x0, y0, x1, y1, z, argb);
+    }
+
+    /** The same quad with each corner moved by {@code pose}. */
+    static void quad(VertexConsumer vc, Matrix4f pose, float x0, float y0, float x1, float y1, float z, int argb) {
+        vertex(vc, pose, x0, y0, z, 0, 0, argb);
+        vertex(vc, pose, x1, y0, z, 1, 0, argb);
+        vertex(vc, pose, x1, y1, z, 1, 1, argb);
+        vertex(vc, pose, x0, y1, z, 0, 1, argb);
+    }
+
+    private static void vertex(VertexConsumer vc, Matrix4f pose, float x, float y, float z, float u, float v, int argb) {
+        vc.addVertex(pose, x, y, z)
                 .setColor(argb)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
@@ -165,14 +201,7 @@ final class ShaderTestKit {
         }
 
         void draw(RenderTypeGraphMaterial material, Matrix4f projection, Consumer<VertexConsumer> emit) {
-            withCamera(projection, () -> {
-                var type = material.renderType();
-                try (var bytes = new ByteBufferBuilder(type.bufferSize())) {
-                    var builder = new BufferBuilder(bytes, type.mode(), type.format());
-                    emit.accept(builder);
-                    type.draw(builder.buildOrThrow());
-                }
-            });
+            withCamera(projection, () -> drawNow(material, emit));
         }
 
         /** Run {@code body} with its draws landing in this canvas, seen through {@code projection}. */

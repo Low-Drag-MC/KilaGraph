@@ -1,20 +1,38 @@
 package com.lowdragmc.kilagraph.test.uitest;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
+import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
+import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisCompat;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisShaderInjector;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceRegistry;
 import com.lowdragmc.kilagraph.rendertype.iris.IrisSurfaceUniform;
+import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.artistic.gradient.SampleGradientNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.channel.SplitNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.PositionNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.TiledWorldPositionNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.basic.AddNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.basic.MultiplyNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.range.OneMinusNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.round.StepNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.SamplerTexture2DNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.texture.TextureNode;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.Bare;
+import com.lowdragmc.lowdraglib2.math.GradientColor;
+import com.lowdragmc.lowdraglib2.math.curve.ExplicitCubicBezierCurve2;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.registry.RegistrationEnvironment;
 import com.lowdragmc.lowdraglib2.registry.annotation.LDLRegisterClient;
 import com.lowdragmc.lowdraglib2.uitest.ScenarioBuilder;
@@ -41,6 +59,7 @@ import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.joml.Vector2f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
@@ -53,10 +72,13 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.bare;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposed;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.exposedTint;
+import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.local;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.settings;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.texture;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.vec3;
@@ -71,17 +93,20 @@ public class IrisShaderpackScenario implements UIScenario {
 
     private static final String[] PACKS = {"BSL_v10.1.3.zip", "ComplementaryReimagined_r5.8.1.zip"};
 
-    /** On the superflat surface, looking due south. */
-    private static final double FEET_X = 0.5, FEET_Y = -60, FEET_Z = 0.5;
+    /** On the superflat surface, looking due south, so far out that a float holds a coordinate to 2 blocks. */
+    private static final double FEET_X = 20_000_008.5, FEET_Y = -60, FEET_Z = 20_000_000.5;
     /** A known backdrop behind the quads. */
-    private static final BlockPos WALL_FROM = new BlockPos(-8, -60, 9), WALL_TO = new BlockPos(8, -52, 9);
+    private static final BlockPos WALL_FROM = BlockPos.containing(FEET_X - 8, -60, FEET_Z + 9), WALL_TO = WALL_FROM.offset(16, 8, 0);
     /** Eye to quad plane, and a quad's half size, in blocks. */
     private static final double DEPTH = 4, HALF = 0.45;
     /** Quad positions on that plane, in blocks right of / above the view centre. */
-    private static final double COL_1 = -3.2, COL_2 = -1.6, COL_3 = 0, COL_4 = 1.6, COL_5 = 3.2, TOP = 1.0, BOTTOM = -0.9;
+    private static final double COL_1 = -3.2, COL_2 = -1.6, COL_3 = 0, COL_4 = 1.6, COL_5 = 3.2,
+            HIGH = 2.05, TOP = 1.0, BOTTOM = -0.9;
     /** Where the displacing graph's quad is submitted, and how far down it moves it. */
     private static final double DISPLACED_UP = -0.6;
     private static final float DROP = 0.9f;
+    /** The gradient-displaced quad is submitted this far above {@link #HIGH}, off the screen, and moves down by it. */
+    private static final float GRADIENT_DROP = 1.25f;
     /** Frames for a pack's TAA to settle. */
     private static final int SETTLE_FRAMES = 90;
     private static final int FULL_BRIGHT = 0x00F000F0;
@@ -187,6 +212,16 @@ public class IrisShaderpackScenario implements UIScenario {
         scene.checker = scene.add(ctx, checker(), COL_5, TOP);
         scene.displaced = scene.add(ctx, displaced(), COL_1, DISPLACED_UP);
         scene.translucent = scene.add(ctx, translucent(), COL_4, BOTTOM);
+        // Two graphs whose curves have the same name and different shapes, in one pack program.
+        scene.add(ctx, curves(false), COL_1, HIGH);
+        scene.add(ctx, curves(true), COL_2, BOTTOM);
+        scene.add(ctx, split(PositionNode.class, "out", (float) -COL_2, GeometrySpaces.OPTION, GeometrySpaces.CAMERA_RELATIVE), COL_2, HIGH);
+        scene.add(ctx, split(TiledWorldPositionNode.class, "position", 0.5f, "size", 1), COL_3, HIGH);
+        scene.add(ctx, gradientDisplaced(), COL_4, HIGH + GRADIENT_DROP);
+        // A host's own variable: what the host says in our program, the default in the pack's.
+        Bare hosted = bare();
+        wire(hosted.graph(), hosted.color(), exposed(hosted, "Tint", RenderTypeGraphTypes.VEC3, new Vector3f(CYAN)));
+        scene.add(ctx, new Host(hosted.graph()).compile(), COL_5, HIGH);
         // Same pack program after ours: must stay red (the surface id is reset).
         scene.slots.add(new Slot(RenderTypes.entitySolid(WHITE_CONCRETE), COL_5, BOTTOM, 0xFFFF0000));
         ctx.check("the tint materials share one pipeline",
@@ -245,6 +280,7 @@ public class IrisShaderpackScenario implements UIScenario {
             exact(ctx, "Tint = yellow", scene.sample(frame, COL_3, TOP), YELLOW);
             exact(ctx, "Tint = blue", scene.sample(frame, COL_4, TOP), BLUE);
             checkerQuadrants(ctx, scene, frame, true);
+            positionsAndCurves(ctx, scene, frame, true, "");
             exact(ctx, "displaced quad at its new place", scene.sample(frame, COL_1, DISPLACED_UP - DROP), GREEN);
             notHue(ctx, "displaced quad gone from its old place", scene.sample(frame, COL_1, DISPLACED_UP), GREEN);
             hue(ctx, "translucent red", scene.sample(frame, COL_4, BOTTOM), RED);
@@ -267,6 +303,7 @@ public class IrisShaderpackScenario implements UIScenario {
             hue(ctx, pack + ": Tint = yellow", scene.sample(frame, COL_3, TOP), YELLOW);
             hue(ctx, pack + ": Tint = blue (same graph, own KG_Material)", scene.sample(frame, COL_4, TOP), BLUE);
             checkerQuadrants(ctx, scene, frame, false);
+            positionsAndCurves(ctx, scene, frame, false, pack + ": ");
             hue(ctx, pack + ": displaced quad at its new place", scene.sample(frame, COL_1, DISPLACED_UP - DROP), GREEN);
             notHue(ctx, pack + ": displaced quad gone from its old place", scene.sample(frame, COL_1, DISPLACED_UP), GREEN);
             hue(ctx, pack + ": translucent red", scene.sample(frame, COL_4, BOTTOM), RED);
@@ -310,6 +347,30 @@ public class IrisShaderpackScenario implements UIScenario {
         }
     }
 
+    private static void positionsAndCurves(TestContext ctx, Scene scene, NativeImage frame, boolean exact, String pack) {
+        halves(ctx, pack + "curves", scene, frame, COL_1, HIGH, GREEN, RED, exact);
+        halves(ctx, pack + "curves of another graph", scene, frame, COL_2, BOTTOM, RED, GREEN, exact);
+        // Facing south, x falls from left to right.
+        halves(ctx, pack + "camera-relative position", scene, frame, COL_2, HIGH, RED, GREEN, exact);
+        halves(ctx, pack + "tiled world position", scene, frame, COL_3, HIGH, RED, GREEN, exact);
+        halves(ctx, pack + "quad moved by a gradient in the vertex stage", scene, frame, COL_4, HIGH, BLUE, BLUE, exact);
+        float[] tint = exact ? YELLOW : CYAN;
+        halves(ctx, pack + "a host's variable", scene, frame, COL_5, HIGH, tint, tint, exact);
+    }
+
+    /** The left and right half of the quad at (right, up). */
+    private static void halves(TestContext ctx, String what, Scene scene, NativeImage frame, double right, double up,
+                               float[] wantLeft, float[] wantRight, boolean exact) {
+        float[] l = scene.sample(frame, right - HALF / 2, up), r = scene.sample(frame, right + HALF / 2, up);
+        if (exact) {
+            exact(ctx, what + " (left)", l, wantLeft);
+            exact(ctx, what + " (right)", r, wantRight);
+        } else {
+            hue(ctx, what + " (left)", l, wantLeft);
+            hue(ctx, what + " (right)", r, wantRight);
+        }
+    }
+
     // ---- graphs ----------------------------------------------------------------------------------
 
     private static Bare solid(float[] rgb) {
@@ -338,6 +399,89 @@ public class IrisShaderpackScenario implements UIScenario {
         wire(b.graph(), shift.getInputsById().get("b"), vec3(b, 0, -DROP, 0).getOutputsById().get("out"));
         wire(b.graph(), b.positionIn(), shift.getOutputsById().get("out"));
         return b;
+    }
+
+    /** Red where a material curve is 1, green where a baked one is 0. Both step at half the uv; {@code falling}
+     *  ones from 1 to 0, so the quad is green then red, or red then green. */
+    private static Bare curves(boolean falling) {
+        Bare b = bare();
+        NodeModel combine = addNode(b.graph(), CombineNode.class);
+        PortModel[] values = new PortModel[2];
+        for (int i = 0; i < 2; i++) {
+            PortModel curve = i == 0 ? exposed(b, "Ramp", RenderTypeGraphTypes.CURVE, stepCurve(falling))
+                    : local(b, "Baked", RenderTypeGraphTypes.CURVE, stepCurve(falling));
+            NodeModel sample = addNode(b.graph(), SampleCurveNode.class);
+            wire(b.graph(), sample.getInputsById().get("curve"), curve);
+            values[i] = sample.getOutputsById().get("value");
+        }
+        wire(b.graph(), combine.getInputsById().get("r"), values[0]);
+        wire(b.graph(), combine.getInputsById().get("g"), oneMinus(b, values[1]));
+        wire(b.graph(), b.color(), combine.getOutputsById().get("rgb"));
+        return b;
+    }
+
+    private static RenderTypeGraphTypes.CurveValue stepCurve(boolean falling) {
+        float before = falling ? 1 : 0, after = 1 - before;
+        return new RenderTypeGraphTypes.CurveValue(new ArrayList<>(List.of(
+                line(0, before, 0.5f, before), line(0.5f, before, 0.5f, after), line(0.5f, after, 1, after))), 0, 1);
+    }
+
+    private static ExplicitCubicBezierCurve2 line(float x0, float y0, float x1, float y1) {
+        return new ExplicitCubicBezierCurve2(new Vector2f(x0, y0), new Vector2f(x0 + (x1 - x0) / 3, y0 + (y1 - y0) / 3),
+                new Vector2f(x1 - (x1 - x0) / 3, y1 - (y1 - y0) / 3), new Vector2f(x1, y1));
+    }
+
+    /** Red where {@code node}'s {@code out} has x above {@code edge}, green below. */
+    private static Bare split(Class<? extends Node> nodeClass, String out, float edge, String option, Object value) {
+        Bare b = bare();
+        NodeModel node = addNode(b.graph(), nodeClass);
+        setOption(node, option, value);
+        NodeModel split = addNode(b.graph(), SplitNode.class);
+        wire(b.graph(), split.getInputsById().get("in"), node.getOutputsById().get(out));
+        NodeModel step = addNode(b.graph(), StepNode.class);
+        setInputConstant(step, "a", edge);
+        wire(b.graph(), step.getInputsById().get("b"), split.getOutputsById().get("r"));
+        NodeModel combine = addNode(b.graph(), CombineNode.class);
+        wire(b.graph(), combine.getInputsById().get("r"), step.getOutputsById().get("out"));
+        wire(b.graph(), combine.getInputsById().get("g"), oneMinus(b, step.getOutputsById().get("out")));
+        wire(b.graph(), b.color(), combine.getOutputsById().get("rgb"));
+        return b;
+    }
+
+    /** Blue, moved down by a white gradient times {@link #GRADIENT_DROP}, sampled in the vertex stage. */
+    private static Bare gradientDisplaced() {
+        Bare b = solid(BLUE);
+        NodeModel sample = addNode(b.graph(), SampleGradientNode.class);
+        wire(b.graph(), sample.getInputsById().get("gradient"), exposed(b, "Fall", RenderTypeGraphTypes.GRADIENT,
+                new RenderTypeGraphTypes.GradientValue(new GradientColor(-1, -1), RenderTypeGraphTypes.GradientValue.defaultValue().mode())));
+        NodeModel down = addNode(b.graph(), MultiplyNode.class);
+        wire(b.graph(), down.getInputsById().get("a"), sample.getOutputsById().get("color"));
+        wire(b.graph(), down.getInputsById().get("b"), vec3(b, 0, -GRADIENT_DROP, 0).getOutputsById().get("out"));
+        NodeModel position = addNode(b.graph(), PositionNode.class);
+        setOption(position, GeometrySpaces.OPTION, GeometrySpaces.OBJECT);
+        NodeModel shift = addNode(b.graph(), AddNode.class);
+        wire(b.graph(), shift.getInputsById().get("a"), position.getOutputsById().get("out"));
+        wire(b.graph(), shift.getInputsById().get("b"), down.getOutputsById().get("out"));
+        wire(b.graph(), b.positionIn(), shift.getOutputsById().get("out"));
+        return b;
+    }
+
+    private static PortModel oneMinus(Bare b, PortModel value) {
+        NodeModel node = addNode(b.graph(), OneMinusNode.class);
+        wire(b.graph(), node.getInputsById().get("a"), value);
+        return node.getOutputsById().get("out");
+    }
+
+    /** Supplies every exposed variable as yellow. */
+    private static final class Host extends ShaderGraphCompiler {
+        Host(RenderTypeGraph graph) {
+            super(graph);
+        }
+
+        @Override
+        protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
+            return new ShaderExpr("vec3(1.0, 1.0, 0.0)", GlslType.VEC3);
+        }
     }
 
     private static Bare translucent() {
@@ -377,7 +521,11 @@ public class IrisShaderpackScenario implements UIScenario {
         }
 
         RenderTypeGraphMaterial add(TestContext ctx, Bare graph, double right, double up) {
-            RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(graph.graph());
+            return add(ctx, graph.graph().createCompiler().compile(), right, up);
+        }
+
+        RenderTypeGraphMaterial add(TestContext ctx, CompiledShaderGraph compiled, double right, double up) {
+            RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled);
             ctx.require("the graph compiles", material != null);
             materials.add(material);
             slots.add(new Slot(material.renderType(), right, up, -1));
