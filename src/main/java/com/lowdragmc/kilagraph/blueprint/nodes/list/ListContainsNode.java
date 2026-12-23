@@ -5,12 +5,12 @@ import com.lowdragmc.kilagraph.graph.core.AnnotatedNode;
 import com.lowdragmc.kilagraph.graph.core.InputPort;
 import com.lowdragmc.kilagraph.graph.core.OutputPort;
 import com.lowdragmc.kilagraph.graph.exec.EvalContext;
+import com.lowdragmc.kilagraph.graph.exec.NumericLane;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 
 import java.util.List;
-import java.util.Objects;
 
 @NodeAttribute(name = "list_contains", group = "list", graphTypes = BlueprintGraph.class)
 public class ListContainsNode extends AnnotatedNode {
@@ -27,7 +27,7 @@ public class ListContainsNode extends AnnotatedNode {
         List<?> src = ctx.getInput("list", List.class, List.of());
         Object target = ctx.getInputRaw("value");
         boolean found = false;
-        for (Object o : src) if (Objects.equals(o, target)) { found = true; break; }
+        for (Object o : src) if (NumericLane.valuesEqual(o, target)) { found = true; break; }
         ctx.setOutput("out", found);
     }
 }

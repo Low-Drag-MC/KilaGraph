@@ -34,8 +34,7 @@ public final class VectorConfigurator {
                 new ConfiguratorSelectorConfigurator<>(
                         "kg.vector.width",
                         () -> Vectors.clampWidth(Vectors.components(vc.getValue()).length),
-                        width -> vc.setValue(Vectors.carrier(
-                                Vectors.resize(Vectors.components(vc.getValue()), width))),
+                        width -> vc.setValue(resize(vc.getValue(), width)),
                         Vectors.DEFAULT_WIDTH, true,
                         WIDTHS, String::valueOf,
                         (width, sub) -> {
@@ -46,6 +45,12 @@ public final class VectorConfigurator {
                         })));
     }
 
+    private static Object resize(Object value, int width) {
+        return Vectors.isDouble(value)
+                ? Vectors.carrierD(Vectors.resize(Vectors.componentsD(value), width))
+                : Vectors.carrier(Vectors.resize(Vectors.components(value), width));
+    }
+
     /**
      * One component field.
      *
@@ -54,6 +59,14 @@ public final class VectorConfigurator {
      * would write a stale component back the next time it was edited.</p>
      */
     private static NumberConfigurator componentField(IFieldValueConfigurable vc, int axis) {
+        if (Vectors.isDouble(vc.getValue())) {
+            return new NumberConfigurator(
+                    AXIS_KEYS[axis],
+                    () -> Vectors.at(Vectors.componentsD(vc.getValue()), axis),
+                    value -> vc.setValue(Vectors.carrierD(Vectors.withComponent(
+                            Vectors.componentsD(vc.getValue()), axis, value.doubleValue()))),
+                    0d, vc.forceUpdate());
+        }
         return new NumberConfigurator(
                 AXIS_KEYS[axis],
                 () -> Vectors.at(Vectors.components(vc.getValue()), axis),

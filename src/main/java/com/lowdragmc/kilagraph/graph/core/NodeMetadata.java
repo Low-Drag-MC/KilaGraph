@@ -141,8 +141,11 @@ final class NodeMetadata {
      * words as fallback. Namespaced because the bare id LDLib2 falls back to can collide with any other lang key.
      */
     private static Component label(FieldDef d) {
-        return d.display.isEmpty() ? Component.translatableWithFallback(PIN_KEY + d.id, words(d.id))
-                : Component.translatableWithFallback(d.display, d.display);
+        return d.display.isEmpty() ? pinLabel(d.id) : Component.translatableWithFallback(d.display, d.display);
+    }
+
+    static Component pinLabel(String id) {
+        return Component.translatableWithFallback(PIN_KEY + id, words(id));
     }
 
     /** {@code upwardsSpeed} → {@code Upwards Speed}, {@code optionalObject2} → {@code Optional Object 2}. */

@@ -58,8 +58,8 @@ import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.bare;
 import static com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.quad;
 
 /**
- * Every RenderType node × option combination × output (into fragment Base Color and vertex Position), plus
- * every stage block: compiled, GPU-validated and drawn once. With Iris present, injectable graphs must also
+ * Every RenderType node × option combination × output (into fragment Base Color, vertex Position and the node's
+ * preview), plus every stage block: compiled, GPU-validated and drawn once. With Iris present, injectable graphs must also
  * pass the surface registry's GL validation. Failures go to {@code kg-node-sweep-<backend>.txt}.
  */
 @LDLRegisterClient(name = "kg_rt_node_sweep", group = "kilagraph", registry = UIScenario.REGISTRY,
@@ -93,9 +93,9 @@ public class RenderTypeNodeSweepScenario implements UIScenario {
         Sweep sweep = ctx.get(SWEEP);
         String backend = RenderSystem.getDevice().getDeviceInfo().backendName();
         String summary = String.format(java.util.Locale.ROOT,
-                "%s: %d node classes, %d block classes, %d variants, %d distinct pipelines drawn, %d translucent "
-                        + "variants compiled for OIT, %d stage-restricted, %d failures",
-                backend, sweep.nodeClasses, sweep.blockClasses, sweep.variants, sweep.pipelines.size(),
+                "%s: %d node classes, %d block classes, %d variants, %d distinct pipelines drawn (%d of them node previews), "
+                        + "%d translucent variants compiled for OIT, %d stage-restricted, %d failures",
+                backend, sweep.nodeClasses, sweep.blockClasses, sweep.variants, sweep.pipelines.size(), sweep.previews,
                 sweep.oitVariants, sweep.stageRestricted, sweep.failures.size());
         if (IrisCompat.ENABLED) {
             summary += String.format(java.util.Locale.ROOT, "; Iris: %d injectable pipelines validated, not injectable by design: %s",
@@ -172,7 +172,7 @@ public class RenderTypeNodeSweepScenario implements UIScenario {
         /** Node classes some variant of which the compiler deemed not injectable under a shaderpack. */
         final Set<String> irisPassthrough = new TreeSet<>();
         int irisChecked;
-        int nodeClasses, blockClasses, variants, stageRestricted, oitVariants;
+        int nodeClasses, blockClasses, variants, stageRestricted, oitVariants, previews;
 
         Sweep() {
             List<Class<? extends Node>> classes = new ArrayList<>(RenderTypeGraph.NODE_REGISTRY.getNodeClasses());
@@ -211,17 +211,43 @@ public class RenderTypeNodeSweepScenario implements UIScenario {
         private void run(Variant v) {
             variants++;
             Bare b;
+            PortModel out;
             try {
                 b = bare();
                 NodeModel node = addNode(b.graph(), v.node());
                 v.options().forEach((id, value) -> setOption(node, id, value));
-                PortModel out = route(b, node.getOutputsById().get(v.port()));
+                out = route(b, node.getOutputsById().get(v.port()));
                 wire(b.graph(), v.stage() == Stage.FRAGMENT ? b.color() : b.positionIn(), out);
             } catch (Throwable t) {
                 fail(v.node().getSimpleName(), v.label(), "graph construction threw " + t, null);
                 return;
             }
             build(v.node().getSimpleName(), v.label(), b);
+            if (v.stage() == Stage.FRAGMENT) preview(v.node().getSimpleName(), v.label() + " (node preview)", b, out);
+        }
+
+        /** The node's thumbnail: the same output through the preview compiler. */
+        private void preview(String node, String label, Bare b, PortModel out) {
+            CompiledShaderGraph compiled;
+            try {
+                compiled = new ShaderGraphCompiler(b.graph()).compilePreview(out);
+            } catch (Throwable t) {
+                fail(node, label, "the compiler threw " + t, null);
+                return;
+            }
+            if (!pipelines.add(compiled.contentHash())) return;
+            previews++;
+            hashes.putIfAbsent(compiled.contentHash(), label);
+            try (RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled)) {
+                if (material == null) {
+                    fail(node, label, "the backend rejected the pipeline (driver/shaderc message in the log)", compiled);
+                    return;
+                }
+                canvas.clear(0xFF000000);
+                canvas.draw(material, vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1));
+            } catch (Throwable t) {
+                fail(node, label, "drawing threw " + t, compiled);
+            }
         }
 
         private void run(BlockVariant v) {

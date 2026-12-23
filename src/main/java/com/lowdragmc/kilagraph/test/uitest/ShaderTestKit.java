@@ -32,6 +32,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.StagedVertexBuffer;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -45,6 +46,7 @@ import java.util.OptionalDouble;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import net.minecraft.world.phys.Vec3;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -104,9 +106,18 @@ final class ShaderTestKit {
 
     /** An EXPOSED variable (a {@code KG_Material} field) in {@code b}'s graph; returns its node's output. */
     static PortModel exposed(Bare b, String name, TypeHandle type, Object defaultValue) {
+        return variable(b, name, type, defaultValue, VariableScope.EXPOSED);
+    }
+
+    /** A LOCAL variable, whose value is baked into the shader. */
+    static PortModel local(Bare b, String name, TypeHandle type, Object value) {
+        return variable(b, name, type, value, VariableScope.LOCAL);
+    }
+
+    private static PortModel variable(Bare b, String name, TypeHandle type, Object defaultValue, VariableScope scope) {
         var variable = (VariableDeclarationModelBase) b.graph().graphModel.createVariable(
                 name, type, defaultValue, VariableKind.INPUT);
-        variable.setScope(VariableScope.EXPOSED);
+        variable.setScope(scope);
         return b.graph().graphModel.createVariableNode(variable, new Vector2f(), null, null).getOutputPort();
     }
 
@@ -144,16 +155,32 @@ final class ShaderTestKit {
                 depthWrite, cull, s.outputTarget(), false, false);
     }
 
-    /** One quad at depth {@code z} covering {@code [x0,x1]×[y0,y1]}; uv runs 0..1 left→right, bottom→top. */
-    static void quad(VertexConsumer vc, float x0, float y0, float x1, float y1, float z, int argb) {
-        vertex(vc, x0, y0, z, 0, 0, argb);
-        vertex(vc, x1, y0, z, 1, 0, argb);
-        vertex(vc, x1, y1, z, 1, 1, argb);
-        vertex(vc, x0, y1, z, 0, 1, argb);
+    /** The main camera, which a graph's world positions are relative to. */
+    static Vec3 cameraPosition() {
+        return Minecraft.getInstance().gameRenderer.mainCamera().position();
     }
 
-    private static void vertex(VertexConsumer vc, float x, float y, float z, float u, float v, int argb) {
-        vc.addVertex(x, y, z)
+    /** An orthographic projection {@code half} blocks to each side, near 0.5 and far 64: reversed-Z, as the game's. */
+    static Matrix4f ortho(float half) {
+        return new Matrix4f().setOrtho(-half, half, -half, half, 64f, 0.5f,
+                RenderSystem.getDevice().getDeviceInfo().isZZeroToOne());
+    }
+
+    /** One quad at depth {@code z} covering {@code [x0,x1]×[y0,y1]}; uv runs 0..1 left→right, bottom→top. */
+    static void quad(VertexConsumer vc, float x0, float y0, float x1, float y1, float z, int argb) {
+        quad(vc, new Matrix4f(), x0, y0, x1, y1, z, argb);
+    }
+
+    /** The same quad with each corner moved by {@code pose}. */
+    static void quad(VertexConsumer vc, Matrix4f pose, float x0, float y0, float x1, float y1, float z, int argb) {
+        vertex(vc, pose, x0, y0, z, 0, 0, argb);
+        vertex(vc, pose, x1, y0, z, 1, 0, argb);
+        vertex(vc, pose, x1, y1, z, 1, 1, argb);
+        vertex(vc, pose, x0, y1, z, 0, 1, argb);
+    }
+
+    private static void vertex(VertexConsumer vc, Matrix4f pose, float x, float y, float z, float u, float v, int argb) {
+        vc.addVertex(pose, x, y, z)
                 .setColor(argb)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
@@ -190,14 +217,18 @@ final class ShaderTestKit {
             draw(material, new Matrix4f(), emit);
         }
 
-        /** Draw {@code emit}'s geometry through {@code material}'s render type the way Minecraft's own draws go:
-         *  prepared (so uploaded) first, then drawn in a pass on this canvas. */
         void draw(RenderTypeGraphMaterial material, Matrix4f projection, Consumer<VertexConsumer> emit) {
-            withCamera(projection, () -> withPrepared(material.renderType(), emit, (prepared, info) -> {
+            withCamera(projection, () -> drawNow(material, emit));
+        }
+
+        /** Draw {@code emit}'s geometry through {@code material}'s render type the way Minecraft's own draws go:
+         *  prepared (so uploaded) first, then drawn in a pass on this canvas. Seen through the camera set now. */
+        void drawNow(RenderTypeGraphMaterial material, Consumer<VertexConsumer> emit) {
+            withPrepared(material.renderType(), emit, (prepared, info) -> {
                 try (RenderPass pass = openPass()) {
                     prepared.drawFromBuffer(info, pass);
                 }
-            }));
+            });
         }
 
         /** Build {@code emit}'s geometry for {@code renderType} and prepare the type — both before any pass opens —

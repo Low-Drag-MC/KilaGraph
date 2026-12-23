@@ -17,8 +17,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefi
  * ViewMat} (world→view rotation), {@code IViewMat} (view→world), {@code IProjMat} (clip→view). Referencing
  * any output flags the pipeline to declare + bind the block.
  *
- * <p>The world camera <em>position</em> is not here — use the {@code Camera} node, which reads
- * {@code globals.glsl}'s precision-split form ({@code CameraBlockPos} + {@code CameraOffset}).</p>
+ * <p>The world camera <em>position</em> has no pin here — use the {@code Camera} node.</p>
  */
 @NodeAttribute(name = "rt_kg_transforms_ubo", group = "rendertype_transform", graphTypes = {RenderTypeGraph.class, ShaderFunctionGraph.class})
 public class KGTransformsUboNode extends ShaderNode {

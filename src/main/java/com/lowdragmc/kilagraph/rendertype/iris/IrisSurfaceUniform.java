@@ -67,7 +67,6 @@ public final class IrisSurfaceUniform {
     /** Sampler uniform location per "program:samplerName" (avoids a glGetUniformLocation every draw). */
     private static final Map<String, Integer> SAMPLER_LOCATION = new HashMap<>();
 
-    /** Draws that ran inside an injected pack program (diagnostics). */
     private static long injectedDraws;
 
     /** Highest legal UBO binding point + 1, queried once; our high binding points sit just below it. */

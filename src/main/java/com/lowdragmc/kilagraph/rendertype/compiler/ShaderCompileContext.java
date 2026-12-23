@@ -299,6 +299,22 @@ public final class ShaderCompileContext {
         return compiler.instanceData(name, type);
     }
 
+    /** Absolute world camera position. Far from the origin prefer {@link #cameraBlockPosInt()} and
+     *  {@link #cameraBlockOffset()}, which stay exact. */
+    public ShaderExpr cameraWorldPos() {
+        return compiler.cameraWorldPos();
+    }
+
+    /** {@code floor(camPos)}, as an {@code ivec3}. */
+    public ShaderExpr cameraBlockPosInt() {
+        return compiler.cameraBlockPosInt();
+    }
+
+    /** {@code floor(camPos) - camPos}, in (-1, 0]. */
+    public ShaderExpr cameraBlockOffset() {
+        return compiler.cameraBlockOffset();
+    }
+
     /** Allocate a temp variable in the current stage holding {@code expr}, returning a reference. */
     public ShaderExpr temp(GlslType type, String code) {
         return compiler.hoist(type, code);
@@ -381,6 +397,11 @@ public final class ShaderCompileContext {
     /** The vertex position in absolute world space — the Position node's "World" output. */
     public ShaderExpr worldSpacePosition() {
         return compiler.worldSpacePosition();
+    }
+
+    /** The vertex position in world axes relative to the camera. Not available in a per-node preview. */
+    public ShaderExpr cameraRelativeWorldPosition() {
+        return compiler.cameraRelativeWorldPosition();
     }
 
     /** The surface position in tangent space — the Position node's "Tangent" output.
