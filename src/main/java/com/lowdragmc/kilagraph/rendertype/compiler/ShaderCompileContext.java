@@ -87,7 +87,7 @@ public final class ShaderCompileContext {
      * in a program of its own: the pack lights and fogs, and the render environment is the pack's.
      */
     public boolean isShaderPackEnvironment() {
-        return compiler.isSurfaceTarget();
+        return compiler.askShaderPackEnvironment();
     }
 
     /**

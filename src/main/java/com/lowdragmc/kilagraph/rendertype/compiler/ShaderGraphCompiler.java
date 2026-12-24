@@ -158,6 +158,7 @@ public class ShaderGraphCompiler {
     private CompileTarget target = CompileTarget.PROGRAM;
     /** Vertex inputs a surface compile read through the default {@link #attributeRef}: attribute name -> GLSL type. */
     private final Map<String, String> surfaceVertexInputs = new LinkedHashMap<>();
+    private boolean environmentAsked;
     /** Nodes reached that light or fog the colour themselves ({@link ShaderCompileContext#lightsItself()}). */
     private final Set<UUID> selfLightingNodes = new LinkedHashSet<>();
     /** GLSL name of the vertex stage's displaced model position ({@code kg_vertexPos}) when a driven
@@ -228,6 +229,19 @@ public class ShaderGraphCompiler {
      */
     protected boolean isSurfaceTarget() {
         return target == CompileTarget.SURFACE;
+    }
+
+    boolean askShaderPackEnvironment() {
+        environmentAsked = true;
+        return isSurfaceTarget();
+    }
+
+    /**
+     * Whether a node the last compile reached compiles differently in a shader pack's program and out of one: the
+     * graph's other build may then read variables and textures this one does not.
+     */
+    public boolean dependsOnEnvironment() {
+        return environmentAsked;
     }
 
     protected boolean isLit() {

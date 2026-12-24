@@ -726,6 +726,7 @@ public final class SurfaceCompilerGameTest {
 
         var program = new ShaderGraphCompiler(graph);
         assertFalse(helper, "the pack's side is not in the program", program.compile().fragmentSource().contains("0.875"));
+        assertTrue(helper, "which says there is another side", program.dependsOnEnvironment());
         assertTrue(helper, "whose side lights", program.selfLightingNodes().contains(light.getUid()));
         var pack = new ShaderGraphCompiler(graph);
         assertTrue(helper, "it is in the surface", pack.compileSurface().fragmentSource().contains("0.875"));
