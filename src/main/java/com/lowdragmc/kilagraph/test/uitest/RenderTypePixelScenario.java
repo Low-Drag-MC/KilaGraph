@@ -21,6 +21,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.input.UVNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.VertexColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.basic.Vec3Node;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.InstanceIdNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexAttributeInputNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.CompareNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.advanced.AbsNode;
@@ -98,6 +99,7 @@ import com.lowdragmc.lowdraglib2.uitest.ScenarioOptions;
 import com.lowdragmc.lowdraglib2.uitest.TestContext;
 import com.lowdragmc.lowdraglib2.uitest.UIScenario;
 import com.lowdragmc.lowdraglib2.uitest.capture.FrameCapture;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -105,6 +107,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -138,6 +142,7 @@ import java.util.function.Consumer;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
@@ -193,6 +198,8 @@ public class RenderTypePixelScenario implements UIScenario {
                 .step("a blend OIT can't express goes to the solid phase from every submit", RenderTypePixelScenario::submitPhases)
                 .step("closing the last material of a graph frees its pipelines", RenderTypePixelScenario::pipelinesFreed)
                 .step("a closed material's render type draws nothing", RenderTypePixelScenario::closedMaterial)
+                .step("another renderer draws a graph through its own pipeline", RenderTypePixelScenario::ownPipeline)
+                .step("an uncompiled material shares its graph with compiled ones", RenderTypePixelScenario::uncompiledMaterial)
                 .step("a preview builds its material in the background", RenderTypePixelScenario::previewRequested)
                 .waitUntil("the preview's build is done", ctx -> previewShows(ctx, "first"))
                 .step("edits made during a build wait for it; only the latest is built", RenderTypePixelScenario::previewEdited)
@@ -810,6 +817,85 @@ public class RenderTypePixelScenario implements UIScenario {
             refused = true;
         }
         ctx.check("an instanced draw of a closed material is refused", refused);
+    }
+
+    /** A renderer's own pipeline runs an uncompiled material's sources with its values, and none of ours compiles. */
+    private static void ownPipeline(TestContext ctx) {
+        CompiledShaderGraph compiled = new ShaderGraphCompiler(translucentTint().graph()).compile();
+        var shader = DynamicShaderSourceRegistry.shaderId(compiled.contentHash());
+        var builder = RenderPipeline.builder()
+                .withLocation(Identifier.fromNamespaceAndPath("kilagraph", "test/own_pipeline"))
+                .withVertexShader(shader).withFragmentShader(shader)
+                .withVertexBinding(0, RenderTypeFactory.vertexFormat(compiled.settings().vertexFormatElements()))
+                .withPrimitiveTopology(RenderTypeFactory.primitiveTopology(compiled.settings().vertexFormatMode()))
+                .withDepthStencilState(DepthStencilState.DEFAULT)
+                .withColorTargetState(ColorTargetState.DEFAULT);
+        RenderTypeFactory.bindGroupLayouts(compiled).forEach(builder::withBindGroupLayout);
+        RenderPipeline own = builder.build();
+        try (RenderTypeGraphMaterial material = RenderTypeFactory.createUncompiledMaterial(compiled)) {
+            ctx.require("the material is made", material != null);
+            var generated = RenderTypeFactory.getOrBuildPipelines(compiled);
+            Canvas canvas = canvas(ctx);
+            for (float[] tint : new float[][]{{1, 0, 0}, {0, 0, 1}}) {
+                if (tint[2] == 1) material.setUniform("Tint", new Vector3f(0, 0, 1)); // first the compiled default
+                canvas.clear(CLEAR);
+                canvas.withCamera(new Matrix4f(), () -> Canvas.withPrepared(material.renderType(),
+                        vc -> quad(vc, -1, -1, 1, 1, 0.5f, -1), (prepared, info) -> {
+                            material.prepareUniforms();
+                            try (RenderPass pass = canvas.openPass()) {
+                                ctx.require("the renderer's pipeline compiles",
+                                        KGPipelines.ensureCompiled(own, pass.activeSubpass()));
+                                pass.setPipeline(RenderSystem.getCompiledPipeline(own, pass.activeSubpass()));
+                                RenderSystem.bindDefaultUniforms(pass);
+                                pass.setUniform("DynamicTransforms", prepared.dynamicTransforms());
+                                material.bindCustomUniforms(pass);
+                                pass.setVertexBuffer(0, info.vertexBuffer().slice());
+                                pass.setIndexBuffer(info.indexBuffer(), info.indexType());
+                                pass.drawIndexed(info.indexCount(), 1, 0, 0, 0);
+                            }
+                        }));
+                try (NativeImage img = canvas.read()) {
+                    expect(ctx, "its pipeline draws the material's value", rgba(img, C, C), tint[0], tint[1], tint[2]);
+                }
+            }
+            ctx.check("none of the graph's own pipelines compiled",
+                    generated.all().stream().noneMatch(KGPipelines::isCompiled));
+        } finally {
+            KGPipelines.evict(own);
+        }
+        ctx.check("closing the material drops the sources", !sourcesKept(compiled));
+    }
+
+    private static void uncompiledMaterial(TestContext ctx) {
+        CompiledShaderGraph compiled = new ShaderGraphCompiler(translucentTint().graph()).compile();
+        RenderTypeGraphMaterial values = RenderTypeFactory.createUncompiledMaterial(compiled);
+        ctx.require("the material is made", values != null);
+        var generated = RenderTypeFactory.getOrBuildPipelines(compiled);
+        expect(ctx, "its render type compiles at its first draw", draw(ctx, values, C, C), 1, 0, 0);
+        ctx.check("only what drew", KGPipelines.isCompiled(generated.main())
+                && generated.oit().values().stream().noneMatch(KGPipelines::isCompiled));
+
+        RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled);
+        ctx.require("the graph compiles", material != null);
+        values.close();
+        ctx.check("closing it keeps what another material uses",
+                KGPipelines.isCompiled(generated.main()) && sourcesKept(compiled));
+        values = RenderTypeFactory.createUncompiledMaterial(compiled);
+        material.close();
+        ctx.check("and the other way round", sourcesKept(compiled));
+        values.close();
+        ctx.check("the last one frees them", !KGPipelines.isCompiled(generated.main()) && !sourcesKept(compiled));
+
+        Bare broken = bare();
+        wire(broken.graph(), broken.color(), addRegisteredNode(broken.graph(), VertexAttributeInputNode.class).getOutputsById().get("out"));
+        CompiledShaderGraph invalid = new ShaderGraphCompiler(broken.graph()).compile();
+        ctx.require("a vertex attribute read in the fragment stage is a stage error", invalid.hasStageErrors());
+        ctx.check("a graph with one has no material", RenderTypeFactory.createUncompiledMaterial(invalid) == null
+                && !sourcesKept(invalid));
+    }
+
+    private static Bare translucentTint() {
+        return exposedTint().settings(s -> settings(s, BlendMode.TRANSLUCENT, s.depthTest(), false, false));
     }
 
     private static final String SLOT = "preview slot";

@@ -85,6 +85,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
@@ -246,7 +247,7 @@ public class IrisShaderpackScenario implements UIScenario {
                         IrisShaderInjector.lastInjectedGeneration() >= IrisSurfaceRegistry.generation())
                 .frames(5)
                 .step("a freed pipeline leaves nothing in Iris", IrisShaderpackScenario::checkForgotten)
-                .step("a preview stays out of the pack", IrisShaderpackScenario::checkPreview)
+                .step("previews and other renderers' materials stay out of the pack", IrisShaderpackScenario::checkUnrouted)
                 .step("turn the shaderpack off", ctx -> Packs.use(null))
                 .waitUntil("the pack is gone", ctx -> !IrisCompat.isShaderPackInUse())
                 .frames(10)
@@ -441,17 +442,20 @@ public class IrisShaderpackScenario implements UIScenario {
         ctx.check("and frees what the pack compiled", Packs.compiled(pipeline) == 0, 0, Packs.compiled(pipeline));
     }
 
-    private static void checkPreview(TestContext ctx) {
+    private static void checkUnrouted(TestContext ctx) {
         float[] colour = {0.9f, 0.6f, 0.3f};
         Bare node = bare();
-        checkPreview(ctx, "a graph's preview", preview(colour));
-        checkPreview(ctx, "a node's preview", node.graph().createCompiler().compilePreview(
-                vec3(node, colour[0], colour[1], colour[2]).getOutputsById().get("out")));
+        checkUnrouted(ctx, "a graph's preview", preview(colour), RenderTypeFactory::createMaterial);
+        checkUnrouted(ctx, "a node's preview", node.graph().createCompiler().compilePreview(
+                vec3(node, colour[0], colour[1], colour[2]).getOutputsById().get("out")), RenderTypeFactory::createMaterial);
+        checkUnrouted(ctx, "a material for another renderer", solid(colour).graph().createCompiler().compile(),
+                RenderTypeFactory::createUncompiledMaterial);
     }
 
-    private static void checkPreview(TestContext ctx, String what, CompiledShaderGraph compiled) {
+    private static void checkUnrouted(TestContext ctx, String what, CompiledShaderGraph compiled,
+                                      Function<CompiledShaderGraph, RenderTypeGraphMaterial> create) {
         int before = IrisSurfaceRegistry.generation();
-        try (RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled)) {
+        try (RenderTypeGraphMaterial material = create.apply(compiled)) {
             ctx.require(what + " compiles", material != null);
             ctx.check(what + " isn't assigned to Iris's programs",
                     !Packs.assigned(RenderTypeFactory.getOrBuildPipelines(compiled).main()));

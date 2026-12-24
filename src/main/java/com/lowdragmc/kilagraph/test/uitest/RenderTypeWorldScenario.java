@@ -145,6 +145,15 @@ public class RenderTypeWorldScenario implements UIScenario {
                 .frames(10)
                 .step("improved: each quad over the wall", ctx -> check(ctx, "improved"))
                 .step("screenshot", ctx -> ctx.screenshot("improved"))
+                .step("improved: a material for another renderer compiles nothing", ctx -> {
+                    CompiledShaderGraph compiled = blended(BlendMode.TRANSLUCENT, 0.7f).graph().createCompiler().compile();
+                    try (RenderTypeGraphMaterial material = RenderTypeFactory.createUncompiledMaterial(compiled)) {
+                        ctx.require("the material is made", material != null);
+                        var pipelines = RenderTypeFactory.getOrBuildPipelines(compiled);
+                        ctx.check("neither its main nor its OIT pipelines", !pipelines.oit().isEmpty()
+                                && pipelines.all().stream().noneMatch(KGPipelines::isCompiled));
+                    }
+                })
                 // A reload replaces the pipeline cache, closing the compiled generated pipelines with it.
                 .step("reload resources, with a preview's build under way", ctx -> {
                     CompiledShaderGraph preview = blended(BlendMode.TRANSLUCENT, 0.3f).graph().createCompiler()

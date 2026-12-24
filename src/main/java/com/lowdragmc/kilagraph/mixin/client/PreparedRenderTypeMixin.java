@@ -88,9 +88,9 @@ public abstract class PreparedRenderTypeMixin implements KGPreparedRenderType {
     }
 
     /** Skip a draw whose pipeline doesn't compile — Minecraft would fail the frame. The main pipeline compiled when
-     *  the material was built; an OIT stage's compiles at its first draw, as does any for a pass of other formats, and
-     *  a pipeline after a shader reload at its next. Also skips the draws of a closed material: its buffers are gone,
-     *  its pipelines may be. */
+     *  the material was built (but for createUncompiledMaterial's); an OIT stage's compiles at its first draw, as does
+     *  any for a pass of other formats, and a pipeline after a shader reload at its next. Also skips the draws of a
+     *  closed material: its buffers are gone, its pipelines may be. */
     @Inject(method = "draw", at = @At("HEAD"), cancellable = true)
     private void kilagraph$skipBroken(StagedVertexBuffer.ExecuteInfo info, RenderPass renderPass, RenderPipeline pipeline,
                                       CallbackInfo ci) {

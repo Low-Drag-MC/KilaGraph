@@ -74,7 +74,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * graph's colour format with Minecraft's depth ({@link #mainSubpass}), and for any other pass at its first draw there.</p>
  *
  * <p><b>Resource management.</b> Generated pipelines/sources are reference-counted by content hash:
- * {@link #createMaterial} acquires a reference, {@link RenderTypeGraphMaterial#close()} releases it,
+ * {@link #createMaterial} and {@link #createUncompiledMaterial} acquire a reference,
+ * {@link RenderTypeGraphMaterial#close()} releases it,
  * and when the last reference drops the pipelines are closed and evicted along with their GLSL source (and the
  * material frees its UBO {@link GpuBuffer}). This bounds both heap and GPU to live materials — important for the
  * live preview, which churns a new hash on every edit. A preview's background build ({@link #buildInBackground})
@@ -147,10 +148,7 @@ public final class RenderTypeFactory {
     public static RenderTypeGraphMaterial createMaterial(CompiledShaderGraph compiled) {
         String hash = compiled.contentHash();
         if (FAILED.contains(hash)) return null; // known-bad: don't re-compile / re-spam every frame
-        if (compiled.hasStageErrors()) {
-            for (var e : compiled.stageErrors()) LOGGER.warn("[KilaGraph] stage error: {}", e.message());
-            return null; // generated GLSL references stage-unavailable data; don't build it
-        }
+        if (reportStageErrors(compiled)) return null;
         GeneratedPipelines pipelines = getOrBuildPipelines(compiled);
         RenderPassLayout.Subpass subpass = mainSubpass(compiled);
         if (!KGPipelines.ensureCompiled(pipelines.main(), subpass)) {
@@ -170,6 +168,34 @@ public final class RenderTypeFactory {
                     + "so it draws in the solid phase", hash);
             oit = Map.of();
         }
+        return buildMaterial(compiled, pipelines, oit, true);
+    }
+
+    /**
+     * A material for a renderer that draws the graph through pipelines of its own: it keeps the graph's sources
+     * registered ({@link DynamicShaderSourceRegistry#shaderId}) for those, and holds its values, to upload with
+     * {@link RenderTypeGraphMaterial#prepareUniforms} and bind in the renderer's pass with
+     * {@link RenderTypeGraphMaterial#bindCustomUniforms}. Unlike {@link #createMaterial(CompiledShaderGraph)} it
+     * compiles nothing — so it can't tell whether the GLSL does — and no shaderpack draws it. Its render type still
+     * works, compiling at its first draw. Returns {@code null} when the graph has stage errors.
+     */
+    @Nullable
+    public static RenderTypeGraphMaterial createUncompiledMaterial(CompiledShaderGraph compiled) {
+        if (reportStageErrors(compiled)) return null;
+        GeneratedPipelines pipelines = getOrBuildPipelines(compiled);
+        return buildMaterial(compiled, pipelines, pipelines.oit(), false);
+    }
+
+    /** Whether the generated GLSL reads data its stage doesn't have, so it can't be built; logs what. */
+    private static boolean reportStageErrors(CompiledShaderGraph compiled) {
+        for (var e : compiled.stageErrors()) LOGGER.warn("[KilaGraph] stage error: {}", e.message());
+        return compiled.hasStageErrors();
+    }
+
+    /** @param drawn whether the material's own render type is what draws it, rather than another renderer */
+    private static RenderTypeGraphMaterial buildMaterial(CompiledShaderGraph compiled, GeneratedPipelines pipelines,
+                                                         Map<OitStage, RenderPipeline> oit, boolean drawn) {
+        String hash = compiled.contentHash();
         RenderTypeGraph.Settings.BlendMode blend = compiled.settings().blend();
         boolean translucent = blend != RenderTypeGraph.Settings.BlendMode.OPAQUE;
         // A blend order-independent transparency can't express draws in the solid phase whatever the transparency
@@ -182,8 +208,7 @@ public final class RenderTypeFactory {
         boolean useLightmap = compiled.usesLightmap() || irisRouted;
         boolean useOverlay = compiled.usesOverlay() || irisRouted && hasOverlayCoords;
         RenderPipeline main = pipelines.main();
-        Map<OitStage, RenderPipeline> oitPipelines = oit;
-        RenderSetup.RenderSetupBuilder setup = RenderSetup.builder(stage -> stage == null ? main : oitPipelines.get(stage));
+        RenderSetup.RenderSetupBuilder setup = RenderSetup.builder(stage -> stage == null ? main : oit.get(stage));
         if (irisRouted) {
             setup.withTexture("Sampler0", NEUTRAL_WHITE);
             if (!useOverlay) setup.withTexture("Sampler1", NEUTRAL_WHITE);
@@ -221,13 +246,13 @@ public final class RenderTypeFactory {
             // capture contains... itself (last frame): a self-sampling feedback loop that renders black with
             // view-dependent fringes (identical in vanilla and under shaderpacks; same constraint as Unity's Scene
             // Color). Warn once per graph.
-            if ((!translucent || solidPhase) && SCENE_BEFORE_CAPTURE_WARNED.add(hash)) {
+            if (drawn && (!translucent || solidPhase) && SCENE_BEFORE_CAPTURE_WARNED.add(hash)) {
                 Kilagraph.LOGGER.warn("[KilaGraph] graph {} uses Scene Color/Depth but draws in the solid phase "
                         + "(blend mode {}): before the scene capture, so it will sample ITSELF (black feedback). "
                         + "Use a translucent BlendMode.", hash, blend);
             }
         }
-        if (solidPhase && SOLID_PHASE_LOGGED.add(blend)) {
+        if (drawn && solidPhase && SOLID_PHASE_LOGGED.add(blend)) {
             LOGGER.info("[KilaGraph] blend mode {} has no order-independent form: its materials draw in the solid "
                     + "phase, blending over the opaque scene", blend);
         }
@@ -253,7 +278,7 @@ public final class RenderTypeFactory {
         for (Map.Entry<String, float[]> e : compiled.uniformDefaults().entrySet()) {
             material.setUniformField(e.getKey(), e.getValue());
         }
-        if (compiled.preview()) return material; // no pack program draws it
+        if (!drawn || compiled.preview()) return material; // no pack program draws it
         // A shaderpack draws a routed graph with its entity program, running our shading there; a graph whose surface
         // isn't injectable (id 0) still is, with the pack's own albedo.
         if (irisRouted) {
