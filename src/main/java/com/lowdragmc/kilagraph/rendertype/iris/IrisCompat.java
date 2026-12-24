@@ -130,8 +130,8 @@ public final class IrisCompat {
     }
 
     /**
-     * {@code pipeline} was evicted: drop its assignment. Iris would keep it — and compile it again with every later
-     * assignment (Vulkan) — for as long as the game runs.
+     * {@code pipeline} was evicted: drop its assignment, which Iris would keep — compiling it for every pack loaded —
+     * for as long as the game runs, and what the current pack compiled for it.
      */
     public static void forget(RenderPipeline pipeline) {
         if (!ENABLED || SURFACES.remove(pipeline) == null) return;
@@ -139,8 +139,9 @@ public final class IrisCompat {
             IrisPipelinesAccessor.kilagraph$main().remove(pipeline);
             IrisPipelinesAccessor.kilagraph$shadow().remove(pipeline);
             IrisPipelinesAccessor.kilagraph$variants().remove(pipeline);
+            IrisPrograms.release(pipeline);
         } catch (Throwable t) {
-            LOGGER.debug("[KilaGraph][Iris] could not drop the assignment of {}", pipeline.getLocation(), t);
+            LOGGER.debug("[KilaGraph][Iris] could not release {}", pipeline.getLocation(), t);
         }
     }
 

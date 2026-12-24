@@ -47,6 +47,7 @@ import com.lowdragmc.lowdraglib2.uitest.ScenarioOptions;
 import com.lowdragmc.lowdraglib2.uitest.TestContext;
 import com.lowdragmc.lowdraglib2.uitest.UIScenario;
 import com.lowdragmc.lowdraglib2.uitest.capture.FrameCapture;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -240,7 +241,12 @@ public class IrisShaderpackScenario implements UIScenario {
                     .step(pack + ": the late graph shades too", ctx -> checkLate(ctx, pack))
                     .step("screenshot", ctx -> ctx.screenshot(tag(pack) + "_late"));
         }
-        s.step("a freed pipeline leaves Iris's maps", IrisShaderpackScenario::checkForgotten)
+        s.step("draw a graph for a moment", IrisShaderpackScenario::addPassing)
+                .waitUntil("the reload injects it", ctx ->
+                        IrisShaderInjector.lastInjectedGeneration() >= IrisSurfaceRegistry.generation())
+                .frames(5)
+                .step("a freed pipeline leaves nothing in Iris", IrisShaderpackScenario::checkForgotten)
+                .step("a preview stays out of the pack", IrisShaderpackScenario::checkPreview)
                 .step("turn the shaderpack off", ctx -> Packs.use(null))
                 .waitUntil("the pack is gone", ctx -> !IrisCompat.isShaderPackInUse())
                 .frames(10)
@@ -275,6 +281,10 @@ public class IrisShaderpackScenario implements UIScenario {
         built = scene; // before the first add: a failed compile below must still free what was built
 
         scene.magenta = scene.add(ctx, solid(MAGENTA), COL_1, TOP);
+        // An editor open on the same graph: its preview shares the pipeline, but isn't drawn in the level.
+        scene.preview = RenderTypeFactory.createMaterial(preview(MAGENTA));
+        ctx.require("the preview shares the pipelines of the graph it shows", scene.preview != null
+                && scene.preview.contentHash().equals(scene.magenta.contentHash()));
         scene.cyan = scene.add(ctx, solid(CYAN), COL_2, TOP);
         Bare tint = exposedTint();
         scene.tintA = scene.add(ctx, tint, COL_3, TOP);
@@ -411,15 +421,43 @@ public class IrisShaderpackScenario implements UIScenario {
         }
     }
 
-    /** Iris keeps an assignment for as long as the game runs, unless it is taken back with the pipeline. */
-    private static void checkForgotten(TestContext ctx) {
+    private static void addPassing(TestContext ctx) {
         CompiledShaderGraph compiled = solid(new float[]{0.3f, 0.6f, 0.9f}).graph().createCompiler().compile();
-        RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled);
-        ctx.require("the graph compiles", material != null);
-        var pipeline = RenderTypeFactory.getOrBuildPipelines(compiled).main();
+        scene(ctx).passing = scene(ctx).add(ctx, compiled, COL_6, BOTTOM);
+        scene(ctx).passingPipeline = RenderTypeFactory.getOrBuildPipelines(compiled).main();
+    }
+
+    /** Iris keeps an assignment for as long as the game runs, and what it compiled for one until the pack reloads,
+     *  unless they are taken back with the pipeline. */
+    private static void checkForgotten(TestContext ctx) {
+        Scene scene = scene(ctx);
+        RenderPipeline pipeline = scene.passingPipeline;
         ctx.check("a material's pipeline is assigned to Iris's programs", Packs.assigned(pipeline));
-        material.close();
+        ctx.check("the pack compiled its programs for it", Packs.compiled(pipeline) > 0, "> 0", Packs.compiled(pipeline));
+        RenderType type = scene.passing.renderType();
+        scene.slots.removeIf(slot -> slot.type() == type);
+        scene.passing.close();
         ctx.check("closing it takes the assignment back", !Packs.assigned(pipeline));
+        ctx.check("and frees what the pack compiled", Packs.compiled(pipeline) == 0, 0, Packs.compiled(pipeline));
+    }
+
+    private static void checkPreview(TestContext ctx) {
+        float[] colour = {0.9f, 0.6f, 0.3f};
+        Bare node = bare();
+        checkPreview(ctx, "a graph's preview", preview(colour));
+        checkPreview(ctx, "a node's preview", node.graph().createCompiler().compilePreview(
+                vec3(node, colour[0], colour[1], colour[2]).getOutputsById().get("out")));
+    }
+
+    private static void checkPreview(TestContext ctx, String what, CompiledShaderGraph compiled) {
+        int before = IrisSurfaceRegistry.generation();
+        try (RenderTypeGraphMaterial material = RenderTypeFactory.createMaterial(compiled)) {
+            ctx.require(what + " compiles", material != null);
+            ctx.check(what + " isn't assigned to Iris's programs",
+                    !Packs.assigned(RenderTypeFactory.getOrBuildPipelines(compiled).main()));
+            ctx.check(what + " doesn't make the pack reload", IrisSurfaceRegistry.generation() == before,
+                    before, IrisSurfaceRegistry.generation());
+        }
     }
 
     /** A graph new to the registry, created while the pack runs. */
@@ -617,6 +655,10 @@ public class IrisShaderpackScenario implements UIScenario {
         return b;
     }
 
+    private static CompiledShaderGraph preview(float[] rgb) {
+        return solid(rgb).graph().createCompiler().editorPreview().compile();
+    }
+
     private static Bare checker() {
         Bare b = bare();
         NodeModel source = addNode(b.graph(), TextureNode.class);
@@ -777,7 +819,9 @@ public class IrisShaderpackScenario implements UIScenario {
         final List<Slot> slots = new CopyOnWriteArrayList<>();
         /** The quad plane in world space. */
         final Vec3 center, right, up, toCamera;
-        RenderTypeGraphMaterial magenta, cyan, tintA, tintB, checker, displaced, translucent, cutout, late;
+        RenderTypeGraphMaterial magenta, cyan, tintA, tintB, checker, displaced, translucent, cutout, late,
+                preview, passing;
+        RenderPipeline passingPipeline;
         RenderTypeGraphMaterial multiplyWhite, multiplyRed, sceneColor, opaqueCaster, clearCaster;
         RenderTypeGraphMaterial instanced;
         KGMesh instancedMesh;
@@ -863,6 +907,7 @@ public class IrisShaderpackScenario implements UIScenario {
 
         void close() {
             materials.forEach(RenderTypeGraphMaterial::close);
+            if (preview != null) preview.close();
             if (instances != null) instances.close();
             if (instancedMesh != null) instancedMesh.close();
             if (instanced != null) instanced.close();
@@ -1081,9 +1126,26 @@ public class IrisShaderpackScenario implements UIScenario {
                     (modelView, projection, x, y, z, tickDelta) -> draw.draw(x, y, z));
         }
 
-        static boolean assigned(com.mojang.blaze3d.pipeline.RenderPipeline pipeline) {
+        static boolean assigned(RenderPipeline pipeline) {
             return com.lowdragmc.kilagraph.mixin.iris.IrisPipelinesAccessor.kilagraph$main().containsKey(pipeline)
                     || com.lowdragmc.kilagraph.mixin.iris.IrisPipelinesAccessor.kilagraph$shadow().containsKey(pipeline);
+        }
+
+        /** How much the running pack's programs hold for {@code pipeline}. */
+        static long compiled(RenderPipeline pipeline) {
+            var iris = (net.irisshaders.iris.pipeline.IrisRenderingPipeline)
+                    net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable();
+            long count = 0;
+            for (var key : net.irisshaders.iris.pipeline.programs.ShaderKey.values()) {
+                if (!((Object) iris.getShaderMap().getShader(key)
+                        instanceof com.lowdragmc.kilagraph.mixin.iris.ExtendedShaderAccessor program)) continue;
+                count += program.kilagraph$overrides().keySet().stream().filter(k -> k.source() == pipeline).count();
+                for (Object variant : program.kilagraph$variants().values()) {
+                    count += ((com.lowdragmc.kilagraph.mixin.iris.ExtendedShaderVariantAccessor) variant)
+                            .kilagraph$pipelines().keySet().stream().filter(k -> k.pipeline() == pipeline).count();
+                }
+            }
+            return count;
         }
 
         @Nullable

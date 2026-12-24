@@ -315,7 +315,8 @@ public class ShaderGraphCompiler {
                 usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
                 out.alphaDiscardCutoff != null, new ArrayList<>(missingAttributes),
                 tangentBasisDegraded, injectionSnippet, new ArrayList<>(instanceAttributes.values()),
-                out.colorTargets.values().stream().map(FragmentOutputs.ColorTargetWrite::target).toList());
+                out.colorTargets.values().stream().map(FragmentOutputs.ColorTargetWrite::target).toList(),
+                editorPreview);
     }
 
     /**
@@ -360,7 +361,7 @@ public class ShaderGraphCompiler {
                 new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
                 usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
                 false, new ArrayList<>(missingAttributes),
-                tangentBasisDegraded, null, List.of(), List.of());
+                tangentBasisDegraded, null, List.of(), List.of(), true);
     }
 
     /**

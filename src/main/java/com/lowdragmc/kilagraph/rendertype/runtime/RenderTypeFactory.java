@@ -48,7 +48,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -254,6 +253,7 @@ public final class RenderTypeFactory {
         for (Map.Entry<String, float[]> e : compiled.uniformDefaults().entrySet()) {
             material.setUniformField(e.getKey(), e.getValue());
         }
+        if (compiled.preview()) return material; // no pack program draws it
         // A shaderpack draws a routed graph with its entity program, running our shading there; a graph whose surface
         // isn't injectable (id 0) still is, with the pack's own albedo.
         if (irisRouted) {

@@ -75,7 +75,10 @@ public record CompiledShaderGraph(
         // Per-instance attributes (vertex binding 1), sorted by name. Declared in the GLSL, so hashed via it.
         List<InstanceAttribute> instanceAttributes,
         // Extra colour targets (MRT), sorted by location. Format and blend aren't in the GLSL, so hashed explicitly.
-        List<ColorTarget> colorTargets
+        List<ColorTarget> colorTargets,
+        // Compiled for the editor (a node's or the graph's preview), which never draws it in the level. A graph and
+        // its preview can have the same source — NOT part of contentHash(), so they then share their pipelines.
+        boolean preview
 ) {
 
     /** Whether stage-affinity violations were found (the generated GLSL is then not safe to compile). */

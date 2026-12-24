@@ -1,16 +1,21 @@
 package com.lowdragmc.kilagraph.rendertype.iris;
 
 import com.lowdragmc.kilagraph.Kilagraph;
+import com.lowdragmc.kilagraph.mixin.iris.ExtendedShaderAccessor;
+import com.lowdragmc.kilagraph.mixin.iris.ExtendedShaderVariantAccessor;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.util.TextureViewAndSampler;
+import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.sampler.GlSampler;
 import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.gl.uniform.UniformType;
 import net.irisshaders.iris.pipeline.IrisRenderPipeline;
+import net.irisshaders.iris.pipeline.programs.ExtendedShader;
 import net.irisshaders.iris.pipeline.transform.PatchShaderType;
 import net.irisshaders.iris.pipeline.transform.ShaderResourceLayout;
 import net.irisshaders.iris.samplers.ProgramSamplers;
@@ -20,10 +25,12 @@ import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -44,6 +51,8 @@ public final class IrisPrograms {
     private static final int EMPTY_BLOCK_SIZE = 16384;
     private static final Identifier WHITE = Identifier.fromNamespaceAndPath(Kilagraph.MODID, "textures/misc/white.png");
 
+    /** The programs our geometry is drawn with, of every dimension's pack. Render thread. */
+    private static final Set<ExtendedShader> PROGRAMS = Collections.newSetFromMap(new WeakHashMap<>());
     @Nullable private static GpuBuffer emptyBlock;
     private static long injectedDraws;
 
@@ -62,7 +71,9 @@ public final class IrisPrograms {
      * @param drawn the uniforms of the draw being made
      * @return the uniform blocks of ours it declares, for {@link #provideBlocks}
      */
-    public static List<String> register(ProgramSamplers samplers, DrawUniforms uniforms, Supplier<Map<String, Object>> drawn) {
+    public static List<String> register(ExtendedShader program, ProgramSamplers samplers, DrawUniforms uniforms,
+                                        Supplier<Map<String, Object>> drawn) {
+        if (IrisCompat.drawsWith(program.getName())) PROGRAMS.add(program);
         if (!uniforms.getLayout().uniforms().containsKey(SURFACE_ID)) return List.of();
         uniforms.drawUniform(SURFACE_ID, UniformType.INT);
         List<IrisSurfaceRegistry.Surface> surfaces = IrisSurfaceRegistry.snapshot();
@@ -98,6 +109,22 @@ public final class IrisPrograms {
 
     private static GpuTextureView white() {
         return Minecraft.getInstance().getTextureManager().getTexture(WHITE).textureView();
+    }
+
+    /** Free what the programs compiled for {@code pipeline}: they would keep it until the pack reloads. */
+    static void release(RenderPipeline pipeline) {
+        for (ExtendedShader program : PROGRAMS) {
+            if (program.isClosed()) continue;
+            var held = (ExtendedShaderAccessor) program;
+            held.kilagraph$overrides().keySet().removeIf(key -> key.source() == pipeline);
+            for (Object variant : held.kilagraph$variants().values()) {
+                ((ExtendedShaderVariantAccessor) variant).kilagraph$pipelines().entrySet().removeIf(entry -> {
+                    if (entry.getKey().pipeline() != pipeline) return false;
+                    Iris.getRenderBackend().retire(entry.getValue()::close); // once the GPU is done with it
+                    return true;
+                });
+            }
+        }
     }
 
     /** Give a draw the {@code blocks} its pass hasn't set. */

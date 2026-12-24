@@ -48,7 +48,7 @@ public abstract class MixinExtendedShader {
     @WrapOperation(method = "<init>", at = @At(value = "INVOKE",
             target = "Lnet/irisshaders/iris/samplers/ProgramSamplers;finish()V"))
     private void kilagraph$register(ProgramSamplers samplers, Operation<Void> original, @Local DrawUniforms uniforms) {
-        kilagraph$blocks = IrisPrograms.register(samplers, uniforms, () -> drawResources);
+        kilagraph$blocks = IrisPrograms.register((ExtendedShader) (Object) this, samplers, uniforms, () -> drawResources);
         original.call(samplers);
     }
 

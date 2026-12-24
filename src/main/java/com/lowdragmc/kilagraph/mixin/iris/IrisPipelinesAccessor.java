@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.util.Map;
 
-/** Iris has no way to take an assignment back, and compiles every assigned pipeline again with each change. */
+/** Iris has no way to take an assignment back. */
 @Mixin(value = IrisPipelines.class, remap = false)
 public interface IrisPipelinesAccessor {
 
