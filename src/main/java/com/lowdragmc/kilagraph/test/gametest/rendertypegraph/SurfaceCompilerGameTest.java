@@ -5,6 +5,7 @@ import com.lowdragmc.kilagraph.editor.RenderTypeGraphResource;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledSurface;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
@@ -13,9 +14,12 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderStage;
 import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexElements;
+import com.lowdragmc.kilagraph.rendertype.format.VertexFormatPresets;
 import com.lowdragmc.kilagraph.rendertype.iris.PackSurfaceBuiltins;
+import com.lowdragmc.kilagraph.rendertype.iris.PackSurfaceInjector;
 import com.lowdragmc.kilagraph.rendertype.nodes.fog.ApplyFogNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaDiscardBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissivenessBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentMetallicBlock;
@@ -30,10 +34,14 @@ import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VaryingCustomVec4Block;
 import com.lowdragmc.kilagraph.rendertype.nodes.lighting.MixLightNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.BranchNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.logic.RenderEnvironmentSwitchNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.WorldEnvironmentNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelNormalBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexPositionBlock;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphLogger;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.SpawnFlags;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandles;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
@@ -47,6 +55,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Vector2f;
+import org.joml.Vector4f;
 
 import java.util.Collection;
 import java.util.List;
@@ -61,6 +70,7 @@ import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertFals
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertTrue;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.subgraphOf;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 
 /**
@@ -115,8 +125,8 @@ public final class SurfaceCompilerGameTest {
                 defaults.outputTarget(), defaults.affectsOutline(), defaults.sortOnUpload());
         assertEq(helper, "the pre-shading-model constructor is unlit", ShadingModel.UNLIT, old.shadingModel());
         assertTrue(helper, "withShadingModel(LIT) is lit", defaults.withShadingModel(ShadingModel.LIT).isLit());
-        assertEq(helper, "withShadingModel keeps the rest", defaults.blend(),
-                defaults.withShadingModel(ShadingModel.LIT).blend());
+        assertEq(helper, "withShadingModel keeps the rest", uncommonSettings(ShadingModel.LIT),
+                uncommonSettings(ShadingModel.UNLIT).withShadingModel(ShadingModel.LIT));
 
         RenderTypeGraph graph = lit(new RenderTypeGraph());
         CompoundTag tag = RenderTypeGraphResource.INSTANCE.serializeGraph(graph);
@@ -130,6 +140,16 @@ public final class SurfaceCompilerGameTest {
         assertEq(helper, "a save without the key loads unlit", ShadingModel.UNLIT,
                 legacy.getSettings().shadingModel());
         helper.succeed();
+    }
+
+    /** Nothing in it is a default. */
+    private static RenderTypeGraph.Settings uncommonSettings(ShadingModel shading) {
+        var defaults = RenderTypeGraph.Settings.defaults();
+        return new RenderTypeGraph.Settings(VertexFormatPresets.BLOCK,
+                RenderTypeGraph.Settings.VertexFormatMode.TRIANGLES, BlendMode.ADDITIVE,
+                RenderTypeGraph.Settings.DepthTest.ALWAYS, !defaults.depthWrite(), !defaults.cull(),
+                RenderTypeGraph.Settings.OutputTarget.WEATHER, !defaults.affectsOutline(), !defaults.sortOnUpload(),
+                shading);
     }
 
     // ---- the lit program (no shader pack) ---------------------------------------------------
@@ -265,7 +285,7 @@ public final class SurfaceCompilerGameTest {
         unlitGraph.onGraphChanged(unlitLog);
         assertTrue(helper, "a surface block in an unlit graph is reported",
                 hasEntry(unlitLog, "rendertypegraph.warn.surface_block_unlit", smoothness));
-        assertTrue(helper, "the clip-space position block is reported as ignored with a pack",
+        assertTrue(helper, "the clip-space position block is reported as not drawn with a pack",
                 hasEntry(unlitLog, "rendertypegraph.warn.shader_pack_unsupported", position));
         assertFalse(helper, "nothing lights twice in an unlit graph",
                 hasEntry(unlitLog, "rendertypegraph.warn.lights_twice", null));
@@ -282,6 +302,69 @@ public final class SurfaceCompilerGameTest {
         assertTrue(helper, "reported on the subgraph node the user sees", cleanLog.getEntries().stream()
                 .anyMatch(e -> isKey(e, "rendertypegraph.warn.lights_twice") && e.context() instanceof SubgraphNodeModel));
         helper.succeed();
+    }
+
+    /** What keeps a graph from being drawn under a pack is said in the editor, and not of a graph that is drawn. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void graphChecksSayWhatNoPackDraws(GameTestHelper helper) {
+        String format = "rendertypegraph.warn.shader_pack_vertex_format";
+        String primitive = "rendertypegraph.warn.shader_pack_primitive";
+        String scene = "rendertypegraph.warn.shader_pack_scene";
+        var fine = checked(new RenderTypeGraph());
+        for (String key : List.of(format, primitive, scene)) {
+            assertFalse(helper, key + " of the default graph", hasEntry(fine, key, null));
+        }
+
+        RenderTypeGraph block = new RenderTypeGraph();
+        block.setSettings(uncommonSettings(ShadingModel.LIT));
+        var blockLog = checked(block);
+        assertTrue(helper, "another vertex format", hasEntry(blockLog, format, null) && !hasEntry(blockLog, primitive, null));
+
+        RenderTypeGraph lines = new RenderTypeGraph();
+        var s = lines.getSettings();
+        lines.setSettings(new RenderTypeGraph.Settings(s.vertexFormatElements(),
+                RenderTypeGraph.Settings.VertexFormatMode.LINES, s.blend(), s.depthTest(), s.depthWrite(), s.cull(),
+                s.outputTarget(), s.affectsOutline(), s.sortOnUpload(), s.shadingModel()));
+        var linesLog = checked(lines);
+        assertTrue(helper, "another primitive", hasEntry(linesLog, primitive, null) && !hasEntry(linesLog, format, null));
+
+        RenderTypeGraph reader = new RenderTypeGraph();
+        emissionFrom(reader, addNode(reader, SceneColorNode.class), "out");
+        assertTrue(helper, "one that reads the scene", hasEntry(checked(reader), scene, null));
+        RenderTypeGraph hosted = new RenderTypeGraph() {
+            @Override
+            protected boolean drawsSceneReadersUnderShaderPacks() {
+                return true;
+            }
+        };
+        emissionFrom(hosted, addNode(hosted, SceneColorNode.class), "out");
+        assertFalse(helper, "unless its host draws it", hasEntry(checked(hosted), scene, null));
+        helper.succeed();
+    }
+
+    /** A node in the wrong stage is reported whichever side of the switch it is on, and once if on both. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void misplacedNodesAreReportedInEitherEnvironment(GameTestHelper helper) {
+        for (List<String> sides : List.of(List.of("vanilla"), List.of("shaderPack"), List.of("vanilla", "shaderPack"))) {
+            RenderTypeGraph graph = new RenderTypeGraph();
+            NodeModel attribute = addRegisteredNode(graph, VertexAttributeInputNode.class);
+            NodeModel sw = addNode(graph, RenderEnvironmentSwitchNode.class);
+            for (String side : sides) {
+                wire(graph, sw.getInputsById().get(side), attribute.getOutputsById().get("out"));
+            }
+            emissionFrom(graph, sw, "out");
+            assertEq(helper, "on " + sides, 1, (int) checked(graph).getEntries().stream()
+                    .filter(e -> isKey(e, "rendertypegraph.error.stage_affinity") && e.context() == attribute).count());
+        }
+        helper.succeed();
+    }
+
+    private static GraphLogger checked(RenderTypeGraph graph) {
+        var log = new GraphLogger();
+        graph.onGraphChanged(log);
+        return log;
     }
 
     private static boolean isKey(GraphLogger.Entry entry, String key) {
@@ -337,7 +420,7 @@ public final class SurfaceCompilerGameTest {
             assertTrue(helper, "varying " + varying + " is the graph's own", varying.startsWith("kg_v_"));
         }
         assertTrue(helper, "the default network's uv crosses as a varying", !surface.varyings().isEmpty());
-        assertTrue(helper, "drawable", surface.isDrawable());
+        assertEq(helper, "drawable", null, PackSurfaceInjector.unsupportedReason(surface));
         assertEq(helper, "the same graph hashes the same", surface.contentHash(), surface(graph).contentHash());
         assertFalse(helper, "an unlit one is another, whatever its source", surface(new RenderTypeGraph()).contentHash()
                 .equals(surface(lit(new RenderTypeGraph())).contentHash()));
@@ -350,18 +433,31 @@ public final class SurfaceCompilerGameTest {
     public static void variablesKeepOffTheCompilersNames(GameTestHelper helper) {
         for (String name : List.of("alpha", "s", "surface", "Time")) {
             RenderTypeGraph graph = lit(new RenderTypeGraph());
-            var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(
-                    name, TypeHandles.FLOAT, 0.5f, VariableKind.INPUT);
-            variable.setScope(VariableScope.EXPOSED);
-            var node = graph.graphModel.createVariableNode(variable, new Vector2f(), null, null);
-            NodeModel smoothness = addBlock(graph, graph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
-            wire(graph, smoothness.getInputsById().get("smoothness"), node.getOutputPort());
+            exposedFloat(graph, name, 0.5f);
             CompiledSurface surface = surface(graph);
             String uniform = "kg_" + name + "_1";
             assertEq(helper, "the uniform of '" + name + "'", uniform, surface.uniformFields().get(name).name());
             assertTrue(helper, "it is declared", surface.fragmentSource().contains("uniform float " + uniform + ";"));
         }
+        // names the compiler makes up as it goes: the world's values, the varyings, the inputs, baked curves
+        for (String name : List.of("World rain", "v scale", "in UV0", "curve 0", "grad 12")) {
+            RenderTypeGraph graph = lit(new RenderTypeGraph());
+            exposedFloat(graph, name, 0.5f);
+            assertEq(helper, "the uniform of '" + name + "'", "kg_var_" + name.replace(' ', '_'),
+                    surface(graph).uniformFields().get(name).name());
+        }
         helper.succeed();
+    }
+
+    /** An exposed variable driving the surface's smoothness. */
+    private static VariableDeclarationModelBase exposedFloat(RenderTypeGraph graph, String name, float value) {
+        var variable = (VariableDeclarationModelBase) graph.graphModel.createVariable(
+                name, TypeHandles.FLOAT, value, VariableKind.INPUT);
+        variable.setScope(VariableScope.EXPOSED);
+        var node = graph.graphModel.createVariableNode(variable, new Vector2f(), null, null);
+        NodeModel smoothness = addBlock(graph, graph.getFragmentStageModel(), FragmentSmoothnessBlock.class);
+        wire(graph, smoothness.getInputsById().get("smoothness"), node.getOutputPort());
+        return variable;
     }
 
     /** An unlit graph's colour is final, emission included, and it hands no surface on. */
@@ -413,7 +509,6 @@ public final class SurfaceCompilerGameTest {
         assertTrue(helper, "bitangent as packs build it",
                 fsh.contains("(cross(") && fsh.contains("sign(kg_v_kg_objectTangent.w)"));
         assertFalse(helper, "no derived frame", fsh.contains("kg_tangentFrameFromUv") || fsh.contains("kg_tangentFrameFromNormal"));
-        assertFalse(helper, "not degraded", surface.tangentBasisDegraded());
 
         RenderTypeGraph tangent = lit(new RenderTypeGraph());
         NodeModel tangentNormal = addBlock(tangent, tangent.getFragmentStageModel(), FragmentNormalBlock.class);
@@ -463,8 +558,91 @@ public final class SurfaceCompilerGameTest {
         NodeModel position = addBlock(graph, graph.getVertexStageModel(), VertexPositionBlock.class);
         CompiledSurface surface = surface(graph);
         assertTrue(helper, "listed", surface.unsupportedBlocks().contains(position.getUid()));
-        assertFalse(helper, "not drawable", surface.isDrawable());
+        assertTrue(helper, "not drawable", PackSurfaceInjector.unsupportedReason(surface) != null);
         assertFalse(helper, "never written", surface.vertexSource().contains("gl_Position"));
+        helper.succeed();
+    }
+
+    /** What the Position and Normal blocks make of the vertex is what the pack's program is given in its place. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void surfaceHandsOnAMovedVertex(GameTestHelper helper) {
+        CompiledSurface still = surface(lit(new RenderTypeGraph()));
+        assertTrue(helper, "the mesh's own", still.vertexSource().contains("kg_outPosition = kg_in_Position;")
+                && still.vertexSource().contains("kg_outNormal = kg_in_Normal;"));
+        assertFalse(helper, "nothing moved", still.displacesPosition() || still.displacesNormal());
+
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel position = addBlock(graph, graph.getVertexStageModel(), VertexModelPositionBlock.class);
+        wire(graph, position.getInputsById().get("position"), vec3(graph, 0.25f, 0.5f, 0.75f).getOutputsById().get("out"));
+        NodeModel normal = addBlock(graph, graph.getVertexStageModel(), VertexModelNormalBlock.class);
+        wire(graph, normal.getInputsById().get("normal"), vec3(graph, 0.0f, 0.625f, 0.0f).getOutputsById().get("out"));
+        CompiledSurface moved = surface(graph);
+        String vsh = moved.vertexSource();
+        assertTrue(helper, "both moved", moved.displacesPosition() && moved.displacesNormal());
+        assertTrue(helper, "by the blocks", vsh.contains("vec3(0.25, 0.5, 0.75)") && vsh.contains("vec3(0.0, 0.625, 0.0)"));
+        assertFalse(helper, "not the mesh's own", vsh.contains("kg_outPosition = kg_in_Position;")
+                || vsh.contains("kg_outNormal = kg_in_Normal;"));
+        helper.succeed();
+    }
+
+    /** An opaque surface hands the pack an alpha of 1, but cuts by its own first. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void anOpaqueSurfaceIsCutByItsOwnAlpha(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel alpha = addBlock(graph, graph.getFragmentStageModel(), FragmentAlphaBlock.class);
+        setInputConstant(alpha, "alpha", 0.25f);
+        NodeModel discard = addBlock(graph, graph.getFragmentStageModel(), FragmentAlphaDiscardBlock.class);
+        setInputConstant(discard, "cutoff", 0.375f);
+        String fsh = surface(graph).fragmentSource();
+        int cut = fsh.indexOf("if (kg_alpha < 0.375) discard;");
+        assertTrue(helper, "cut, then handed on: " + fsh, cut > fsh.indexOf("float kg_alpha = 0.25;")
+                && cut < fsh.indexOf("kg_s.alpha = 1.0;") && cut > 0);
+        helper.succeed();
+    }
+
+    /** A host's object can be scaled unevenly: its normals turn into the world by the inverse transpose. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void anObjectSpaceNormalTurnsByTheInverseTranspose(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel normal = addBlock(graph, graph.getFragmentStageModel(), FragmentNormalBlock.class);
+        setOption(normal, "space", "object");
+        class Host extends ShaderGraphCompiler {
+            Host() {
+                super(graph);
+            }
+
+            @Override
+            protected ShaderExpr viewToObjectMatrix() {
+                return new ShaderExpr("host_viewToObject", GlslType.MAT4);
+            }
+        }
+        assertTrue(helper, "in the program", new Host().compile().fragmentSource()
+                .contains("transpose(mat3(host_viewToObject))"));
+        assertTrue(helper, "in the surface", new Host().compileSurface().fragmentSource()
+                .contains("transpose(mat3(host_viewToObject))"));
+        helper.succeed();
+    }
+
+    /** The Normal block's space saves by its name; one no version knows is read as tangent. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void theNormalBlocksSpaceSaves(GameTestHelper helper) {
+        for (String space : List.of("tangent", "object", "world", "sideways")) {
+            RenderTypeGraph graph = lit(new RenderTypeGraph());
+            NodeModel normal = addBlock(graph, graph.getFragmentStageModel(), FragmentNormalBlock.class);
+            setOption(normal, "space", space);
+            wire(graph, normal.getInputsById().get("normal"),
+                    addRegisteredNode(graph, Vec3Node.class).getOutputsById().get("out"));
+            RenderTypeGraph loaded = RenderTypeGraphResource.INSTANCE.deserializeGraph(
+                    RenderTypeGraphResource.INSTANCE.serializeGraph(graph));
+            assertEq(helper, space + " after a save", withoutNodeIds(compile(graph).fragmentSource()),
+                    withoutNodeIds(compile(loaded).fragmentSource()));
+            assertEq(helper, space + " through the uv frame", space.equals("tangent") || space.equals("sideways"),
+                    compile(loaded).fragmentSource().contains("kg_tangentFrameFromUv"));
+        }
         helper.succeed();
     }
 
@@ -525,6 +703,41 @@ public final class SurfaceCompilerGameTest {
         helper.succeed();
     }
 
+    /** Inside a shader function too, so a node that lights only the side for vanilla lights nothing under a pack. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void renderEnvironmentSwitchWorksInAFunction(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        CustomGraphModelImpl inner = subgraphOf(graph.graphModel);
+        NodeModel light = addRegisteredNode(inner, MixLightNode.class);
+        NodeModel plain = addNode(inner, Vec3Node.class);
+        setInputConstant(plain, "x", 0.875f);
+        NodeModel sw = addNode(inner, RenderEnvironmentSwitchNode.class);
+        inner.createWire(sw.getInputsById().get("vanilla"), light.getOutputsById().get("litColor"));
+        inner.createWire(sw.getInputsById().get("shaderPack"), plain.getOutputsById().get("out"));
+        var out = (VariableDeclarationModelBase) inner.createVariable("out", RenderTypeGraphTypes.VEC4, new Vector4f(),
+                VariableKind.OUTPUT);
+        inner.createWire(inner.createVariableNode(out, new Vector2f(), null, null).getInputPort(),
+                sw.getOutputsById().get("out"));
+        var call = graph.graphModel.createNodeWithType(SubgraphNodeModel.class, "fn", new Vector2f(), null,
+                n -> n.setLocalSubgraph(inner), SpawnFlags.DEFAULT);
+        call.defineNode();
+        emissionFrom(graph, call, out.getUid().toString());
+
+        var program = new ShaderGraphCompiler(graph);
+        assertFalse(helper, "the pack's side is not in the program", program.compile().fragmentSource().contains("0.875"));
+        assertTrue(helper, "whose side lights", program.selfLightingNodes().contains(light.getUid()));
+        var pack = new ShaderGraphCompiler(graph);
+        assertTrue(helper, "it is in the surface", pack.compileSurface().fragmentSource().contains("0.875"));
+        assertFalse(helper, "where nothing lights", pack.selfLightingNodes().contains(light.getUid()));
+
+        var log = new GraphLogger();
+        graph.onGraphChanged(log);
+        assertTrue(helper, "marked on the function the user sees", log.getEntries().stream()
+                .anyMatch(e -> isKey(e, "rendertypegraph.warn.lights_twice") && e.context() == call));
+        helper.succeed();
+    }
+
     /** With a pack, Apply Fog passes the colour through: the pack fogs what it draws. */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
@@ -574,6 +787,28 @@ public final class SurfaceCompilerGameTest {
             assertTrue(helper, value + ": and no other", program.builtinUniforms().keySet().stream()
                     .filter(name -> name.startsWith(WorldValue.UNIFORM_PREFIX)).count() == 1);
         }
+        helper.succeed();
+    }
+
+    /** Each stage is a source of its own, so each lists what it reads. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void worldEnvironmentIsReadInEitherStage(GameTestHelper helper) {
+        String uniform = WorldValue.SUN_DIRECTION.uniform();
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel node = addNode(graph, WorldEnvironmentNode.class);
+        NodeModel position = addBlock(graph, graph.getVertexStageModel(), VertexModelPositionBlock.class);
+        wire(graph, position.getInputsById().get("position"), node.getOutputsById().get("out"));
+        CompiledSurface vertexOnly = surface(graph);
+        assertTrue(helper, "the vertex stage's", vertexOnly.vertexBuiltins().containsKey(uniform)
+                && !vertexOnly.fragmentBuiltins().containsKey(uniform));
+        emissionFrom(graph, node, "out");
+        CompiledSurface both = surface(graph);
+        assertTrue(helper, "both stages'", both.vertexBuiltins().containsKey(uniform)
+                && both.fragmentBuiltins().containsKey(uniform));
+        CompiledShaderGraph program = compile(graph);
+        assertTrue(helper, "declared in both of the program's", program.vertexSource().contains("uniform vec3 " + uniform)
+                && program.fragmentSource().contains("uniform vec3 " + uniform));
         helper.succeed();
     }
 

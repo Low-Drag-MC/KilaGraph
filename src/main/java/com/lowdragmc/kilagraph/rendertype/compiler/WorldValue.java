@@ -53,9 +53,7 @@ public enum WorldValue {
     /** Counts frames, and starts again at 720720. */
     FRAME_COUNT(GlslType.INT);
 
-    /** What every one's uniform name starts with. */
     public static final String UNIFORM_PREFIX = "kg_World_";
-    /** Every one's {@link #id}. */
     public static final List<String> IDS = Stream.of(values()).map(WorldValue::id).toList();
 
     private static final Map<String, WorldValue> BY_UNIFORM = new HashMap<>();
@@ -83,7 +81,6 @@ public enum WorldValue {
         return id;
     }
 
-    /** The uniform a graph reads it from. */
     public String uniform() {
         return uniform;
     }

@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -136,6 +137,8 @@ public class ShaderGraphCompiler {
             "kg_rgbToLms", "kg_lmsToRgb", "kg_parallaxOffset", "kg_parallaxOcclusion", "kg_sdRoundedPolygon",
             "kg_tangentFrameFromNormal", "kg_tangentFrameFromUv", "kg_camera_near", "kg_camera_far",
             "kg_eye_depth", "kg_eye_from_ndcz", "kg_linear01_depth");
+    /** The names made up while compiling, beside {@link #OWN_NAMES}. */
+    private static final Pattern OWN_PATTERN = Pattern.compile("kg_(?:(?:in|v|vv|World)_.*|(?:curve|grad)_\\d+)");
     /** Whether an OverlayTextureNode referenced {@code Sampler1} (so the pipeline must enable overlay). */
     private boolean usesOverlay;
     /** Whether a LightMapTextureNode referenced {@code Sampler2} (so the pipeline must enable lightmap). */
@@ -152,7 +155,6 @@ public class ShaderGraphCompiler {
      *  defaults (see {@link #screenUv()}) map the whole capture onto the preview geometry rather than the
      *  panel's screen sub-rect, so the preview shows the entire scene. In-world rendering is unaffected. */
     private boolean editorPreview;
-    /** What {@link #compile()} or {@link #compileSurface()} is building; see {@link #isSurfaceTarget()}. */
     private CompileTarget target = CompileTarget.PROGRAM;
     /** Vertex inputs a surface compile read through the default {@link #attributeRef}: attribute name -> GLSL type. */
     private final Map<String, String> surfaceVertexInputs = new LinkedHashMap<>();
@@ -212,7 +214,6 @@ public class ShaderGraphCompiler {
         return editorPreview;
     }
 
-    /** What a compile produces. */
     public enum CompileTarget {
         /** A whole program of KilaGraph's own (or its host's), lit and fogged by the vanilla rules. */
         PROGRAM,
@@ -229,12 +230,10 @@ public class ShaderGraphCompiler {
         return target == CompileTarget.SURFACE;
     }
 
-    /** Whether the graph is {@linkplain RenderTypeGraph.Settings.ShadingModel#LIT lit}. */
     protected boolean isLit() {
         return graph.getSettings().isLit();
     }
 
-    /** Record that a node lit or fogged the colour itself, which a lit graph's renderer does too. */
     void noteSelfLighting(UUID node) {
         selfLightingNodes.add(node);
     }
@@ -325,9 +324,8 @@ public class ShaderGraphCompiler {
                 layout, new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
                 new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
                 graph.getSettings(), new ArrayList<>(stageErrors.values()), List.copyOf(unsupported),
-                new ArrayList<>(missingAttributes), usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth,
-                displacedPosition != null, displacedNormal != null, tangentBasisDegraded,
-                isLit() && out.emission != null, isLit() && out.emissiveness != null);
+                usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, displacedPosition != null,
+                displacedNormal != null, isLit() && out.emission != null, isLit() && out.emissiveness != null);
     }
 
     /**
@@ -395,7 +393,7 @@ public class ShaderGraphCompiler {
     protected ShaderExpr vanillaLighting(FragmentOutputs out) {
         ShaderExpr base = out.baseColor != null ? convert(out.baseColor, GlslType.VEC3)
                 : new ShaderExpr("vec3(1.0)", GlslType.VEC3);
-        ShaderExpr normal = hoist(GlslType.VEC3, surfaceNormal(out, FragmentOutputs.NORMAL_WORLD).code());
+        ShaderExpr normal = hoist(GlslType.VEC3, worldSurfaceNormal(out).code());
         String light0 = useBuiltinUniform("Light0_Direction", GlslType.VEC3);
         String light1 = useBuiltinUniform("Light1_Direction", GlslType.VEC3);
         ShaderExpr facing0 = hoist(GlslType.FLOAT, "dot(" + light0 + ", " + normal.code() + ")");
@@ -439,35 +437,40 @@ public class ShaderGraphCompiler {
                 new ShaderExpr("vec4(1.0)", GlslType.VEC4));
     }
 
-    /**
-     * The surface's normal in {@code space} ({@code tangent}, {@code object} or {@code world}), unit length: the
-     * Normal block's, turned into that space, or the mesh's own without one.
-     */
-    protected ShaderExpr surfaceNormal(FragmentOutputs out, String space) {
+    /** The Normal block's normal in world space, or the mesh's own without one; unit length. */
+    protected ShaderExpr worldSurfaceNormal(FragmentOutputs out) {
         if (out.normal == null) {
-            return switch (space) {
-                case FragmentOutputs.NORMAL_TANGENT -> new ShaderExpr("vec3(0.0, 0.0, 1.0)", GlslType.VEC3);
-                case FragmentOutputs.NORMAL_OBJECT -> objectSpaceNormal();
-                default -> worldSpaceNormal();
-            };
+            return worldSpaceNormal();
         }
         ShaderExpr n = convert(out.normal, GlslType.VEC3);
-        if (space.equals(out.normalSpace)) {
-            return new ShaderExpr("normalize(" + n.code() + ")", GlslType.VEC3);
+        return normalized(switch (out.normalSpace) {
+            case FragmentOutputs.NORMAL_TANGENT -> tangentToSpace("world", n);
+            case FragmentOutputs.NORMAL_OBJECT -> objectNormalToWorld(n);
+            default -> n;
+        });
+    }
+
+    /** {@link #worldSurfaceNormal} in tangent space, as a shader pack is handed it. */
+    private ShaderExpr tangentSurfaceNormal(FragmentOutputs out) {
+        if (out.normal == null) {
+            return new ShaderExpr("vec3(0.0, 0.0, 1.0)", GlslType.VEC3);
         }
-        if (FragmentOutputs.NORMAL_TANGENT.equals(out.normalSpace)) {
-            return new ShaderExpr("normalize(" + tangentToSpace(space, n).code() + ")", GlslType.VEC3);
-        }
-        if (FragmentOutputs.NORMAL_TANGENT.equals(space)) {
-            return new ShaderExpr("normalize(" + spaceToTangent(out.normalSpace, n).code() + ")", GlslType.VEC3);
-        }
-        // object <-> world, through view space and the host's object seams (normals turn with the rotation)
-        String turned = FragmentOutputs.NORMAL_WORLD.equals(space)
-                ? "mat3(" + transformField("IViewMat", GlslType.MAT4).code() + ") * mat3("
-                        + objectToViewMatrix().code() + ") * " + n.code()
-                : "mat3(" + viewToObjectMatrix().code() + ") * mat3("
-                        + transformField("ViewMat", GlslType.MAT4).code() + ") * " + n.code();
-        return new ShaderExpr("normalize(" + turned + ")", GlslType.VEC3);
+        ShaderExpr n = convert(out.normal, GlslType.VEC3);
+        return normalized(switch (out.normalSpace) {
+            case FragmentOutputs.NORMAL_TANGENT -> n;
+            case FragmentOutputs.NORMAL_OBJECT -> spaceToTangent("world", normalized(objectNormalToWorld(n)));
+            default -> spaceToTangent("world", n);
+        });
+    }
+
+    /** By the inverse transpose, through the host's object seams: a host's objects can be scaled unevenly. */
+    private ShaderExpr objectNormalToWorld(ShaderExpr n) {
+        return new ShaderExpr("(mat3(" + transformField("IViewMat", GlslType.MAT4).code() + ") * transpose(mat3("
+                + viewToObjectMatrix().code() + ")) * " + n.code() + ")", GlslType.VEC3);
+    }
+
+    private static ShaderExpr normalized(ShaderExpr v) {
+        return new ShaderExpr("normalize(" + v.code() + ")", GlslType.VEC3);
     }
 
     /**
@@ -477,7 +480,7 @@ public class ShaderGraphCompiler {
      */
     private String surfaceFill(FragmentOutputs out, String epilogue) {
         boolean lit = isLit();
-        ShaderExpr normal = lit ? surfaceNormal(out, FragmentOutputs.NORMAL_TANGENT) : null;
+        ShaderExpr normal = lit ? tangentSurfaceNormal(out) : null;
         StringBuilder sb = new StringBuilder();
         String baseColor = out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
         String alpha = out.alpha != null ? out.alpha.code() : "1.0";
@@ -1900,7 +1903,7 @@ public class ShaderGraphCompiler {
      * The unique GLSL identifier (uniform field / sampler name) for a variable, namespaced with a
      * {@code kg_} prefix so it can never collide with builtin samplers (Sampler0/1/2) or UBO names.
      * Stable per variable declaration uid; distinct sanitized collisions, and one with a name of the compiler's own
-     * ({@link #OWN_NAMES}), get a numeric suffix.
+     * ({@link #OWN_NAMES}), get a numeric suffix, one that {@link #OWN_PATTERN} would take for its own another prefix.
      */
     private String variableUniformName(IVariable variable) {
         UUID uid = (variable instanceof VariableDeclarationModelBase vd) ? vd.getUid() : null;
@@ -1909,6 +1912,9 @@ public class ShaderGraphCompiler {
             if (existing != null) return existing;
         }
         String base = ("kg_" + sanitizeIdentifier(variable.getName())).replaceAll("_+", "_");
+        if (OWN_PATTERN.matcher(base).matches()) {
+            base = "kg_var_" + base.substring("kg_".length());
+        }
         String name = base;
         for (int i = 1; usedVariableNames.contains(name) || OWN_NAMES.contains(name); i++) {
             name = base + "_" + i;
@@ -2288,7 +2294,6 @@ public class ShaderGraphCompiler {
         return Collections.unmodifiableMap(new LinkedHashMap<>(map));
     }
 
-    /** A surface compile's varyings in declaration order: GLSL identifier -> type. */
     private Map<String, GlslType> surfaceVaryings() {
         Map<String, GlslType> all = new LinkedHashMap<>();
         varyings.forEach((name, type) -> all.put(varyingIdentifier(name), type));

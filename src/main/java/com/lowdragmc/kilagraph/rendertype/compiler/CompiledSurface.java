@@ -20,7 +20,7 @@ import java.util.UUID;
  *       a pack's program does not process);</li>
  *   <li>the {@link #vertexBuiltins} / {@link #fragmentBuiltins} declared or defined to the pass's own values (the
  *       vanilla names, {@code ModelViewMat}, {@code FogColor}, ..., and KilaGraph's {@code kg_*});</li>
- *   <li>the {@link #varyings} declared in its GLSL version's spelling ({@link #varyingDeclarations}).</li>
+ *   <li>the {@link #varyings} declared ({@link #varyingDeclarations}).</li>
  * </ul>
  * <p>Then, in the vertex {@code main()}, before anything reads its attributes: each {@link #vertexInputs} global set
  * from its own attribute, {@code kg_vertex();}, and its position / normal reads replaced by {@link #OUT_POSITION} /
@@ -61,14 +61,12 @@ public record CompiledSurface(
         RenderTypeGraph.Settings settings,
         List<StageError> stageErrors,
         List<UUID> unsupportedBlocks,
-        List<String> missingAttributes,
         boolean usesOverlay,
         boolean usesLightmap,
         boolean usesSceneColor,
         boolean usesSceneDepth,
         boolean displacesPosition,
         boolean displacesNormal,
-        boolean tangentBasisDegraded,
         boolean emitsColor,
         boolean setsEmissiveness) {
 
@@ -103,37 +101,13 @@ public record CompiledSurface(
                 vec3 emissionColor;
             };""";
 
-    /** Whether a host can draw this through a pack's program at all. */
-    public boolean isDrawable() {
-        return stageErrors.isEmpty() && unsupportedBlocks.isEmpty();
-    }
-
-    /**
-     * The {@link #varyings} declared for one stage: {@code out} / {@code in} with {@code flat} where the type needs it,
-     * or for a GLSL older than 130 ({@code legacy}) {@code varying}, which cannot carry an integer.
-     */
-    public String varyingDeclarations(ShaderStage stage, boolean legacy) {
+    /** The {@link #varyings} declared for one stage. */
+    public String varyingDeclarations(ShaderStage stage) {
         StringBuilder sb = new StringBuilder();
-        for (var varying : varyings.entrySet()) {
-            GlslType type = varying.getValue();
-            if (legacy) {
-                sb.append("varying ");
-            } else {
-                if (type.requiresFlat()) {
-                    sb.append("flat ");
-                }
-                sb.append(stage == ShaderStage.VERTEX ? "out " : "in ");
-            }
-            sb.append(type.glsl()).append(' ').append(varying.getKey()).append(";\n");
-        }
+        varyings.forEach((name, type) -> sb.append(type.requiresFlat() ? "flat " : "")
+                .append(stage == ShaderStage.VERTEX ? "out " : "in ")
+                .append(type.glsl()).append(' ').append(name).append(";\n"));
         return sb.toString();
-    }
-
-    /**
-     * Whether any varying is an integer or bool, which a GLSL older than 130 cannot pass between stages.
-     */
-    public boolean hasIntegerVaryings() {
-        return varyings.values().stream().anyMatch(GlslType::requiresFlat);
     }
 
     /**

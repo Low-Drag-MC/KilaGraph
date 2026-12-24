@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
 
-/** A lit surface's perceptual smoothness, 0 rough to 1 mirror-like. */
 @UseWithContext(FragmentStageNode.class)
 @NodeAttribute(name = "rt_fragment_smoothness", group = "rendertype_fragment", graphTypes = RenderTypeGraph.class)
 public class FragmentSmoothnessBlock extends FragmentSurfaceScalarBlock {

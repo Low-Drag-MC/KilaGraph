@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
 
-/** How much ambient light reaches a lit surface: 1 all of it, 0 none. */
 @UseWithContext(FragmentStageNode.class)
 @NodeAttribute(name = "rt_fragment_ao", group = "rendertype_fragment", graphTypes = RenderTypeGraph.class)
 public class FragmentAmbientOcclusionBlock extends FragmentSurfaceScalarBlock {

@@ -168,7 +168,7 @@ class PackSurfaceInjectorTest {
                 inputs, map("kg_v_uv0", GlslType.VEC2, "kg_v_color", GlslType.VEC4, "kg_v_fog", GlslType.FLOAT),
                 new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(),
                 Settings.defaults().withShadingModel(shading), errors, unsupported,
-                List.of(), false, false, sceneColor, false, displaces, displaces, false, true, false);
+                false, false, sceneColor, false, displaces, displaces, true, false);
     }
 
     private static CompiledSurface surface(String fragmentSource, boolean setsEmissiveness) {
@@ -176,9 +176,9 @@ class PackSurfaceInjectorTest {
         return new CompiledSurface(of.vertexSource(), fragmentSource, of.hostSamplers(), of.vertexIncludes(),
                 of.fragmentIncludes(), of.vertexBuiltins(), of.fragmentBuiltins(), of.vertexInputs(), of.varyings(),
                 of.layout(), of.uniformDefaults(), of.samplerDefaults(), of.uniformFields(), of.variableSamplers(),
-                of.settings(), of.stageErrors(), of.unsupportedBlocks(), of.missingAttributes(), of.usesOverlay(),
-                of.usesLightmap(), of.usesSceneColor(), of.usesSceneDepth(), of.displacesPosition(),
-                of.displacesNormal(), of.tangentBasisDegraded(), of.emitsColor(), setsEmissiveness);
+                of.settings(), of.stageErrors(), of.unsupportedBlocks(), of.usesOverlay(), of.usesLightmap(),
+                of.usesSceneColor(), of.usesSceneDepth(), of.displacesPosition(), of.displacesNormal(),
+                of.emitsColor(), setsEmissiveness);
     }
 
     private static CompiledSurface surface(boolean displaces) {
@@ -524,6 +524,33 @@ class PackSurfaceInjectorTest {
         assertEquals(1, count(out, "\tkg_surfaceHost();"), out);
         assertTrue(out.contains("// void main() {}\n"), out);
         assertTrue(out.contains("\nvoid main() {\n\tkg_surfaceHost();\n}"), out);
+    }
+
+    /** The graph is evaluated as main() starts, after the program's globals got their values. */
+    @Test
+    void globalsInitializedFromTheGraphAreRefused() {
+        String fragment = PACK_FSH.replace("void main() {", "vec4 early = texture(tex, texCoord);\nvoid main() {");
+        assertThrows(IllegalArgumentException.class, () -> injector(surface(false)).fragment(fragment));
+        String vertex = PACK_VSH.replace("void main() {", "vec4 early = vec4(iris_Position, 1.0);\nvoid main() {");
+        assertThrows(IllegalArgumentException.class,
+                () -> injector(surface(true)).vertex(vertex, ENTITY_ATTRIBUTES, false));
+        injector(surface(false)).vertex(vertex, ENTITY_ATTRIBUTES, false);
+    }
+
+    @Test
+    void uniformsAreFoundInAnyDeclaration() {
+        String source = """
+                uniform float fogStart, iris_FogEnd, iris_Array[4];
+                layout(location = 3) uniform vec4 iris_FogColor;
+                // uniform float iris_FogShape;
+                in float iris_Varying;
+                """;
+        for (String name : List.of("fogStart", "iris_FogEnd", "iris_Array", "iris_FogColor")) {
+            assertTrue(PackSurfaceInjector.declaresUniform(source, name), name);
+        }
+        for (String name : List.of("iris_Fog", "FogEnd", "iris_FogShape", "iris_Varying")) {
+            assertFalse(PackSurfaceInjector.declaresUniform(source, name), name);
+        }
     }
 
     @Test

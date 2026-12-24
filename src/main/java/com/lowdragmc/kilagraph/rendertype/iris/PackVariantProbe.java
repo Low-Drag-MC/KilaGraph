@@ -122,7 +122,7 @@ public final class PackVariantProbe {
     public static Result probe(ShaderKey key) {
         Map<Role, Integer> sites = new EnumMap<>(Role.class);
         Map<String, Integer> residual = new TreeMap<>();
-        PackVariant variant = PackVariants.get(key, spec(key, sites, residual));
+        PackVariant variant = PackVariants.get(PackProgramKey.of(key), spec(key, sites, residual));
         if (!sites.isEmpty() && !variant.name().isEmpty()) {
             SITES.put(variant.name(), Collections.unmodifiableMap(new EnumMap<>(sites)));
             RESIDUAL.put(variant.name(), Collections.unmodifiableMap(new TreeMap<>(residual)));
@@ -142,7 +142,6 @@ public final class PackVariantProbe {
         return result;
     }
 
-    /** {@link #probe} for every key in {@link #KEYS}. */
     public static List<Result> probeAll() {
         List<Result> results = new ArrayList<>(KEYS.size());
         for (ShaderKey key : KEYS) results.add(probe(key));
@@ -152,7 +151,8 @@ public final class PackVariantProbe {
     /** The probe variant of {@code key} to draw with, built if needed; null if it cannot be built. Owned by Iris. */
     @Nullable
     public static ShaderInstance shader(ShaderKey key) {
-        return PackVariants.get(key, spec(key, new EnumMap<>(Role.class), new TreeMap<>())).shader();
+        return PackVariants.get(PackProgramKey.of(key), spec(key, new EnumMap<>(Role.class), new TreeMap<>()))
+                .shader();
     }
 
     private static PackVariantSpec spec(ShaderKey key, Map<Role, Integer> sitesOut, Map<String, Integer> residualOut) {

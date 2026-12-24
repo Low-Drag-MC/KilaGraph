@@ -47,10 +47,7 @@ public final class PackSamplerRewriter {
         }
     }
 
-    /**
-     * @param source the rewritten source
-     * @param sites  call sites rewritten per role; every role that was asked for is present, possibly with 0
-     */
+    /** @param sites call sites rewritten per role; every role that was asked for is present, possibly with 0 */
     public record Redirect(String source, Map<Role, Integer> sites) {
         public int sites(Role role) {
             return sites.getOrDefault(role, 0);
@@ -121,18 +118,16 @@ public final class PackSamplerRewriter {
         return new Redirect(out.toString(), Collections.unmodifiableMap(sites));
     }
 
-    /**
-     * @param source the rewritten source
-     * @param clones the functions copied, as {@code "clone <- original"}
-     */
+    /** @param clones the functions copied, as {@code "clone <- original"} */
     public record Forwarded(String source, List<String> clones) {}
 
     // how many levels of a sampler handed on from one function to the next are followed
     private static final int MAX_FORWARD_DEPTH = 8;
     private static final Set<String> NOT_FUNCTIONS = Set.of("if", "for", "while", "switch", "return", "else", "do");
     // a definition or prototype at file scope: return type (with qualifiers), name, parameters, then '{' or ';'
-    private static final Pattern FUNCTION = Pattern.compile(
-            "(?m)^[ \\t]*((?:[A-Za-z_]\\w*[ \\t]+)+)([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*([{;])");
+    private static final Pattern FUNCTION = Pattern.compile("(?m)^[ \\t]*"
+            + "((?:[A-Za-z_]\\w*[ \\t]+)*[A-Za-z_]\\w*(?:[ \\t]*\\[[^\\]]*])*[ \\t]+)([A-Za-z_]\\w*)\\s*"
+            + "\\(((?:[^()]++|\\([^()]*+\\))*+)\\)\\s*([{;])");
 
     /** A function definition or prototype; {@code end} is its closing '}', or just past its ';'. */
     private record Function(String name, String returnType, List<String> parameters, int nameStart, int end,
@@ -275,7 +270,6 @@ public final class PackSamplerRewriter {
         }
     }
 
-    /** The names of the functions {@code source} defines at file scope. */
     static Set<String> definedFunctions(String source) {
         Set<String> names = new LinkedHashSet<>();
         functions(source, comments(source)).forEach((name, declared) -> {
@@ -364,6 +358,24 @@ public final class PackSamplerRewriter {
         }
     }
 
+    /**
+     * Whether {@code source} calls one of {@code functions} outside every function: to initialize a global, which
+     * happens before {@code main()} runs.
+     */
+    static boolean callsAtFileScope(String source, Collection<String> functions) {
+        Matcher m = Pattern.compile("(?<![\\w.])(?:" + String.join("|", functions) + ")\\s*\\(").matcher(source);
+        BitSet comments = null;
+        int[] depth = null;
+        while (m.find()) {
+            if (comments == null) {
+                comments = comments(source);
+                depth = braceDepth(source, comments);
+            }
+            if (!comments.get(m.start()) && depth[m.start()] == 0) return true;
+        }
+        return false;
+    }
+
     /** Brace depth before each character, outside comments. */
     private static int[] braceDepth(String source, BitSet comments) {
         int[] depth = new int[source.length() + 1];
@@ -379,16 +391,15 @@ public final class PackSamplerRewriter {
         return depth;
     }
 
-    /** The index of the '}' closing the '{' at {@code open}, or -1. */
     private static int matchingBrace(String source, int open, BitSet comments) {
         return matching(source, open, '{', '}', comments);
     }
 
-    /** The index of the ')' closing the '(' at {@code open}, or -1. */
     private static int matchingParen(String source, int open, BitSet comments) {
         return matching(source, open, '(', ')', comments);
     }
 
+    /** The index of what closes the {@code opening} at {@code open}, or -1. */
     private static int matching(String source, int open, char opening, char closing, BitSet comments) {
         int d = 0;
         for (int i = open; i < source.length(); i++) {

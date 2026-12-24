@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
 
-/** How much water a lit surface soaks up: 0 none, 1 all it can. */
 @UseWithContext(FragmentStageNode.class)
 @NodeAttribute(name = "rt_fragment_porosity", group = "rendertype_fragment", graphTypes = RenderTypeGraph.class)
 public class FragmentPorosityBlock extends FragmentSurfaceScalarBlock {

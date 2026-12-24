@@ -365,6 +365,32 @@ class PackSamplerRewriterTest {
     }
 
     @Test
+    void functionsWithArraysAndParenthesesInTheirSignatureAreCopied() {
+        String source = """
+                uniform sampler2D tex;
+                vec3[2] pair(sampler2D s, vec2 c) { return vec3[2](texture(s, c).rgb, vec3(0.0)); }
+                float sum(sampler2D s, float weights[(2 + 1)], vec2 c) { return texture(s, c).a * weights[0]; }
+                void main() { vec3[2] p = pair(tex, uv); float a = sum(tex, w, uv); }
+                """;
+        var forwarded = PackSamplerRewriter.forwardSamplerArguments(source, List.of(Role.ALBEDO));
+        String out = forwarded.source();
+        assertTrue(out.contains("vec3[2] kgc_tex_0_pair(vec2 c) { return vec3[2](texture(tex, c).rgb"), out);
+        assertTrue(out.contains("float kgc_tex_0_sum(float weights[(2 + 1)], vec2 c) { return texture(tex, c).a"), out);
+        assertTrue(out.contains("p = kgc_tex_0_pair(uv); float a = kgc_tex_0_sum(w, uv);"), out);
+    }
+
+    @Test
+    void callsAtFileScopeAreThoseOutsideEveryFunction() {
+        List<String> functions = List.of("kgv_albedo", "kgv_normals");
+        assertTrue(PackSamplerRewriter.callsAtFileScope("vec4 a = kgv_normals (uv);\nvoid main() {}\n", functions));
+        assertFalse(PackSamplerRewriter.callsAtFileScope("""
+                // vec4 a = kgv_albedo(uv);
+                vec4 b = my_kgv_albedo(uv);
+                void main() { if (b.a > 0.0) { b = kgv_albedo(uv); } b += kgv_normals(uv); }
+                """, functions));
+    }
+
+    @Test
     void overloadedFunctionsAndOtherSamplersAreLeftAlone() {
         String source = """
                 uniform sampler2D tex;

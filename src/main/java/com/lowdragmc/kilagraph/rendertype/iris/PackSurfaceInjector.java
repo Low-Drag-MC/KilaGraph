@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashSet;
@@ -146,6 +147,7 @@ public final class PackSurfaceInjector {
         }
         if (surface.displacesPosition()) source = renameReads(source, "iris_Position", HOST_POSITION + "()");
         if (surface.displacesNormal()) source = renameReads(source, "iris_Normal", HOST_NORMAL + "()");
+        requireInFunctions(source, List.of(HOST_POSITION, HOST_NORMAL));
         source = renameReads(source, "iris_Color", "vec4(1.0)");
         source = renameReads(source, "iris_ColorModulator", "vec4(1.0)");
         source = callAtTopOfMain(source, VERTEX_HOST + "();");
@@ -179,7 +181,7 @@ public final class PackSurfaceInjector {
                 defined.add(varying.getKey());
             }
         } else {
-            definitions.append(surface.varyingDeclarations(ShaderStage.VERTEX, false));
+            definitions.append(surface.varyingDeclarations(ShaderStage.VERTEX));
         }
         definitions.append(vertexIncludes);
         definitions.append(surface.vertexSource());
@@ -297,6 +299,7 @@ public final class PackSurfaceInjector {
         boolean emission = output == PackSurfaceOutput.EMISSION;
         var forwarded = PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet());
         var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
+        requireInFunctions(redirect.source(), READS.values());
         String source = renameReads(redirect.source(), "iris_ColorModulator", "vec4(1.0)");
         Map<String, Integer> residual = PackSamplerRewriter.residualReads(source, READS.keySet());
         String graph = renameReads(surface.fragmentSource(), "discard", CUT + " = true");
@@ -312,7 +315,7 @@ public final class PackSurfaceInjector {
         List<String> defined = openDefinitions(definitions, surface.fragmentBuiltins(), fragmentIncludeFunctions,
                 patched);
         definitions.append(fragmentIncludes);
-        definitions.append(surface.varyingDeclarations(ShaderStage.FRAGMENT, false));
+        definitions.append(surface.varyingDeclarations(ShaderStage.FRAGMENT));
         if (cuts) definitions.append("bool ").append(CUT).append(" = false;\n");
         definitions.append(graph);
         definitions.append(CompiledSurface.STRUCT_NAME).append(" kg_s;\n");
@@ -478,6 +481,13 @@ public final class PackSurfaceInjector {
         }
         if (out == null) return source;
         return out.append(source, copied, source.length()).toString();
+    }
+
+    /** The graph is evaluated as {@code main()} starts: a global initialized with what it gives would get nothing. */
+    private static void requireInFunctions(String source, Collection<String> functions) {
+        if (PackSamplerRewriter.callsAtFileScope(source, functions)) {
+            throw new IllegalArgumentException("the program initializes a global with what the graph stands in for");
+        }
     }
 
     private static boolean onDeclarationLine(String source, int at) {

@@ -52,30 +52,54 @@ public final class KGMaterialValues implements SurfaceValues {
      *  resolved to an AbstractTexture and the params staged for a GL sampler object at {@link #apply}. */
     private final Map<String, SamplerDefault> samplerBindings = new HashMap<>();
     private final Map<String, SamplerDefault> samplersView = Collections.unmodifiableMap(samplerBindings);
+    /**
+     * The values of the graph's build for a shader pack, or null without one. A store of its own: that build reads
+     * what this one may not (the render environment switch compiles one side in each) and names its uniforms itself.
+     */
+    @Nullable
+    private final KGMaterialValues surface;
 
     public KGMaterialValues(CompiledShaderGraph compiled) {
-        this(compiled.layout(), compiled.uniformFields(), compiled.variableSamplers());
+        this(compiled, null);
+    }
+
+    /** With the values of the same graph compiled for a shader pack's programs: the setters set a variable in both. */
+    public KGMaterialValues(CompiledShaderGraph compiled, @Nullable CompiledSurface surface) {
+        this(compiled.layout(), compiled.uniformFields(), compiled.variableSamplers(),
+                surface == null ? null : new KGMaterialValues(surface));
         bakeDefaults(compiled);
     }
 
     /** The values of a graph compiled for a shader pack's program to call. */
     public KGMaterialValues(CompiledSurface surface) {
-        this(surface.layout(), surface.uniformFields(), surface.variableSamplers());
-        values.putAll(surface.uniformDefaults());
-        samplerBindings.putAll(surface.samplerDefaults());
+        this(surface.layout(), surface.uniformFields(), surface.variableSamplers(), null);
+        bakeDefaults(surface);
     }
 
     private KGMaterialValues(MaterialUniformLayout layout, Map<String, MaterialUniformLayout.Field> uniformFields,
-                             Map<String, String> variableSamplers) {
+                             Map<String, String> variableSamplers, @Nullable KGMaterialValues surface) {
         this.materialFields = layout.fields();
         this.uniformFields = new HashMap<>(uniformFields);
         this.variableSamplers = new HashMap<>(variableSamplers);
+        this.surface = surface;
     }
 
     /** (Re-)bake the EXPOSED-variable default values + default sampler textures/params (a value-only graph edit). */
     public void bakeDefaults(CompiledShaderGraph compiled) {
         values.putAll(compiled.uniformDefaults());
         samplerBindings.putAll(compiled.samplerDefaults());
+    }
+
+    /** {@link #bakeDefaults(CompiledShaderGraph)} for the values of the shader pack's build. */
+    public void bakeDefaults(CompiledSurface compiled) {
+        KGMaterialValues of = surface != null ? surface : this;
+        of.values.putAll(compiled.uniformDefaults());
+        of.samplerBindings.putAll(compiled.samplerDefaults());
+    }
+
+    /** What a shader pack's program with the graph in it reads: the values of that build, or these when it is that. */
+    public SurfaceValues surfaceValues() {
+        return surface != null ? surface : this;
     }
 
     /** The EXPOSED variable display name -> uniform field mapping (for building editor surfaces). */
@@ -90,7 +114,10 @@ public final class KGMaterialValues implements SurfaceValues {
 
     // ---- uniform / texture setters (by EXPOSED variable display name) -------------------------
 
-    public void setUniformField(String fieldName, float... components) { values.put(fieldName, components.clone()); }
+    public void setUniformField(String fieldName, float... components) {
+        values.put(fieldName, components.clone());
+        if (surface != null) surface.setUniformField(fieldName, components);
+    }
 
     public boolean setUniform(String variableName, float value) { return setByVariable(variableName, value); }
     public boolean setUniform(String variableName, Vector2fc v) { return setByVariable(variableName, v.x(), v.y()); }
@@ -131,8 +158,9 @@ public final class KGMaterialValues implements SurfaceValues {
 
     /** Set any EXPOSED variable by display name from raw components. Returns false if unknown. */
     public boolean setByVariable(String variableName, float... components) {
+        boolean known = surface != null && surface.setByVariable(variableName, components);
         MaterialUniformLayout.Field field = uniformFields.get(variableName);
-        if (field == null) return false;
+        if (field == null) return known;
         values.put(field.name(), components);
         return true;
     }
@@ -148,6 +176,7 @@ public final class KGMaterialValues implements SurfaceValues {
         SamplerDefault def = SamplerDefault.of(value);
         if (def == null) return false;
         samplerBindings.put(variableSamplers.getOrDefault(name, name), def);
+        if (surface != null) surface.setSampler(name, value);
         return true;
     }
 
@@ -161,6 +190,7 @@ public final class KGMaterialValues implements SurfaceValues {
                 ? new SamplerDefault(texture, current.filter(), current.address(), current.mipmap())
                 : new SamplerDefault(texture, RenderTypeGraphTypes.SamplerFilter.NEAREST,
                         RenderTypeGraphTypes.SamplerAddress.CLAMP, false));
+        if (surface != null) surface.setTexture(name, texture);
         return true;
     }
 

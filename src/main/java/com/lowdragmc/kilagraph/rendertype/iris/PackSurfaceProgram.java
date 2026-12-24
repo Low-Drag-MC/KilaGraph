@@ -76,6 +76,7 @@ public final class PackSurfaceProgram {
     // the program bind() last gave a material's textures, for applied(); render thread
     @Nullable
     private static PackSurfaceProgram bound;
+    private static final Matrix4f INVERSE = new Matrix4f();
 
     private final ShaderInstance shader;
     private final int program;
@@ -203,8 +204,14 @@ public final class PackSurfaceProgram {
             // the values carry the graph's defaults, so nothing falls back here: a program is shared by every surface
             // with the same content, which need not have the same defaults
             for (Field field : fields) upload(field.location(), field.type(), values.value(field.name()), stack);
+            String field = null;
+            float[] v = null;
             for (Member member : members) {
-                float[] v = values.value(member.field());
+                // a gradient's or curve's members follow one another: its value is asked for once
+                if (!member.field().equals(field)) {
+                    field = member.field();
+                    v = values.value(field);
+                }
                 GL20.glUniform4f(member.location(), at(v, member.offset()), at(v, member.offset() + 1),
                         at(v, member.offset() + 2), at(v, member.offset() + 3));
             }
@@ -266,6 +273,11 @@ public final class PackSurfaceProgram {
         }
     }
 
+    /** The programs of past pipelines went: {@link #applied} has none to look for. */
+    static void forgetBound() {
+        bound = null;
+    }
+
     /**
      * Takes the sampler objects {@link #bind} put on the material's units off, for a host that draws without the
      * shader's {@code clear()} after. Render thread, after the draw.
@@ -309,7 +321,7 @@ public final class PackSurfaceProgram {
             case "Light1_Direction" -> uniform(location, RenderSystem.shaderLightDirections[1]);
             case "kg_Time" -> GL20.glUniform1f(location, KGBuiltinUniforms.timeSeconds());
             case "kg_ViewMat" -> matrix(location, viewMatrix(), stack);
-            case "kg_IViewMat" -> matrix(location, new Matrix4f(viewMatrix()).invert(), stack);
+            case "kg_IViewMat" -> matrix(location, viewMatrix().invert(INVERSE), stack);
             case "kg_CameraBlockPos" -> {
                 var p = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
                 GL20.glUniform3f(location, (float) Math.floor(p.x), (float) Math.floor(p.y), (float) Math.floor(p.z));

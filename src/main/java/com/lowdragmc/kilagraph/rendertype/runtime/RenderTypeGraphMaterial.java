@@ -61,7 +61,8 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     private final Map<String, GlslType> builtinUniforms;
     /** The EXPOSED-variable uniform values + sampler bindings (set-by-name store, staged each draw). */
     private final KGMaterialValues values;
-    /** Whether an Overlay/LightMap node referenced Sampler1/Sampler2 — drives the RenderType's overlay/lightmap shards. */
+    /** Whether an Overlay/LightMap node referenced Sampler1/Sampler2, in either build of the graph — drives the
+     *  RenderType's overlay/lightmap shards. */
     private final boolean usesOverlay;
     private final boolean usesLightmap;
     /** Whether a Scene Color/Depth node referenced KG_SceneColor/KG_SceneDepth — drives the scene capture
@@ -86,8 +87,8 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
      */
     public RenderTypeGraphMaterial(LDShaderInstance shader, CompiledShaderGraph compiled,
                                    @org.jetbrains.annotations.Nullable CompiledSurface surface) {
-        this.pack = surface != null && LDLib2.isIrisLoaded() && surface.settings().drawableByShaderPacks()
-                ? new PackRenderType(surface) : null;
+        boolean packed = surface != null && LDLib2.isIrisLoaded() && surface.settings().drawableByShaderPacks();
+        this.pack = packed ? new PackRenderType(surface) : null;
         this.shader = shader;
         this.format = RenderTypeFactory.vertexFormat(compiled.settings().vertexFormatElements());
         this.mode = RenderTypeFactory.vertexMode(compiled.settings().vertexFormatMode());
@@ -95,9 +96,9 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
         this.contentHash = compiled.contentHash();
         this.builtinUniforms = new HashMap<>(compiled.builtinUniforms());
         // Bakes EXPOSED-variable default values + default sampler textures.
-        this.values = new KGMaterialValues(compiled);
-        this.usesOverlay = compiled.usesOverlay();
-        this.usesLightmap = compiled.usesLightmap();
+        this.values = new KGMaterialValues(compiled, packed ? surface : null);
+        this.usesOverlay = compiled.usesOverlay() || packed && surface.usesOverlay();
+        this.usesLightmap = compiled.usesLightmap() || packed && surface.usesLightmap();
         this.usesScene = compiled.usesSceneColor() || compiled.usesSceneDepth();
         // A scene-using material keeps the opaque-scene capture alive for its lifetime (balanced in close()).
         if (usesScene) SceneCaptureManager.INSTANCE.acquire();
@@ -106,6 +107,10 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     public VertexFormat format() { return format; }
     public VertexFormat.Mode mode() { return mode; }
     public RenderTypeGraph.Settings settings() { return settings; }
+    /**
+     * The hash of the graph's own program. An edit to what only a shader pack's build reads leaves it as it is: whoever
+     * rebuilds on a change compares {@link CompiledSurface#contentHash()} too.
+     */
     public String contentHash() { return contentHash; }
     public LDShaderInstance shader() { return shader; }
     /** Whether the shader samples the vanilla lightmap ({@code Sampler2}) — an immediate-mode caller (the
@@ -115,6 +120,12 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     /** Re-bake baked defaults from a freshly compiled graph with the same content hash (value-only edit). */
     public void refreshDefaults(CompiledShaderGraph compiled) {
         values.bakeDefaults(compiled);
+    }
+
+    /** {@link #refreshDefaults(CompiledShaderGraph)} for a material built with the graph's surface. */
+    public void refreshDefaults(CompiledShaderGraph compiled, CompiledSurface surface) {
+        values.bakeDefaults(compiled);
+        if (pack != null) values.bakeDefaults(surface);
     }
 
     // ---- uniform / texture setters (by EXPOSED variable display name) -------------------------
@@ -292,7 +303,7 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
     /** The render type's uniform step, after {@link #drawShader} in the same set-up: for whichever program it chose. */
     private void applyDrawUniforms() {
         if (closed) return;
-        if (pack != null && pack.bind(values)) return;
+        if (pack != null && pack.bind(values.surfaceValues())) return;
         applyUniforms();
     }
 

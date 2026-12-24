@@ -5,6 +5,7 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ILitSurfaceBlock;
 import com.lowdragmc.kilagraph.rendertype.compiler.INodeValidator;
 import com.lowdragmc.kilagraph.rendertype.compiler.IVertexPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
+import com.lowdragmc.kilagraph.rendertype.compiler.StageError;
 import com.lowdragmc.kilagraph.rendertype.format.IVertexFormatDependentNode;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexElements;
 import com.lowdragmc.kilagraph.rendertype.format.VertexFormatPresets;
@@ -423,6 +424,7 @@ public class RenderTypeGraph extends Graph {
         // A lit graph is lit and fogged after its outputs, so a node that does either itself does it twice.
         // Collected from both environments: the render-environment switch compiles one side in each.
         var selfLighting = new LinkedHashSet<UUID>();
+        var misplaced = new HashSet<UUID>();
         try {
             var compiler = createCompiler();
             var compiled = compiler.compile();
@@ -438,13 +440,7 @@ public class RenderTypeGraph extends Graph {
             if (compiled.tangentBasisDegraded()) {
                 logger.warning(Component.translatable("rendertypegraph.warn.tangent_basis_degraded"));
             }
-            // Stage-affinity violations from the same compile: a node pulled into a stage its affinity
-            // forbids (e.g. a vertex attribute read in the fragment stage). Keyed to the offending node.
-            for (var err : compiled.stageErrors()) {
-                logger.error(Component.translatable("rendertypegraph.error.stage_affinity",
-                                err.nodeName(), err.affinity().name(), err.usedIn().name()),
-                        graphModel.getModel(err.nodeUid()));
-            }
+            reportStageErrors(logger, compiled.stageErrors(), misplaced);
         } catch (RuntimeException ignored) {
             // A malformed graph throws during compile; the preview/material path reports that separately.
         }
@@ -462,6 +458,10 @@ public class RenderTypeGraph extends Graph {
                     logger.warning(Component.translatable("rendertypegraph.warn.shader_pack_unsupported"),
                             graphModel.getModel(uid));
                 }
+                if ((surface.usesSceneColor() || surface.usesSceneDepth()) && !drawsSceneReadersUnderShaderPacks()) {
+                    logger.warning(Component.translatable("rendertypegraph.warn.shader_pack_scene"));
+                }
+                reportStageErrors(logger, surface.stageErrors(), misplaced);
                 selfLighting.addAll(surfaceCompiler.selfLightingNodes());
             } catch (RuntimeException ignored) {
                 // as above
@@ -480,6 +480,28 @@ public class RenderTypeGraph extends Graph {
      */
     public boolean drawnWithShaderPackPrograms() {
         return true;
+    }
+
+    /**
+     * Whether a graph that reads the scene's colour or depth, which no pack program can draw, is drawn by its host
+     * some other way while a pack is on. KilaGraph's render types leave it out then, and the graph's checks say so.
+     */
+    protected boolean drawsSceneReadersUnderShaderPacks() {
+        return false;
+    }
+
+    /**
+     * A node pulled into a stage its affinity forbids (a vertex attribute read in the fragment stage, say), once
+     * however many of the graph's builds reach it.
+     */
+    private void reportStageErrors(GraphLogger logger, List<StageError> errors, Set<UUID> reported) {
+        for (var err : errors) {
+            if (reported.add(err.nodeUid())) {
+                logger.error(Component.translatable("rendertypegraph.error.stage_affinity",
+                                err.nodeName(), err.affinity().name(), err.usedIn().name()),
+                        graphModel.getModel(err.nodeUid()));
+            }
+        }
     }
 
     /**

@@ -98,11 +98,6 @@ public final class PackVariants {
         return slot(key, spec).variant;
     }
 
-    /** {@link #request(PackProgramKey, PackVariantSpec)} for the program Iris draws under {@code key}. */
-    public static PackVariant request(ShaderKey key, PackVariantSpec spec) {
-        return request(PackProgramKey.of(key), spec);
-    }
-
     /**
      * Like {@link #request}, but builds the variant now if it is not built yet, waiting for the compiler.
      *
@@ -116,11 +111,6 @@ public final class PackVariants {
             if (submit(slot)) finish(slot);
         }
         return slot.variant;
-    }
-
-    /** {@link #get(PackProgramKey, PackVariantSpec)} for the program Iris draws under {@code key}. */
-    public static PackVariant get(ShaderKey key, PackVariantSpec spec) {
-        return get(PackProgramKey.of(key), spec);
     }
 
     /**
@@ -161,9 +151,11 @@ public final class PackVariants {
      */
     public static void release(long hash) {
         RenderSystem.assertOnRenderThread();
-        for (Slot slot : CACHE.remove(hash, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload())) {
-            slot.release();
-        }
+        List<Slot> slots = CACHE.remove(hash, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
+        if (slots.isEmpty()) return;
+        Framebuffers bound = Framebuffers.current();
+        slots.forEach(Slot::release);
+        bound.bind();
         PENDING.removeIf(slot -> slot.build == null);
     }
 
@@ -418,8 +410,7 @@ public final class PackVariants {
             release(Program.Type.FRAGMENT, name);
         });
         var access = (IrisRenderingPipelineAccessor) build.pipeline;
-        int drawFramebuffer = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int readFramebuffer = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        Framebuffers bound = Framebuffers.current();
         String prelinked = "none";
         if (build.prelink != 0) {
             // the first question about the program: where the driver does what it left for now (class doc)
@@ -448,12 +439,9 @@ public final class PackVariants {
             broken = e;
         } finally {
             PackVariantRequest.end();
-            // Creating the variant's framebuffers leaves the last one bound.
-            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
-            // Taken, it is the ShaderInstance's: closed with it, or leaked as Iris would leak its own if building
-            // threw after the program was made.
-            if (request.adopted()) {
+            bound.bind();
+            // Taken, it is the ShaderInstance's and closed with it. If building threw after that, there is none.
+            if (request.adopted() && shader != null) {
                 build.prelink = 0;
                 prelinked = "linked, taken by Iris";
             }
@@ -468,7 +456,7 @@ public final class PackVariants {
         }
         if (error != null) {
             // Nothing owns the stages compiled before the failure. Out of our reach, and leaked: the GL id of a stage
-            // that failed to compile, and the program if Iris's setup threw after linking it.
+            // that failed to compile, and a program Iris linked itself if its setup threw after that.
             releaseStages(name);
             slot.variant = failed(key, name, describe(error), timings);
             return;
@@ -603,6 +591,20 @@ public final class PackVariants {
         }
     }
 
+    /** The framebuffers bound now, to put back: making or clearing one of Iris's shaders leaves another bound. */
+    private record Framebuffers(int draw, int read) {
+
+        static Framebuffers current() {
+            return new Framebuffers(GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),
+                    GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+        }
+
+        void bind() {
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+        }
+    }
+
     private record Rewritten(Map<PatchShaderType, String> sources, long nanos) {}
 
     /** A build: rewriting in the background, then {@linkplain #submitted() submitted} and compiling in the driver. */
@@ -645,9 +647,12 @@ public final class PackVariants {
             return rewritten != null;
         }
 
-        /** Deletes what the driver holds for a build that will not be linked. */
+        /** Drops a build that will not be linked: the rewrite if it has not started, else what the driver holds. */
         void delete() {
-            if (!submitted()) return;
+            if (!submitted()) {
+                rewriting.cancel(false);
+                return;
+            }
             deletePrelink();
             GL20.glDeleteShader(vertex);
             GL20.glDeleteShader(fragment);

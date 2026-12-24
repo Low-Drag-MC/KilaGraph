@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
 
-/** How much light passes into a lit surface and scatters inside it: 0 none, 1 the most. */
 @UseWithContext(FragmentStageNode.class)
 @NodeAttribute(name = "rt_fragment_sss", group = "rendertype_fragment", graphTypes = RenderTypeGraph.class)
 public class FragmentSubsurfaceBlock extends FragmentSurfaceScalarBlock {

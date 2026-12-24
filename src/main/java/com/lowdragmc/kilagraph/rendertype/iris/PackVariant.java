@@ -16,7 +16,6 @@ public record PackVariant(Status status, @Nullable ShaderInstance shader, String
     public enum Status {
         /** The driver is compiling it; {@link PackVariants#pump} links it once that is done. Draw the old way. */
         PENDING,
-        /** Built and linked. */
         READY,
         /** Cannot be built for this pipeline. Cached: not retried until Iris replaces the pipeline. */
         FAILED,

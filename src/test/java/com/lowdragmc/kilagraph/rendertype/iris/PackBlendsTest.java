@@ -53,4 +53,15 @@ class PackBlendsTest {
         assertEquals(OVER, PackBlends.of(6, Factors.OFF, Map.of(6, OVER)));
         assertEquals(Factors.OFF, PackBlends.of(7, Factors.OFF, Map.of(6, OVER)));
     }
+
+    /** The colour is in the first buffer written; what the others do with theirs is no answer. */
+    @Test
+    void aGlowCoversByTheBlendOfItsFirstBuffer() {
+        assertTrue(PackBlends.covers(new int[] {3, 0}, ADDED, Map.of(3, OVER)));
+        assertFalse(PackBlends.covers(new int[] {0, 3}, ADDED, Map.of(3, OVER)));
+        assertTrue(PackBlends.covers(new int[] {0}, Factors.OFF, Map.of()));
+        assertFalse(PackBlends.covers(new int[] {0}, Factors.OFF, Map.of(0, ADDED)));
+        assertFalse(PackBlends.covers(new int[] {0}, null, Map.of()), "left to the draw");
+        assertTrue(PackBlends.covers(new int[0], OVER, Map.of()));
+    }
 }

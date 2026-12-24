@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.UseWithContext;
 
-/** A lit surface's parallax height: 0 the deepest point, 1 the surface itself. */
 @UseWithContext(FragmentStageNode.class)
 @NodeAttribute(name = "rt_fragment_height", group = "rendertype_fragment", graphTypes = RenderTypeGraph.class)
 public class FragmentHeightBlock extends FragmentSurfaceScalarBlock {

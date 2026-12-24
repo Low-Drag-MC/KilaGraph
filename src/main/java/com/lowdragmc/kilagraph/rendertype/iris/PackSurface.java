@@ -19,11 +19,13 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -45,8 +47,6 @@ import java.util.stream.Collectors;
 public final class PackSurface {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    // bump when the injection changes, so no program built by an older one is reused under the same name
-    private static final String VERSION = "kilagraph:pack_surface/3";
     // the vertex attributes Iris's patch renames to iris_<name>
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
 
@@ -54,6 +54,9 @@ public final class PackSurface {
             new PackVariantCache<>();
     // unreleased surfaces by content hash: the variants of a hash are freed when the last one is released
     private static final Map<Long, Integer> USERS = new HashMap<>();
+    // unreleased surfaces, whose answers hold programs, and those the pipeline they were built in
+    private static final Set<PackSurface> LIVE = Collections.newSetFromMap(new WeakHashMap<>());
+    private static int liveGeneration;
 
     private final CompiledSurface surface;
     private final PackSurfaceOutput output;
@@ -79,7 +82,9 @@ public final class PackSurface {
         this.unsupported = unsupported;
         this.hash = hash;
         this.ownBlend = ownBlend;
-        if (unsupported == null) USERS.merge(hash, 1, Integer::sum);
+        if (unsupported != null) return;
+        USERS.merge(hash, 1, Integer::sum);
+        LIVE.add(this);
     }
 
     /** Its programs draw the surface, with the pack's blend. */
@@ -110,8 +115,7 @@ public final class PackSurface {
         RenderSystem.assertOnRenderThread();
         String unsupported = PackSurfaceInjector.unsupportedReason(surface);
         if (unsupported != null) return new PackSurface(surface, output, null, unsupported, 0, ownBlend);
-        StringBuilder content = new StringBuilder(VERSION).append('\n').append(surface.contentHash()).append('\n')
-                .append(output).append('\n').append(ownBlend ? "own blend" : "pack blend").append('\n');
+        StringBuilder content = new StringBuilder(surface.contentHash()).append('\n').append(output).append('\n').append(ownBlend ? "own blend" : "pack blend").append('\n');
         try {
             var injector = new PackSurfaceInjector(surface, path -> {
                 String source = includes.apply(path);
@@ -135,6 +139,7 @@ public final class PackSurface {
         released = true;
         Arrays.fill(answers, null);
         if (unsupported != null) return;
+        LIVE.remove(this);
         if (USERS.merge(hash, -1, Integer::sum) > 0) return;
         USERS.remove(hash);
         PROGRAMS.remove(hash, Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
@@ -169,13 +174,17 @@ public final class PackSurface {
         return PackPrograms.glow();
     }
 
-    /** Forgets the programs of past pipelines. Once a frame, from {@code PackVariantFrames}. */
+    /**
+     * Forgets the programs of past pipelines, those of surfaces nobody draws at the moment too: a destroyed pipeline
+     * stays in memory as long as one of its programs does. Once a frame, from {@code PackVariantFrames}.
+     */
     static void validate() {
-        PROGRAMS.validate(Iris.getPipelineManager().getVersionCounterForSodiumShaderReload());
-    }
-
-    public CompiledSurface surface() {
-        return surface;
+        int generation = Iris.getPipelineManager().getVersionCounterForSodiumShaderReload();
+        PROGRAMS.validate(generation);
+        if (generation == liveGeneration) return;
+        liveGeneration = generation;
+        for (PackSurface surface : LIVE) Arrays.fill(surface.answers, null);
+        PackSurfaceProgram.forgetBound();
     }
 
     /** Why no pack can draw this surface at all, or null. */
@@ -192,12 +201,6 @@ public final class PackSurface {
     public PackSurfaceProgram program(PackProgramKey key) {
         PackSurfaceProgram.Created answer = answer(key);
         return answer == null ? null : answer.program();
-    }
-
-    /** {@link #program(PackProgramKey)} for the program Iris draws under {@code key}. */
-    @Nullable
-    public PackSurfaceProgram program(ShaderKey key) {
-        return program(PackProgramKey.of(key));
     }
 
     /**
@@ -239,28 +242,6 @@ public final class PackSurface {
 
     private void checkLive() {
         if (released) throw new IllegalStateException("the pack surface was released");
-    }
-
-    /**
-     * {@link #program}, building the variant now if needed and waiting for the compiler. Render thread, never between
-     * a shader's {@code apply()} and {@code clear()}.
-     */
-    @Nullable
-    public PackSurfaceProgram await(PackProgramKey key) {
-        if (unsupported != null) return null;
-        PackVariant variant = PackVariants.get(key, spec(key));
-        return variant.ready() ? created(variant, key).program() : null;
-    }
-
-    /** {@link #await(PackProgramKey)} for the program Iris draws under {@code key}. */
-    @Nullable
-    public PackSurfaceProgram await(ShaderKey key) {
-        return await(PackProgramKey.of(key));
-    }
-
-    /** {@link #status(PackProgramKey)} for the program Iris draws under {@code key}. */
-    public PackVariant status(ShaderKey key) {
-        return status(PackProgramKey.of(key));
     }
 
     /** Where the variant for {@code key} is, and why it failed if it did. Starts the build. Render thread. */

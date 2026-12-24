@@ -56,12 +56,8 @@ final class PackPrograms {
         IrisRenderingPipeline pipeline = PackVariants.pipeline();
         if (pipeline == null) return false;
         validate(pipeline);
-        return REPLACES.computeIfAbsent(key, k -> declares(pipeline, k, false, (directives, blends) -> {
-            // of its buffers, the first drawn to is the colour's
-            int[] drawn = directives.getDrawBuffers();
-            Factors colour = drawn.length == 0 ? blends.whole() : blends.of(drawn[0]);
-            return colour != null && !colour.adds();
-        }));
+        return REPLACES.computeIfAbsent(key, k -> declares(pipeline, k, false,
+                (directives, b) -> PackBlends.covers(directives.getDrawBuffers(), b.whole(), b.perBuffer())));
     }
 
     /** See {@link PackSurface#glow}. {@link PackGlow#UNTOLD} with no pack. */
@@ -121,13 +117,7 @@ final class PackPrograms {
         serial = now;
     }
 
-    private record Blends(@Nullable Factors whole, Map<Integer, Factors> perBuffer) {
-
-        @Nullable
-        Factors of(int buffer) {
-            return PackBlends.of(buffer, whole, perBuffer);
-        }
-    }
+    private record Blends(@Nullable Factors whole, Map<Integer, Factors> perBuffer) {}
 
     /** Asks {@code question} of the program Iris draws {@code key} with; {@code none} where the pack has none for it. */
     private static boolean declares(IrisRenderingPipeline pipeline, ShaderKey key, boolean none,

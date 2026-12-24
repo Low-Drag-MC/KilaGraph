@@ -12,17 +12,14 @@ import java.util.Map;
  */
 final class PackBlends {
 
-    /** The factors of a blend's colour. */
     record Factors(int source, int destination) {
 
         static final Factors OFF = new Factors(GL11.GL_ONE, GL11.GL_ZERO);
 
-        /** What is drawn takes the place of what is there. */
         boolean replaces() {
             return source == GL11.GL_ONE && destination == GL11.GL_ZERO;
         }
 
-        /** What is drawn is added to what is there. */
         boolean adds() {
             return destination == GL11.GL_ONE;
         }
@@ -41,6 +38,17 @@ final class PackBlends {
     static Factors of(int buffer, @Nullable Factors whole, Map<Integer, Factors> perBuffer) {
         Factors own = perBuffer.get(buffer);
         return own != null ? own : whole;
+    }
+
+    /**
+     * Whether the program's colour goes over what is there rather than being added to it. Of the buffers it writes, the
+     * first is the colour's.
+     *
+     * @param drawn the buffers it writes
+     */
+    static boolean covers(int[] drawn, @Nullable Factors whole, Map<Integer, Factors> perBuffer) {
+        Factors colour = drawn.length == 0 ? whole : of(drawn[0], whole, perBuffer);
+        return colour != null && !colour.adds();
     }
 
     /**

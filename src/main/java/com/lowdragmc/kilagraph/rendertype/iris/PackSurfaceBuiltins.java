@@ -20,7 +20,6 @@ public final class PackSurfaceBuiltins {
     public enum Source {
         /** An Iris uniform, declared by the variant only when the pack's program does not already. */
         IRIS,
-        /** A constant expression. */
         CONSTANT,
         /** A uniform of the variant's own, set by {@link PackSurfaceProgram} per draw. */
         BOUND

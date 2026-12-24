@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.blueprint.BlueprintGraph;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.GraphNodeRegistry;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import net.minecraft.gametest.framework.GameTest;
@@ -70,7 +72,7 @@ public final class NodeRegistrationGameTest {
     @PrefixGameTestTemplate(false)
     public static void everyRegisteredNodeOwnsItsId(GameTestHelper helper) {
         List<String> failures = new ArrayList<>();
-        for (Map.Entry<String, Class<? extends Node>> e : registeredNodes().entrySet()) {
+        for (Map.Entry<String, Class<? extends Node>> e : registeredNodes(BlueprintGraph.NODE_REGISTRY).entrySet()) {
             var holder = BlueprintGraph.NODE_REGISTRY.get(e.getKey());
             if (holder == null || !e.getValue().equals(holder.clazz())) {
                 failures.add(e.getKey() + " is declared by " + e.getValue().getName()
@@ -93,7 +95,9 @@ public final class NodeRegistrationGameTest {
         if (en == null || zh == null) return;
 
         List<String> failures = new ArrayList<>();
-        for (Map.Entry<String, Class<? extends Node>> e : registeredNodes().entrySet()) {
+        Map<String, Class<? extends Node>> nodes = registeredNodes(BlueprintGraph.NODE_REGISTRY);
+        nodes.putAll(registeredNodes(RenderTypeGraph.NODE_REGISTRY));
+        for (Map.Entry<String, Class<? extends Node>> e : nodes.entrySet()) {
             String id = e.getKey();
             NodeAttribute attribute = e.getValue().getAnnotation(NodeAttribute.class);
             check(failures, en, "en_us", id, "display name");
@@ -141,9 +145,9 @@ public final class NodeRegistrationGameTest {
         helper.succeed();
     }
 
-    private static Map<String, Class<? extends Node>> registeredNodes() {
+    private static Map<String, Class<? extends Node>> registeredNodes(GraphNodeRegistry registry) {
         Map<String, Class<? extends Node>> byId = new LinkedHashMap<>();
-        for (Class<? extends Node> cls : BlueprintGraph.NODE_REGISTRY.getNodeClasses()) {
+        for (Class<? extends Node> cls : registry.getNodeClasses()) {
             NodeAttribute attribute = cls.getAnnotation(NodeAttribute.class);
             if (attribute != null && !attribute.name().isEmpty()) {
                 byId.put(attribute.name(), cls);

@@ -65,9 +65,7 @@ public class Kilagraph {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             // Capture the opaque scene colour/depth (for Scene Color/Depth nodes), gated by demand.
             SceneCaptureHandler.init();
-            // Starts a new frame for the world values graphs read (World Environment node).
             KGWorldValues.init();
-            // Links shader-pack program variants once the driver has compiled them (see PackVariants).
             if (LDLib2.isIrisLoaded()) PackVariantFrames.init();
         }
     }

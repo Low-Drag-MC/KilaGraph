@@ -48,7 +48,10 @@ public final class KGGameTestHelpers {
     /** Like {@link #addNode}, but a non-orphan (DEFAULT spawn) node — so it appears in
      * {@code graphModel.getNodeModels()} (orphan nodes don't), e.g. for graph-wide validation tests. */
     public static NodeModel addRegisteredNode(Graph graph, Class<? extends Node> nodeClass) {
-        CustomGraphModelImpl model = graph.graphModel;
+        return addRegisteredNode(graph.graphModel, nodeClass);
+    }
+
+    public static NodeModel addRegisteredNode(CustomGraphModelImpl model, Class<? extends Node> nodeClass) {
         var data = new GraphNodeCreationData(model, new Vector2f(), SpawnFlags.DEFAULT, null);
         AbstractNodeModel created = CustomGraphModelImpl.createNodeFromData(data, nodeClass);
         return (NodeModel) created;

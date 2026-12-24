@@ -65,6 +65,10 @@ public final class PackRenderType {
                 // one draw per render type: no pass of its own for the glow
                 pack = PackSurface.of(surface, surface.emitsColor() ? PackSurfaceOutput.SURFACE_AND_EMISSION
                         : PackSurfaceOutput.SURFACE, kind == PackSurfaceKeys.Kind.UNLIT);
+                String unsupported = pack.unsupportedReason();
+                if (unsupported != null) {
+                    LOGGER.warn("[KilaGraph] a render type is not drawn while a shader pack is on: {}", unsupported);
+                }
             }
             drawing = pack.program(key);
         } catch (LinkageError e) {
@@ -85,9 +89,11 @@ public final class PackRenderType {
      * the material's own program draws.
      */
     public boolean bind(SurfaceValues values) {
-        if (drawing == null || RenderSystem.getShader() != drawing.shader()) return false;
+        PackSurfaceProgram program = drawing;
+        drawing = null;
+        if (program == null || RenderSystem.getShader() != program.shader()) return false;
         try {
-            drawing.bind(values);
+            program.bind(values);
         } catch (LinkageError e) {
             broken(e);
         }
