@@ -6,10 +6,11 @@ import org.jetbrains.annotations.Nullable;
  * Accumulates the fragment stage's semantic outputs as the fragment blocks compile. The compiler
  * assembles the final {@code fragColor} / discard logic from these.
  *
- * <p>The surface fields after {@link #alphaDiscardCutoff} are read only by a {@linkplain
+ * <p>The surface fields, {@link #normal} to {@link #emissiveness}, are read only by a {@linkplain
  * com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel#LIT lit} graph: by the lighting
  * added after it without a shader pack, and by a pack's programs, which take them in the LabPBR encoding.
- * Null = the block is absent, and the surface takes the default written beside each.</p>
+ * Null = the block is absent, and the surface takes the default written beside each. The refraction fields are set
+ * only by {@link ShaderGraphCompiler#compileRefraction()}, which reads the normal in an unlit graph too.</p>
  */
 public final class FragmentOutputs {
     /** Base color rgb (vec3). Null means "untouched" (defaults to white). */
@@ -43,7 +44,20 @@ public final class FragmentOutputs {
      */
     @Nullable public ShaderExpr emissiveness;
 
+    /**
+     * What the Refraction block bends by, in the terms of {@link #refractionMode}: an offset (vec2) in heights of the
+     * screen at the default field of view, an index of refraction or a strength (float; 1 bends nothing).
+     */
+    @Nullable public ShaderExpr refraction;
+    /** The terms of {@link #refraction}: {@code offset_2d}, {@code index_of_refraction} or {@code pixel_normal_offset}. */
+    public String refractionMode = REFRACTION_OFFSET_2D;
+    /** How many blocks behind the surface a thing has to be to show in the bent picture (float). */
+    @Nullable public ShaderExpr refractionDepthBias;
+
     public static final String NORMAL_TANGENT = "tangent";
     public static final String NORMAL_OBJECT = "object";
     public static final String NORMAL_WORLD = "world";
+    public static final String REFRACTION_OFFSET_2D = "offset_2d";
+    public static final String REFRACTION_IOR = "index_of_refraction";
+    public static final String REFRACTION_PIXEL_NORMAL = "pixel_normal_offset";
 }

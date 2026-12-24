@@ -14,6 +14,8 @@ import com.lowdragmc.kilagraph.rendertype.nodes.fog.ApplyFogNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fog.FogUboNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentBaseColorBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentNormalBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentRefractionBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentStageNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.VertexColorNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.basic.MultiplyNode;
@@ -413,10 +415,14 @@ public class RenderTypeGraph extends Graph {
         //    when an editor logger is present (a per-edit compile is cheap; skip it on the headless setSettings
         //    path). Reported as WARNINGs — the shader still compiles (the default degraded to a constant).
         if (logger == null) return;
-        // 1d) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them.
+        // 1d) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them. But for
+        //     the normal, where the Refraction block bends by it.
         if (!settings.isLit() && fragmentStageModel instanceof ContextNodeModel fragmentStage) {
+            var refraction = FragmentRefractionBlock.of(fragmentStage);
+            boolean bendsByNormal = refraction != null && refraction.readsNormal();
             for (BlockNodeModel block : fragmentStage.getBlocks()) {
-                if (block instanceof ICustomNodeModel custom && custom.getNode() instanceof ILitSurfaceBlock) {
+                if (block instanceof ICustomNodeModel custom && custom.getNode() instanceof ILitSurfaceBlock surface
+                        && !(bendsByNormal && surface instanceof FragmentNormalBlock)) {
                     logger.warning(Component.translatable("rendertypegraph.warn.surface_block_unlit"), block);
                 }
             }
@@ -425,24 +431,35 @@ public class RenderTypeGraph extends Graph {
         // Collected from both environments: the render-environment switch compiles one side in each.
         var selfLighting = new LinkedHashSet<UUID>();
         var misplaced = new HashSet<UUID>();
+        boolean tangentDegraded = false;
         try {
             var compiler = createCompiler();
             var compiled = compiler.compile();
             selfLighting.addAll(compiler.selfLightingNodes());
-            for (String attrib : compiled.missingAttributes()) {
-                if (flaggedAttribs.add(attrib)) {
-                    logger.warning(Component.translatable("rendertypegraph.warn.vertex_element_defaulted", attrib));
-                }
-            }
+            reportDefaultedAttributes(logger, compiled.missingAttributes(), flaggedAttribs);
             // A tangent basis that fell back to the normal-only approximation still compiles, but its
             // rotation around the normal is arbitrary — normal maps read through it are simply wrong, and
             // nothing in the output looks broken enough to notice. Say so.
-            if (compiled.tangentBasisDegraded()) {
+            tangentDegraded = compiled.tangentBasisDegraded();
+            if (tangentDegraded) {
                 logger.warning(Component.translatable("rendertypegraph.warn.tangent_basis_degraded"));
             }
             reportStageErrors(logger, compiled.stageErrors(), misplaced);
         } catch (RuntimeException ignored) {
             // A malformed graph throws during compile; the preview/material path reports that separately.
+        }
+        // 2b) The same of the refraction program, for what only the offset reads.
+        try {
+            var refraction = createCompiler().compileRefraction();
+            if (refraction != null) {
+                reportDefaultedAttributes(logger, refraction.missingAttributes(), flaggedAttribs);
+                if (refraction.tangentBasisDegraded() && !tangentDegraded) {
+                    logger.warning(Component.translatable("rendertypegraph.warn.tangent_basis_degraded"));
+                }
+                reportStageErrors(logger, refraction.stageErrors(), misplaced);
+            }
+        } catch (RuntimeException ignored) {
+            // as above
         }
         // 3) The shader-pack build of the same graph, in its own try so a failure there keeps the above.
         if (drawnWithShaderPackPrograms()) {
@@ -491,15 +508,24 @@ public class RenderTypeGraph extends Graph {
     }
 
     /**
-     * A node pulled into a stage its affinity forbids (a vertex attribute read in the fragment stage, say), once
-     * however many of the graph's builds reach it.
+     * A node pulled into a stage its affinity forbids (a vertex attribute read in the fragment stage, say) or into a
+     * program that cannot have what it reads, once however many of the graph's builds reach it.
      */
     private void reportStageErrors(GraphLogger logger, List<StageError> errors, Set<UUID> reported) {
         for (var err : errors) {
             if (reported.add(err.nodeUid())) {
-                logger.error(Component.translatable("rendertypegraph.error.stage_affinity",
-                                err.nodeName(), err.affinity().name(), err.usedIn().name()),
+                logger.error(err.reason() != null ? err.reason()
+                                : Component.translatable("rendertypegraph.error.stage_affinity",
+                                        err.nodeName(), err.affinity().name(), err.usedIn().name()),
                         graphModel.getModel(err.nodeUid()));
+            }
+        }
+    }
+
+    private static void reportDefaultedAttributes(GraphLogger logger, List<String> attribs, Set<String> reported) {
+        for (String attrib : attribs) {
+            if (reported.add(attrib)) {
+                logger.warning(Component.translatable("rendertypegraph.warn.vertex_element_defaulted", attrib));
             }
         }
     }

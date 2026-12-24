@@ -5,6 +5,10 @@ import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexElement;
 import com.lowdragmc.kilagraph.rendertype.format.KGVertexElements;
 import com.lowdragmc.kilagraph.rendertype.format.VertexFormatPresets;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaDiscardBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentNormalBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentRefractionBlock;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IConstantNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
@@ -36,9 +40,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -127,6 +133,7 @@ public class ShaderGraphCompiler {
             // what a stage computes or passes on
             "kg_baseColor", "kg_alpha", "kg_modelPos", "kg_objectNormal", "kg_objectTangent", "kg_vertexNormal",
             "kg_vertexPos", "kg_worldNormal", "kg_worldViewDir", "kg_vertexId", "kg_instanceId", "kg_lightmapColor",
+            "kg_refraction",
             // a surface compile's, and the injector's
             "kg_Surface", "kg_s", "kg_surface", "kg_surfaceHost", "kg_vertex", "kg_vertexHost", "kg_outPosition",
             "kg_outNormal", "kg_hostPosition", "kg_hostNormal", "kg_readAlbedo", "kg_readNormals", "kg_readSpecular",
@@ -268,35 +275,57 @@ public class ShaderGraphCompiler {
         // 1) Fragment stage: pull from each fragment semantic block. This lazily builds the
         //    varyings it depends on in the vertex scope.
         current = fragment;
-        FragmentOutputs out = compileFragmentOutputs(fragmentStage);
+        FragmentOutputs out = compileFragmentOutputs(fragmentStage, ShaderGraphCompiler::isSurfaceBlock);
         ShaderExpr litColor = isLit() ? vanillaLighting(out) : null;
         String emission = out.emission == null ? "" : addEmission(out.emission);
         String epilogue = fragmentEpilogue();
 
         // 2) Vertex position (gl_Position).
-        current = vertex;
-        ShaderExpr position = null;
-        for (BlockNodeModel block : vertexStage.getBlocks()) {
-            Node node = nodeOf(block);
-            if (node instanceof IVertexPositionBlock pb) {
-                var ctx = new ShaderCompileContext(this, block);
-                position = convert(pb.compilePosition(ctx), GlslType.VEC4);
-                break;
-            }
-        }
-        if (position == null) {
-            position = defaultClipPosition();
-        }
-        line("gl_Position = " + position.code() + ";");
+        placeVertex(vertexStage);
 
-        String vsh = assembleVertex();
-        String fsh = assembleFragment(out, litColor, emission, epilogue);
-        return new CompiledShaderGraph(vsh, fsh, layout, allBuiltinUniforms(),
-                new ArrayList<>(stageErrors.values()), graph.getSettings(),
-                new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
-                new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
-                usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, new ArrayList<>(missingAttributes),
-                tangentBasisDegraded);
+        return program(assembleVertex(), assembleFragment(out, litColor, emission, epilogue));
+    }
+
+    /**
+     * The Refraction block as a program of its own, null for a graph without one. Drawn over the same mesh it writes
+     * {@code vec4(push, depthBias, eyeDepth + depthBias)}: the {@linkplain #refractionPush push} in screen heights, the
+     * bias in blocks, and the surface's distance from the camera. A host adds up the pushes that overlap, keeps the
+     * nearest depth and reads the finished picture that far away.
+     *
+     * <p>The vertex is placed by the very statements {@link #compile()} places it with, so that both programs give a
+     * pixel the same depth; the varyings are those the offset reads. The other blocks compile only where the offset
+     * needs them: Normal in a mode that bends by it, Alpha and Alpha Discard in a graph that cuts holes. Alpha alone
+     * changes nothing, a clear surface still bends.</p>
+     *
+     * <p>Scene Depth may be read. Scene Color is a {@linkplain CompiledShaderGraph#stageErrors() stage error} on the
+     * block: the program is drawn before the finished picture exists.</p>
+     */
+    @Nullable
+    public CompiledShaderGraph compileRefraction() {
+        ContextNodeModel vertexStage = asContext(graph.getVertexStageModel(), "vertex");
+        ContextNodeModel fragmentStage = asContext(graph.getFragmentStageModel(), "fragment");
+        FragmentRefractionBlock refraction = FragmentRefractionBlock.of(fragmentStage);
+        if (refraction == null) return null;
+        boolean cutsHoles = fragmentStage.getBlocks().stream()
+                .anyMatch(b -> nodeOf(b) instanceof FragmentAlphaDiscardBlock);
+        compileVertexOutputs(vertexStage);
+
+        current = fragment;
+        FragmentOutputs out = compileFragmentOutputs(fragmentStage, node -> node == refraction
+                || node instanceof FragmentNormalBlock && refraction.readsNormal()
+                || (node instanceof FragmentAlphaBlock || node instanceof FragmentAlphaDiscardBlock) && cutsHoles);
+        ShaderExpr push = refractionPush(out);
+        ShaderExpr eyeDepth = fragmentEyeDepth();
+        String epilogue = refractionEpilogue();
+        if (usesSceneColor) {
+            UUID uid = refraction.getNodeModel().getUid();
+            stageErrors.put(uid, new StageError(uid, refraction.getDisplayName().getString(), ShaderStage.FRAGMENT,
+                    StageAffinity.ANY, Component.translatable("rendertypegraph.error.refraction_scene_color")));
+        }
+
+        placeVertex(vertexStage);
+
+        return program(assembleVertex(), assembleRefraction(out, push, eyeDepth, epilogue));
     }
 
     /**
@@ -321,7 +350,7 @@ public class ShaderGraphCompiler {
         compileVertexOutputs(vertexStage);
 
         current = fragment;
-        FragmentOutputs out = compileFragmentOutputs(fragmentStage);
+        FragmentOutputs out = compileFragmentOutputs(fragmentStage, ShaderGraphCompiler::isSurfaceBlock);
         String surface = surfaceFill(out, fragmentEpilogue());
 
         current = vertex;
@@ -343,7 +372,7 @@ public class ShaderGraphCompiler {
     }
 
     /**
-     * Step 0 of both compiles: the vertex model outputs (the Unity-like Position / Normal blocks), into the vertex
+     * Step 0 of every compile: the vertex model outputs (the Unity-like Position / Normal blocks), into the vertex
      * scope.
      */
     private void compileVertexOutputs(ContextNodeModel vertexStage) {
@@ -379,17 +408,79 @@ public class ShaderGraphCompiler {
         }
     }
 
-    /** Step 1 of both compiles: each fragment block's outputs, into the fragment scope (the current one). */
-    private FragmentOutputs compileFragmentOutputs(ContextNodeModel fragmentStage) {
+    /** Step 1 of every compile: the outputs of the fragment blocks {@code wanted}, into the current (fragment) scope. */
+    private FragmentOutputs compileFragmentOutputs(ContextNodeModel fragmentStage, Predicate<Node> wanted) {
         FragmentOutputs out = new FragmentOutputs();
         for (BlockNodeModel block : fragmentStage.getBlocks()) {
             Node node = nodeOf(block);
-            if (node instanceof IFragmentOutputBlock fb) {
+            if (node instanceof IFragmentOutputBlock fb && wanted.test(node)) {
                 var ctx = new ShaderCompileContext(this, block);
                 fb.emitFragment(ctx, out);
             }
         }
         return out;
+    }
+
+    /**
+     * Whether the surface's own programs compile a block. Not the Refraction block: an offset reading the scene's
+     * depth would otherwise make the surface a scene reader, which no pack's program can draw.
+     */
+    private static boolean isSurfaceBlock(Node node) {
+        return !(node instanceof FragmentRefractionBlock);
+    }
+
+    /** Step 2 of a program: {@code gl_Position}, into the vertex scope. */
+    private void placeVertex(ContextNodeModel vertexStage) {
+        current = vertex;
+        ShaderExpr position = null;
+        for (BlockNodeModel block : vertexStage.getBlocks()) {
+            Node node = nodeOf(block);
+            if (node instanceof IVertexPositionBlock pb) {
+                var ctx = new ShaderCompileContext(this, block);
+                position = convert(pb.compilePosition(ctx), GlslType.VEC4);
+                break;
+            }
+        }
+        if (position == null) {
+            position = defaultClipPosition();
+        }
+        line("gl_Position = " + position.code() + ";");
+    }
+
+    private CompiledShaderGraph program(String vsh, String fsh) {
+        return new CompiledShaderGraph(vsh, fsh, layout, allBuiltinUniforms(),
+                new ArrayList<>(stageErrors.values()), graph.getSettings(),
+                new LinkedHashMap<>(uniformDefaults), new LinkedHashMap<>(samplerDefaults),
+                new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
+                usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, new ArrayList<>(missingAttributes),
+                tangentBasisDegraded);
+    }
+
+    /**
+     * How far from its own place a pixel of the surface reads the finished picture, in screen heights (vec2; +x right,
+     * +y up).
+     *
+     * <p>{@code ProjMat[1][1]} is the cotangent of half the vertical field of view, so zooming in enlarges the push
+     * with the picture. {@code 0.70020754} is the tangent of 35 degrees: a 2D offset of 1 is one screen height at the
+     * default field of view of 70. {@code 0.25} is a choice of looks, how strongly a normal bends.</p>
+     */
+    private ShaderExpr refractionPush(FragmentOutputs out) {
+        String zoom = useBuiltinUniform("ProjMat", GlslType.MAT4) + "[1][1]";
+        if (out.refractionMode.equals(FragmentOutputs.REFRACTION_OFFSET_2D)) {
+            String offset = convert(out.refraction, GlslType.VEC2).code();
+            return hoist(GlslType.VEC2, "(" + offset + " * (" + zoom + " * 0.70020754))");
+        }
+        String strength = "(" + convert(out.refraction, GlslType.FLOAT).code() + " - 1.0)";
+        String bend = worldToView(worldSurfaceNormal(out)).code() + ".xy";
+        if (out.refractionMode.equals(FragmentOutputs.REFRACTION_PIXEL_NORMAL)) {
+            bend = "(" + worldToView(worldSpaceNormal()).code() + ".xy - " + bend + ")";
+        }
+        return hoist(GlslType.VEC2, "(" + bend + " * (0.25 * " + zoom + " * " + strength + "))");
+    }
+
+    private ShaderExpr worldToView(ShaderExpr direction) {
+        return hoist(GlslType.VEC3, "(transpose(mat3(" + transformField("IViewMat", GlslType.MAT4).code() + ")) * "
+                + direction.code() + ")");
     }
 
     /**
@@ -584,6 +675,16 @@ public class ShaderGraphCompiler {
      * declared with {@link #useBuiltinUniform}. Default: none.
      */
     protected String fragmentEpilogue() {
+        return "";
+    }
+
+    /**
+     * Statements a host adds at the end of {@link #compileRefraction()}'s fragment stage, before {@code
+     * kg_refraction}, the program's output, is written. Apart from {@link #fragmentEpilogue()}, which does not run
+     * there: a cutoff that suits the surface's colour would keep nearly clear glass from refracting. {@code kg_alpha}
+     * exists only in a graph with an Alpha Discard block. Called as {@link #fragmentEpilogue()} is. Default: none.
+     */
+    protected String refractionEpilogue() {
         return "";
     }
 
@@ -2229,6 +2330,50 @@ public class ShaderGraphCompiler {
      */
     private String assembleFragment(FragmentOutputs out, @Nullable ShaderExpr litColor, String emission,
                                     String epilogue) {
+        StringBuilder sb = openFragment();
+        String baseColor = litColor != null ? litColor.code()
+                : out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
+        sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
+        appendAlpha(sb, out);
+        sb.append(emission);
+        appendAlphaDiscard(sb, out);
+        sb.append(epilogue);
+        sb.append("    fragColor = vec4(kg_baseColor, kg_alpha);\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    /**
+     * @param push     the offset in screen heights (vec2)
+     * @param epilogue {@link #refractionEpilogue()}
+     */
+    private String assembleRefraction(FragmentOutputs out, ShaderExpr push, ShaderExpr eyeDepth, String epilogue) {
+        StringBuilder sb = openFragment();
+        if (out.alphaDiscardCutoff != null) {
+            appendAlpha(sb, out);
+            appendAlphaDiscard(sb, out);
+        }
+        String depthBias = orDefault(out.refractionDepthBias, "0.0");
+        sb.append("    vec4 kg_refraction = vec4(").append(push.code()).append(", ").append(depthBias).append(", ")
+                .append(eyeDepth.code()).append(" + ").append(depthBias).append(");\n");
+        sb.append(epilogue);
+        sb.append("    fragColor = kg_refraction;\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    private static void appendAlpha(StringBuilder sb, FragmentOutputs out) {
+        sb.append("    float kg_alpha = ").append(orDefault(out.alpha, "1.0")).append(";\n");
+    }
+
+    private static void appendAlphaDiscard(StringBuilder sb, FragmentOutputs out) {
+        if (out.alphaDiscardCutoff != null) {
+            sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
+        }
+    }
+
+    /** A fragment program up to the end of the statements its nodes emitted, {@code main()} still open. */
+    private StringBuilder openFragment() {
         StringBuilder sb = new StringBuilder();
         sb.append(GLSL_VERSION).append("\n\n");
         emitIncludes(sb, fragment);
@@ -2246,19 +2391,7 @@ public class ShaderGraphCompiler {
         sb.append("\nout vec4 fragColor;\n");
         appendFunctions(sb, fragment);
         sb.append("\nvoid main() {\n").append(fragment.body);
-        String baseColor = litColor != null ? litColor.code()
-                : out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
-        String alpha = out.alpha != null ? out.alpha.code() : "1.0";
-        sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
-        sb.append("    float kg_alpha = ").append(alpha).append(";\n");
-        sb.append(emission);
-        if (out.alphaDiscardCutoff != null) {
-            sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
-        }
-        sb.append(epilogue);
-        sb.append("    fragColor = vec4(kg_baseColor, kg_alpha);\n");
-        sb.append("}\n");
-        return sb.toString();
+        return sb;
     }
 
     /**
