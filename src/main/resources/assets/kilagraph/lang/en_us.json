@@ -4998,6 +4998,8 @@
   "rendertypegraph.warn.shader_pack_scene": "Not drawn while a shader pack is on: the graph reads the scene's color or depth, which the pack is still drawing then",
   "rendertypegraph.warn.shader_pack_vertex_format": "Not drawn while a shader pack is on: the pack's programs take only the Entity vertex format, drawn as quads or triangles. Set the vertex format to Entity to draw it there",
   "rendertypegraph.warn.shader_pack_primitive": "Not drawn while a shader pack is on: the pack's programs draw only quads and triangles. Set the primitive to quads or triangles to draw it there",
+  "rendertypegraph.warn.refraction_opaque": "Nothing bends while the surface is opaque, as it hides what is behind it. Set a blend mode that lets it show through, or remove the block",
+  "rendertypegraph.warn.refraction_not_drawn": "Has no effect here: this kind of graph is drawn without refraction",
   "rendertypegraph.error.stage_affinity": "%s: %s node used in the %s stage",
   "rendertypegraph.error.refraction_scene_color": "Scene Color cannot be read here: the bend is worked out before the picture is finished. Look at what feeds this block, and the Normal and Alpha blocks it uses. Scene Depth can be read",
   "rendertypegraph.error.duplicate_vertex_block": "Only one %s block is allowed in the vertex stage",

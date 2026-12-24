@@ -4996,6 +4996,8 @@
   "rendertypegraph.warn.shader_pack_scene": "开了光影包时画不出来：图要读场景的颜色或深度，而那时光影包还在画场景",
   "rendertypegraph.warn.shader_pack_vertex_format": "开了光影包时画不出来：光影包的程序只认 Entity 顶点格式，并且要按四边形或三角形画。把顶点格式预设设成 Entity 就能画",
   "rendertypegraph.warn.shader_pack_primitive": "开了光影包时画不出来：光影包的程序只画四边形和三角形。把图元设成四边形或三角形就能画",
+  "rendertypegraph.warn.refraction_opaque": "表面不透明时不会弯折：它挡住了背后的画面。请选一种能透出背后的混合模式，或删掉这个块",
+  "rendertypegraph.warn.refraction_not_drawn": "在这里不起作用：这类图绘制时不带折射",
   "rendertypegraph.error.stage_affinity": "%s：%s 节点被用于 %s 阶段",
   "rendertypegraph.error.refraction_scene_color": "这里不能读取场景颜色：算折射的时候画面还没画完。请检查接到这个块的节点，以及它用到的法线块和 Alpha 块。场景深度可以读取",
   "rendertypegraph.error.duplicate_vertex_block": "顶点阶段只能有一个 %s 块",

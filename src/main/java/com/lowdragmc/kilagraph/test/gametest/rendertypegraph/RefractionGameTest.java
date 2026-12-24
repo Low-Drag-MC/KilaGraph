@@ -3,6 +3,7 @@ package com.lowdragmc.kilagraph.test.gametest.rendertypegraph;
 import com.lowdragmc.kilagraph.Kilagraph;
 import com.lowdragmc.kilagraph.editor.RenderTypeGraphResource;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.ShadingModel;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
@@ -97,6 +98,21 @@ public final class RefractionGameTest {
     private static RenderTypeGraph bare() {
         RenderTypeGraph graph = new RenderTypeGraph();
         graph.graphModel.deleteElements(List.copyOf(((ContextNodeModel) graph.getFragmentStageModel()).getBlocks()));
+        return graph;
+    }
+
+    /** A graph of a host that refracts. */
+    private static RenderTypeGraph hosted(BlendMode blend) {
+        RenderTypeGraph graph = new RenderTypeGraph() {
+            @Override
+            protected boolean drawsRefraction() {
+                return true;
+            }
+        };
+        var s = graph.getSettings();
+        graph.setSettings(new RenderTypeGraph.Settings(s.vertexFormatElements(), s.vertexFormatMode(), blend,
+                s.depthTest(), s.depthWrite(), s.cull(), s.outputTarget(), s.affectsOutline(), s.sortOnUpload(),
+                s.shadingModel()));
         return graph;
     }
 
@@ -597,12 +613,35 @@ public final class RefractionGameTest {
         assertEq(helper, "a node of the vertex stage", 1,
                 (int) count(checked(graph), "rendertypegraph.error.stage_affinity", attribute));
 
-        RenderTypeGraph reader = new RenderTypeGraph();
+        RenderTypeGraph reader = hosted(BlendMode.TRANSLUCENT);
         NodeModel block = refractionBlock(reader, OFFSET);
         wire(reader, valuePin(block, OFFSET), sceneDepth(reader));
         assertTrue(helper, "the scene's depth is no reason for a warning", checked(reader).getEntries().stream()
                 .noneMatch(e -> e.context() == block || e.message().getContents() instanceof TranslatableContents t
                         && t.getKey().equals("rendertypegraph.warn.shader_pack_scene")));
+        helper.succeed();
+    }
+
+    /** The block that bends nothing says why: whoever draws the graph does not refract, or the surface is opaque. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void aBlockThatBendsNothingSaysSo(GameTestHelper helper) {
+        String notDrawn = "rendertypegraph.warn.refraction_not_drawn";
+        String opaque = "rendertypegraph.warn.refraction_opaque";
+        for (String key : List.of(notDrawn, opaque)) {
+            explained(helper, key);
+        }
+        RenderTypeGraph alone = new RenderTypeGraph();
+        NodeModel unused = refractionBlock(alone, OFFSET);
+        assertEq(helper, "drawn by nothing that refracts", 1, (int) count(checked(alone), notDrawn, unused));
+        assertEq(helper, "with one reason given", 0, (int) count(checked(alone), opaque, unused));
+        for (BlendMode blend : List.of(BlendMode.OPAQUE, BlendMode.TRANSLUCENT, BlendMode.ADDITIVE)) {
+            RenderTypeGraph graph = hosted(blend);
+            NodeModel block = refractionBlock(graph, OFFSET);
+            GraphLogger log = checked(graph);
+            assertEq(helper, blend + ": it is drawn", 0, (int) count(log, notDrawn, block));
+            assertEq(helper, blend + ": opaque", blend == BlendMode.OPAQUE ? 1 : 0, (int) count(log, opaque, block));
+        }
         helper.succeed();
     }
 

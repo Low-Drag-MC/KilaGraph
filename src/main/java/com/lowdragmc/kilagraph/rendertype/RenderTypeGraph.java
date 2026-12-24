@@ -415,10 +415,15 @@ public class RenderTypeGraph extends Graph {
         //    when an editor logger is present (a per-edit compile is cheap; skip it on the headless setSettings
         //    path). Reported as WARNINGs — the shader still compiles (the default degraded to a constant).
         if (logger == null) return;
+        var refraction = fragmentStageModel instanceof ContextNodeModel stage ? FragmentRefractionBlock.of(stage) : null;
+        if (refraction != null && !drawsRefraction()) {
+            logger.warning(Component.translatable("rendertypegraph.warn.refraction_not_drawn"), refraction.getNodeModel());
+        } else if (refraction != null && settings.blend() == Settings.BlendMode.OPAQUE) {
+            logger.warning(Component.translatable("rendertypegraph.warn.refraction_opaque"), refraction.getNodeModel());
+        }
         // 1d) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them. But for
         //     the normal, where the Refraction block bends by it.
         if (!settings.isLit() && fragmentStageModel instanceof ContextNodeModel fragmentStage) {
-            var refraction = FragmentRefractionBlock.of(fragmentStage);
             boolean bendsByNormal = refraction != null && refraction.readsNormal();
             for (BlockNodeModel block : fragmentStage.getBlocks()) {
                 if (block instanceof ICustomNodeModel custom && custom.getNode() instanceof ILitSurfaceBlock surface
@@ -450,13 +455,13 @@ public class RenderTypeGraph extends Graph {
         }
         // 2b) The same of the refraction program, for what only the offset reads.
         try {
-            var refraction = createCompiler().compileRefraction();
-            if (refraction != null) {
-                reportDefaultedAttributes(logger, refraction.missingAttributes(), flaggedAttribs);
-                if (refraction.tangentBasisDegraded() && !tangentDegraded) {
+            var bend = createCompiler().compileRefraction();
+            if (bend != null) {
+                reportDefaultedAttributes(logger, bend.missingAttributes(), flaggedAttribs);
+                if (bend.tangentBasisDegraded() && !tangentDegraded) {
                     logger.warning(Component.translatable("rendertypegraph.warn.tangent_basis_degraded"));
                 }
-                reportStageErrors(logger, refraction.stageErrors(), misplaced);
+                reportStageErrors(logger, bend.stageErrors(), misplaced);
             }
         } catch (RuntimeException ignored) {
             // as above
@@ -504,6 +509,15 @@ public class RenderTypeGraph extends Graph {
      * some other way while a pack is on. KilaGraph's render types leave it out then, and the graph's checks say so.
      */
     protected boolean drawsSceneReadersUnderShaderPacks() {
+        return false;
+    }
+
+    /**
+     * Whether the host of this graph draws what its Refraction block compiles to ({@link
+     * ShaderGraphCompiler#compileRefraction()}) and bends the picture by it. KilaGraph's render types do not, and the
+     * graph's checks say so.
+     */
+    protected boolean drawsRefraction() {
         return false;
     }
 
