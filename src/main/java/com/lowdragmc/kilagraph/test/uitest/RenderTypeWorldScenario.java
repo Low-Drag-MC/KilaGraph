@@ -2,6 +2,7 @@ package com.lowdragmc.kilagraph.test.uitest;
 
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph.Settings.BlendMode;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
+import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GeometrySpaces;
 import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.channel.CombineNode;
@@ -12,6 +13,8 @@ import com.lowdragmc.kilagraph.rendertype.nodes.math.interpolation.LerpNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.range.OneMinusNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.round.StepNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.scene.SceneColorNode;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGPipelines;
+import com.lowdragmc.kilagraph.rendertype.runtime.KGPipelines.State;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeFactory;
 import com.lowdragmc.kilagraph.rendertype.runtime.RenderTypeGraphMaterial;
 import com.lowdragmc.kilagraph.test.uitest.ShaderTestKit.ImprovedTransparency;
@@ -102,6 +105,7 @@ public class RenderTypeWorldScenario implements UIScenario {
     private static boolean listening;
     @Nullable private static ImprovedTransparency transparency;
     @Nullable private static java.util.concurrent.CompletableFuture<Void> reload;
+    private static final String BUILD = "preview build";
 
     @Override
     public void configure(ScenarioOptions options) {
@@ -134,6 +138,7 @@ public class RenderTypeWorldScenario implements UIScenario {
                     transparency.set(true);
                 })
                 .waitUntil("the renderer uses it", ctx -> Minecraft.getInstance().gameRenderer.useImprovedTransparency())
+                .waitUntil("the wall is on screen again", RenderTypeWorldScenario::wallVisible)
                 .frames(10)
                 .step("improved: the wall behind each quad", RenderTypeWorldScenario::recordWall)
                 .step("show the quads", ctx -> scene(ctx).visible = true)
@@ -141,10 +146,25 @@ public class RenderTypeWorldScenario implements UIScenario {
                 .step("improved: each quad over the wall", ctx -> check(ctx, "improved"))
                 .step("screenshot", ctx -> ctx.screenshot("improved"))
                 // A reload replaces the pipeline cache, closing the compiled generated pipelines with it.
-                .step("reload resources", ctx -> reload = Minecraft.getInstance().reloadResourcePacks())
+                .step("reload resources, with a preview's build under way", ctx -> {
+                    CompiledShaderGraph preview = blended(BlendMode.TRANSLUCENT, 0.3f).graph().createCompiler()
+                            .editorPreview().compile();
+                    ctx.put(BUILD, preview);
+                    ctx.require("it is compiling", RenderTypeFactory.buildInBackground(preview) == State.COMPILING);
+                    reload = Minecraft.getInstance().reloadResourcePacks();
+                })
                 .waitUntil("the reload is done", ctx -> reload != null && reload.isDone())
+                .waitUntil("the wall is on screen again", RenderTypeWorldScenario::wallVisible)
                 .frames(10)
                 .step("after the reload: each quad over the wall", ctx -> check(ctx, "after a reload"))
+                .waitUntil("the build finishes with the new sources",
+                        ctx -> RenderTypeFactory.buildInBackground(ctx.get(BUILD)) == State.COMPILED)
+                .step("dropping it frees its pipelines", ctx -> {
+                    var pipelines = RenderTypeFactory.getOrBuildPipelines(ctx.get(BUILD)).all();
+                    ctx.check("main and OIT pipelines were compiled", pipelines.stream().allMatch(KGPipelines::isCompiled));
+                    RenderTypeFactory.abandonBuild(ctx.get(BUILD));
+                    ctx.check("none is left", pipelines.stream().noneMatch(KGPipelines::isCompiled));
+                })
                 .teardown("restore transparency, free the materials", ctx -> {
                     Scene scene = shown;
                     shown = null;
@@ -191,7 +211,7 @@ public class RenderTypeWorldScenario implements UIScenario {
         Scene scene = shown;
         if (scene == null) return false;
         try (NativeImage frame = FrameCapture.grab(Minecraft.getInstance().gameRenderer.mainRenderTarget())) {
-            float[] px = scene.sample(frame, COLUMNS[2], ROW);
+            float[] px = scene.sample(frame, (COLUMNS[2] + COLUMNS[3]) / 2, ROW); // between the quads
             float max = Math.max(px[0], Math.max(px[1], px[2])), min = Math.min(px[0], Math.min(px[1], px[2]));
             return max - min < 0.08f && max > 0.3f;
         }

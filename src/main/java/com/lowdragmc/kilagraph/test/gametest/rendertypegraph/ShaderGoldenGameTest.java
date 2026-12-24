@@ -44,7 +44,6 @@ import java.util.regex.Pattern;
 import com.lowdragmc.kilagraph.test.gametest.GoldenFixtures;
 import com.lowdragmc.kilagraph.test.gametest.KGGameTests;
 import net.minecraft.core.Holder;
-import net.minecraft.gametest.framework.TestData;
 import net.minecraft.gametest.framework.TestEnvironmentDefinition;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
