@@ -281,21 +281,23 @@ public final class PackSurfaceInjector {
         return fragment(patched, PackSurfaceOutput.SURFACE);
     }
 
-    /** {@link #fragment(String, PackSurfaceOutput, String)} for a program that flashes a hurt entity itself. */
+    /** {@link #fragment(String, PackSurfaceOutput, String, boolean)} for a program that needs nothing of the two last. */
     public Result fragment(String patched, PackSurfaceOutput output) {
-        return fragment(patched, output, null);
+        return fragment(patched, output, null, false);
     }
 
     /**
      * The fragment stage of a variant.
      *
-     * @param patched the pack program's fragment stage as Iris patched it
-     * @param output  what the pack is given as the surface
-     * @param flash   the {@code vec4} of the program's to flash the surface's colour with, by its alpha
-     *                ({@link PackTerrainAsEntity#unreadFlash}), or null for none
+     * @param patched  the pack program's fragment stage as Iris patched it
+     * @param output   what the pack is given as the surface
+     * @param flash    the {@code vec4} of the program's to flash the surface's colour with, by its alpha
+     *                 ({@link PackTerrainAsEntity#unreadFlash}), or null for none
+     * @param overlaid whether the program draws a glow into a layer that hides the surface under it as far as its alpha
+     *                 says ({@link PackPrograms#overlaysGlow})
      * @throws IllegalArgumentException if the stage has no single {@code main()}
      */
-    public Result fragment(String patched, PackSurfaceOutput output, @Nullable String flash) {
+    public Result fragment(String patched, PackSurfaceOutput output, @Nullable String flash, boolean overlaid) {
         boolean emission = output == PackSurfaceOutput.EMISSION;
         var forwarded = PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet());
         var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
@@ -328,6 +330,8 @@ public final class PackSurfaceInjector {
         if (emission) {
             // black adds nothing to the colour, but a pack writes its other buffers for every pixel drawn
             definitions.append("    if (kgv_strength < 1.0 / 512.0) ").append(CUT).append(" = true;\n");
+            // a glow hides nothing, but a pack drops what is under vanilla's cutout alpha of 0.1
+            if (overlaid) definitions.append("    kg_s.alpha = min(kg_s.alpha, 0.11);\n");
         } else if (output == PackSurfaceOutput.SURFACE_AND_EMISSION) {
             // LabPBR's strength is a linear one, a colour is not; near black the glow has no hue left to give
             definitions.append("    float kgv_share = ").append(surface.setsEmissiveness()

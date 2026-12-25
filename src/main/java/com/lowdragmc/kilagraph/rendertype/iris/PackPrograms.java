@@ -44,6 +44,8 @@ final class PackPrograms {
     private static final Map<ShaderKey, PackProgramKey> SEE_THROUGH = new EnumMap<>(ShaderKey.class);
     @Nullable
     private static PackGlow glow;
+    @Nullable
+    private static Boolean overlaysGlow;
     private static int serial;
 
     private PackPrograms() {}
@@ -58,6 +60,22 @@ final class PackPrograms {
         validate(pipeline);
         return REPLACES.computeIfAbsent(key, k -> declares(pipeline, k, false,
                 (directives, b) -> PackBlends.covers(directives.getDrawBuffers(), b.whole(), b.perBuffer())));
+    }
+
+    /**
+     * Whether what the pack's glowing eyes' program draws goes into a layer the pack lays over the surface later, which
+     * hides that as far as the layer's alpha says ({@link PackBlends#overlays}). False with no pack.
+     */
+    static boolean overlaysGlow() {
+        IrisRenderingPipeline pipeline = PackVariants.pipeline();
+        if (pipeline == null) return false;
+        validate(pipeline);
+        if (overlaysGlow == null) {
+            int[] surface = buffers(pipeline, ShaderKey.ENTITIES_SOLID);
+            overlaysGlow = declares(pipeline, ShaderKey.ENTITIES_EYES, false, (directives, b) ->
+                    PackBlends.overlays(surface, directives.getDrawBuffers(), b.whole(), b.perBuffer()));
+        }
+        return overlaysGlow;
     }
 
     /** See {@link PackSurface#glow}. {@link PackGlow#UNTOLD} with no pack. */
@@ -114,6 +132,7 @@ final class PackPrograms {
         REPLACES.clear();
         SEE_THROUGH.clear();
         glow = null;
+        overlaysGlow = null;
         serial = now;
     }
 

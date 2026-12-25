@@ -65,6 +65,8 @@ public final class PackSurface {
     private final boolean ownBlend;
     // by the key's index, as the answers are
     private final PackVariantSpec[] specs = new PackVariantSpec[PackProgramKey.COUNT];
+    // what the specs say of the pack in use: see PackPrograms.overlaysGlow
+    private boolean overlaid;
     // the final answers for each key (a program, or why there is none) in the pipeline whose serial this is: a host asks
     // several times per draw, and only a build still running needs asking about again
     private final PackSurfaceProgram.Created[] answers = new PackSurfaceProgram.Created[PackProgramKey.COUNT];
@@ -271,21 +273,27 @@ public final class PackSurface {
 
     private PackVariantSpec spec(PackProgramKey key) {
         checkLive();
+        boolean overlaid = output == PackSurfaceOutput.EMISSION && PackPrograms.overlaysGlow();
+        if (overlaid != this.overlaid) {
+            Arrays.fill(specs, null);
+            this.overlaid = overlaid;
+        }
         PackVariantSpec spec = specs[key.index()];
         if (spec == null) {
             Set<String> attributes = attributes(key.setup());
             PackSurfaceInjector injector = Objects.requireNonNull(this.injector);
             PackSurfaceOutput output = this.output;
             spec = new PackVariantSpec(hash, key.isShadow(),
-                    stages -> rewrite(injector, output, key, stages, attributes), ownBlend && !key.isShadow());
+                    stages -> rewrite(injector, output, overlaid, key, stages, attributes),
+                    ownBlend && !key.isShadow());
             specs[key.index()] = spec;
         }
         return spec;
     }
 
     private static Map<PatchShaderType, String> rewrite(PackSurfaceInjector injector, PackSurfaceOutput output,
-                                                        PackProgramKey key, Map<PatchShaderType, String> stages,
-                                                        Set<String> attributes) {
+                                                        boolean overlaid, PackProgramKey key,
+                                                        Map<PatchShaderType, String> stages, Set<String> attributes) {
         if (stages.get(PatchShaderType.TESS_CONTROL) != null || stages.get(PatchShaderType.TESS_EVAL) != null) {
             throw new IllegalStateException("the pack's program has tessellation stages");
         }
@@ -300,7 +308,7 @@ public final class PackSurface {
         stages.put(PatchShaderType.VERTEX,
                 injector.vertex(packVertex, attributes, geometry != null, output, key.isShadow()).source());
         if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
-        var fragment = injector.fragment(packFragment, output, flash);
+        var fragment = injector.fragment(packFragment, output, flash, overlaid);
         if (!fragment.residualReads().isEmpty()) {
             LOGGER.debug("[KilaGraph] pack reads left on its own textures: {}", fragment.residualReads());
         }

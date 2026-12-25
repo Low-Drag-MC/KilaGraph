@@ -12,8 +12,9 @@ import java.util.function.UnaryOperator;
  * waited for, or when the sources Iris patches at link time are not the ones the variant was compiled from, which runs
  * it a second time), so it must be pure and touch nothing but its argument and immutable state.
  *
- * @param hash     64-bit hash of everything the rewrite depends on (see {@link PackVariantNames#hash64}).
- *                 It keys the cache and names the program: equal hashes must mean identical rewrites.
+ * @param hash     64-bit hash of everything the rewrite depends on (see {@link PackVariantNames#hash64}) but what the
+ *                 pack in use decides alone. It names the program and keys the cache, which is one pipeline's: there,
+ *                 equal hashes must mean identical rewrites.
  * @param shadow   whether this spec is meant for a shadow key; must match the key it is built for
  * @param rewrite  the rewrite of the patched stages
  * @param ownBlend whether the program draws with the blend in place when it is applied (the draw's own) rather than

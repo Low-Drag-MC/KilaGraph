@@ -52,6 +52,19 @@ final class PackBlends {
     }
 
     /**
+     * Whether the program's colour goes into a layer of its own, which the pack lays over the lit surface later: in it
+     * the colour is added as it is, whatever its alpha, and that alpha is how much of the surface the layer hides.
+     *
+     * @param surface the buffers a surface is written to, its colour's first
+     * @param drawn   those the program writes
+     */
+    static boolean overlays(int[] surface, int[] drawn, @Nullable Factors whole, Map<Integer, Factors> perBuffer) {
+        if (surface.length == 0 || drawn.length == 0 || drawn[0] == surface[0]) return false;
+        Factors colour = of(drawn[0], whole, perBuffer);
+        return colour != null && colour.adds() && colour.source() == GL11.GL_ONE;
+    }
+
+    /**
      * Whether what the program draws can show what is behind it: some buffer it writes is blended. Any of them, as the
      * one a colour is in is the pack's own business (its sixth, in some).
      *

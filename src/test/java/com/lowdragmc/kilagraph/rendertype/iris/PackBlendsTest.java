@@ -64,4 +64,18 @@ class PackBlendsTest {
         assertFalse(PackBlends.covers(new int[] {0}, null, Map.of()), "left to the draw");
         assertTrue(PackBlends.covers(new int[0], OVER, Map.of()));
     }
+
+    @Test
+    void aGlowAddedAsItIsToABufferOfItsOwnIsALayer() {
+        Factors asItIs = new Factors(GL11.GL_ONE, GL11.GL_ONE);
+        int[] surface = {1, 8, 15};
+        assertTrue(PackBlends.overlays(surface, new int[] {2}, asItIs, Map.of()));
+        assertTrue(PackBlends.overlays(new int[] {1, 8, 15, 2}, new int[] {2}, Factors.OFF, Map.of(2, asItIs)));
+        assertFalse(PackBlends.overlays(surface, new int[] {1}, asItIs, Map.of()), "added to the surface's colour");
+        assertFalse(PackBlends.overlays(surface, new int[] {2}, ADDED, Map.of()), "its alpha is how bright it is");
+        assertFalse(PackBlends.overlays(surface, new int[] {2}, OVER, Map.of()));
+        assertFalse(PackBlends.overlays(surface, new int[] {2}, null, Map.of()), "left to the draw");
+        assertFalse(PackBlends.overlays(new int[0], new int[] {2}, asItIs, Map.of()));
+        assertFalse(PackBlends.overlays(surface, new int[0], asItIs, Map.of()));
+    }
 }

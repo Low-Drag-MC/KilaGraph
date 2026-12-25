@@ -448,6 +448,15 @@ class PackSurfaceInjectorTest {
         assertTrue(host.contains("kg_s = kg_surface();"), host);
         assertTrue(host.contains("if (kgv_strength < 1.0 / 512.0) kgv_cut = true;"), host);
         assertTrue(body(out, "void main()").endsWith("if (kgv_cut) discard;"), out);
+        assertFalse(host.contains("kg_s.alpha = min"), host);
+    }
+
+    /** Where a glow goes into a layer over the surface, its alpha would hide what it only faintly glows over. */
+    @Test
+    void anOverlaidGlowIsOnlyJustOpaqueEnoughToBeDrawn() {
+        String host = body(injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.EMISSION, null, true)
+                .source(), "void kg_surfaceHost()");
+        assertTrue(host.endsWith("kg_s.alpha = min(kg_s.alpha, 0.11);\n    if (kgv_cut) kg_s.alpha = 0.0;"), host);
     }
 
     /** A pixel gone before the pack's code would leave those beside it without derivatives there. */
