@@ -114,9 +114,16 @@ public final class KGMaterialValues implements SurfaceValues {
 
     // ---- uniform / texture setters (by EXPOSED variable display name) -------------------------
 
+    /**
+     * Set a uniform by its name in the graph's own program (a {@link #uniformFields()} name). In the build for a
+     * shader pack, which may call it something else, the variable it is of is set.
+     */
     public void setUniformField(String fieldName, float... components) {
         values.put(fieldName, components.clone());
-        if (surface != null) surface.setUniformField(fieldName, components);
+        if (surface == null) return;
+        uniformFields.forEach((variable, field) -> {
+            if (field.name().equals(fieldName)) surface.setByVariable(variable, components.clone());
+        });
     }
 
     public boolean setUniform(String variableName, float value) { return setByVariable(variableName, value); }

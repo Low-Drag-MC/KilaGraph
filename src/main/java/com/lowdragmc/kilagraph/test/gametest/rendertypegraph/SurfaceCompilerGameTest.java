@@ -334,12 +334,26 @@ public final class SurfaceCompilerGameTest {
         assertTrue(helper, "one that reads the scene", hasEntry(checked(reader), scene, null));
         RenderTypeGraph hosted = new RenderTypeGraph() {
             @Override
+            public boolean drawnWithShaderPackPrograms() {
+                return true;
+            }
+
+            @Override
             protected boolean drawsSceneReadersUnderShaderPacks() {
                 return true;
             }
         };
         emissionFrom(hosted, addNode(hosted, SceneColorNode.class), "out");
-        assertFalse(helper, "unless its host draws it", hasEntry(checked(hosted), scene, null));
+        addBlock(hosted, hosted.getVertexStageModel(), VertexPositionBlock.class);
+        var hostedLog = checked(hosted);
+        assertFalse(helper, "unless its host draws it", hasEntry(hostedLog, scene, null));
+        assertTrue(helper, "a host's graph drawn with the pack's programs is checked for them",
+                hasEntry(hostedLog, "rendertypegraph.warn.shader_pack_unsupported", null));
+
+        RenderTypeGraph ownProgram = new RenderTypeGraph() {};
+        emissionFrom(ownProgram, addNode(ownProgram, SceneColorNode.class), "out");
+        assertFalse(helper, "a host's graph that says nothing is drawn with its own program",
+                hasEntry(checked(ownProgram), scene, null));
         helper.succeed();
     }
 

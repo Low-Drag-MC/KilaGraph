@@ -588,15 +588,12 @@ public class ShaderGraphCompiler {
         ShaderExpr normal = lit ? tangentSurfaceNormal(out) : null;
         StringBuilder sb = new StringBuilder();
         String baseColor = out.baseColor != null ? out.baseColor.code() : "vec3(1.0)";
-        String alpha = out.alpha != null ? out.alpha.code() : "1.0";
         sb.append("    vec3 kg_baseColor = ").append(baseColor).append(";\n");
-        sb.append("    float kg_alpha = ").append(alpha).append(";\n");
+        appendAlpha(sb, out);
         if (!lit && out.emission != null) {
             sb.append("    kg_baseColor += ").append(out.emission.code()).append(";\n");
         }
-        if (out.alphaDiscardCutoff != null) {
-            sb.append("    if (kg_alpha < ").append(out.alphaDiscardCutoff.code()).append(") discard;\n");
-        }
+        appendAlphaDiscard(sb, out);
         sb.append(epilogue);
         sb.append("    kg_Surface kg_s;\n");
         sb.append("    kg_s.albedo = kg_baseColor;\n");

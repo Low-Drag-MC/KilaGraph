@@ -351,6 +351,8 @@ public class RenderTypeGraph extends Graph {
      * (Settings-only edits, which can't fix per-node markers anyway).
      */
     private void validateGraph(@Nullable GraphLogger logger) {
+        // a subclass may answer with others than were set
+        var settings = getSettings();
         var present = settings.vertexFormatElements();
         // 1) Explicit attribute-reader nodes (e.g. VertexAttributeInputNode): a node-keyed ERROR for one
         //    whose chosen element isn't in the format. Track the attribute names so the default-behavior
@@ -410,18 +412,17 @@ public class RenderTypeGraph extends Graph {
             }
         }
 
-        // 2) Default-behavior references (e.g. the vertex Color block defaulting to minecraft_mix_light with
-        //    Color/Normal): caught by compiling once (CPU-only) and reading the substituted attributes. Only
-        //    when an editor logger is present (a per-edit compile is cheap; skip it on the headless setSettings
-        //    path). Reported as WARNINGs — the shader still compiles (the default degraded to a constant).
+        // The rest are WARNINGs for the editor, most of them from compiling the graph (CPU-only): cheap once per edit,
+        // skipped on the headless setSettings path.
         if (logger == null) return;
+        // 1d) A Refraction block nothing will draw.
         var refraction = fragmentStageModel instanceof ContextNodeModel stage ? FragmentRefractionBlock.of(stage) : null;
         if (refraction != null && !drawsRefraction()) {
             logger.warning(Component.translatable("rendertypegraph.warn.refraction_not_drawn"), refraction.getNodeModel());
         } else if (refraction != null && settings.blend() == Settings.BlendMode.OPAQUE) {
             logger.warning(Component.translatable("rendertypegraph.warn.refraction_opaque"), refraction.getNodeModel());
         }
-        // 1d) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them. But for
+        // 1e) Surface blocks in an unlit graph: nothing lights an unlit graph's colour, so nothing reads them. But for
         //     the normal, where the Refraction block bends by it.
         if (!settings.isLit() && fragmentStageModel instanceof ContextNodeModel fragmentStage) {
             boolean bendsByNormal = refraction != null && refraction.readsNormal();
@@ -432,6 +433,9 @@ public class RenderTypeGraph extends Graph {
                 }
             }
         }
+        // 2) The graph's own program: default-behavior references (e.g. the vertex Color block defaulting to
+        //    minecraft_mix_light with Color/Normal), which still compile, degraded to a constant, and nodes in a stage
+        //    that cannot have them.
         // A lit graph is lit and fogged after its outputs, so a node that does either itself does it twice.
         // Collected from both environments: the render-environment switch compiles one side in each.
         var selfLighting = new LinkedHashSet<UUID>();
@@ -496,12 +500,11 @@ public class RenderTypeGraph extends Graph {
 
     /**
      * Whether this graph is drawn with a shader pack's own programs while one is on ({@link
-     * ShaderGraphCompiler#compileSurface()}): KilaGraph's render types and hosts drawing through pack variants are.
-     * A graph type always drawn with its own program overrides this to false, and the graph's checks then skip what
-     * only matters under a pack.
+     * ShaderGraphCompiler#compileSurface()}): KilaGraph's render types are. A host's graph type is always drawn with
+     * its own program unless it overrides this, and the graph's checks then skip what only matters under a pack.
      */
     public boolean drawnWithShaderPackPrograms() {
-        return true;
+        return getClass() == RenderTypeGraph.class;
     }
 
     /**

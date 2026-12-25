@@ -47,9 +47,6 @@ import java.util.stream.Collectors;
 public final class PackSurface {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    // the vertex attributes Iris's patch renames to iris_<name>
-    private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "UV0", "UV1", "UV2", "Normal");
-
     private static final PackVariantCache<PackProgramKey, PackSurfaceProgram.Created> PROGRAMS =
             new PackVariantCache<>();
     // unreleased surfaces by content hash: the variants of a hash are freed when the last one is released
@@ -115,7 +112,8 @@ public final class PackSurface {
         RenderSystem.assertOnRenderThread();
         String unsupported = PackSurfaceInjector.unsupportedReason(surface);
         if (unsupported != null) return new PackSurface(surface, output, null, unsupported, 0, ownBlend);
-        StringBuilder content = new StringBuilder(surface.contentHash()).append('\n').append(output).append('\n').append(ownBlend ? "own blend" : "pack blend").append('\n');
+        StringBuilder content = new StringBuilder(surface.contentHash()).append('\n').append(output).append('\n')
+                .append(ownBlend ? "own blend" : "pack blend").append('\n');
         try {
             var injector = new PackSurfaceInjector(surface, path -> {
                 String source = includes.apply(path);
@@ -322,7 +320,7 @@ public final class PackSurface {
         else if (format == DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP) format = IrisVertexFormats.GLYPH;
         Set<String> out = new LinkedHashSet<>();
         for (String name : format.getElementAttributeNames()) {
-            out.add(IRIS_RENAMED.contains(name) ? "iris_" + name : name);
+            out.add(PackVariants.irisName(name));
         }
         return out;
     }

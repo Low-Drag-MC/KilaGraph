@@ -49,8 +49,9 @@ import java.util.concurrent.RejectedExecutionException;
  * {@code ExtendedShader}: Iris gives it the pack program's framebuffers, samplers, uniforms, blend and alpha test,
  * draws it in the gbuffers / shadow map like the pack's own, and destroys it with the pipeline. Never close one.</p>
  *
- * <p>Built in steps so a frame waits for the compiler as little as it can: {@link #request} patches the sources (an
- * LRU hit in Iris) and rewrites them on a background thread; {@link #pump}, once per frame, hands rewritten stages to
+ * <p>Built in steps so a frame waits for the compiler as little as it can: {@link #request} has Iris patch the sources
+ * (in its cache since the pack was loaded, but for {@link PackProgramKey#WATER_AS_ENTITY}, which Iris makes for the
+ * first to ask) and rewrites them on a background thread; {@link #pump}, once per frame, hands rewritten stages to
  * the driver, which compiles and links them in the background, where {@code KHR/ARB_parallel_shader_compile} is
  * supported; then it has Iris make its shader of the ones the driver is done with, taking that program, or linking the
  * compiled stages, which it picks up from vanilla's stage cache by the variant's name. A geometry stage Iris compiles
@@ -71,7 +72,6 @@ public final class PackVariants {
     private static final long PUMP_BUDGET_NANOS = 4_000_000L;
     // GL_COMPLETION_STATUS_KHR, same value as the ARB one
     private static final int COMPLETION_STATUS = KHRParallelShaderCompile.GL_COMPLETION_STATUS_KHR;
-    // the attributes MixinShaderInstance binds as iris_<name> for an ExtendedShader
     private static final Set<String> IRIS_RENAMED = Set.of("Position", "Color", "Normal", "UV0", "UV1", "UV2");
 
     private static final PackVariantCache<PackProgramKey, Slot> CACHE = new PackVariantCache<>(Slot::drop);
@@ -335,7 +335,8 @@ public final class PackVariants {
     private static int compile(int type, String source) {
         if (parallelCompile == null) parallelCompile = enableParallelCompile();
         int shader = GL20.glCreateShader(type);
-        GL20.glShaderSource(shader, source);
+        // not GL20's: AMD drivers read past the length it hands them
+        GlStateManager.glShaderSource(shader, List.of(source));
         GL20.glCompileShader(shader);
         return shader;
     }
@@ -353,11 +354,15 @@ public final class PackVariants {
         GL20.glAttachShader(program, fragment);
         int index = 0;
         for (String attribute : key.getVertexFormat().getElementAttributeNames()) {
-            GL20.glBindAttribLocation(program, index++,
-                    IRIS_RENAMED.contains(attribute) ? "iris_" + attribute : attribute);
+            GL20.glBindAttribLocation(program, index++, irisName(attribute));
         }
         GL20.glLinkProgram(program);
         return program;
+    }
+
+    /** What Iris's patch of a pack's vertex stage calls a vertex attribute, and its {@code MixinShaderInstance} binds. */
+    static String irisName(String attribute) {
+        return IRIS_RENAMED.contains(attribute) ? "iris_" + attribute : attribute;
     }
 
     private static boolean enableParallelCompile() {
@@ -391,13 +396,10 @@ public final class PackVariants {
         long linkStart = System.nanoTime();
         String name = build.name;
         PackProgramKey key = build.key;
-        String compileError = compileError(build.vertex, "vertex");
-        if (compileError == null) compileError = compileError(build.fragment, "fragment");
-        if (compileError != null || Program.Type.VERTEX.getPrograms().containsKey(name)
-                || Program.Type.FRAGMENT.getPrograms().containsKey(name)) {
+        String problem = problem(build);
+        if (problem != null) {
             build.delete();
-            slot.variant = failed(key, name, compileError != null ? compileError
-                    : "a shader stage named " + name + " already exists", build.timings(linkStart, false));
+            slot.variant = failed(key, name, problem, build.timings(linkStart, false));
             return;
         }
         // getOrCreate finds these by name and links them instead of compiling the sources again.
@@ -411,18 +413,12 @@ public final class PackVariants {
         });
         var access = (IrisRenderingPipelineAccessor) build.pipeline;
         Framebuffers bound = Framebuffers.current();
-        String prelinked = "none";
-        if (build.prelink != 0) {
-            // the first question about the program: where the driver does what it left for now (class doc)
-            if (GL20.glGetProgrami(build.prelink, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
-                // the ShaderInstance that takes it attaches the stages again
-                GL20.glDetachShader(build.prelink, build.vertex);
-                GL20.glDetachShader(build.prelink, build.fragment);
-                request.offer(build.prelink);
-                prelinked = "linked, not taken";
-            } else {
-                prelinked = "failed: " + GL20.glGetProgramInfoLog(build.prelink, INFO_LOG_MAX).strip();
-            }
+        boolean prelinked = build.prelink != 0;
+        if (prelinked) {
+            // the ShaderInstance that takes it attaches the stages again
+            GL20.glDetachShader(build.prelink, build.vertex);
+            GL20.glDetachShader(build.prelink, build.fragment);
+            request.offer(build.prelink);
         }
         ShaderInstance shader = null;
         Throwable error = null;
@@ -441,10 +437,7 @@ public final class PackVariants {
             PackVariantRequest.end();
             bound.bind();
             // Taken, it is the ShaderInstance's and closed with it. If building threw after that, there is none.
-            if (request.adopted() && shader != null) {
-                build.prelink = 0;
-                prelinked = "linked, taken by Iris";
-            }
+            if (request.adopted() && shader != null) build.prelink = 0;
             build.deletePrelink();
         }
         var timings = build.timings(linkStart, request.adopted());
@@ -490,9 +483,27 @@ public final class PackVariants {
         }
         LOGGER.debug("[KilaGraph] built pack variant {}: {} ms on the render thread ({} ms linking), {} ms in the "
                         + "background, background link {}", name, timings.blockingNanos() / 1e6,
-                timings.linkNanos() / 1e6, timings.waitNanos() / 1e6, prelinked);
+                timings.linkNanos() / 1e6, timings.waitNanos() / 1e6,
+                !prelinked ? "none" : request.adopted() ? "taken by Iris" : "not taken");
         slot.variant = new PackVariant(PackVariant.Status.READY, shader, name, null, timings);
         slot.pipeline = build.pipeline;
+    }
+
+    /** Why Iris could make nothing of a submitted build, or null. */
+    @Nullable
+    private static String problem(Build build) {
+        String error = compileError(build.vertex, "vertex");
+        if (error == null) error = compileError(build.fragment, "fragment");
+        if (error != null) return error;
+        // the first question about the program: where the driver does what it left for now (class doc)
+        if (build.prelink != 0 && GL20.glGetProgrami(build.prelink, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+            return "link failed: " + GL20.glGetProgramInfoLog(build.prelink, INFO_LOG_MAX).strip();
+        }
+        if (Program.Type.VERTEX.getPrograms().containsKey(build.name)
+                || Program.Type.FRAGMENT.getPrograms().containsKey(build.name)) {
+            return "a shader stage named " + build.name + " already exists";
+        }
+        return null;
     }
 
     @Nullable

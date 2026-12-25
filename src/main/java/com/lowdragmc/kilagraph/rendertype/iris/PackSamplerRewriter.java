@@ -491,7 +491,7 @@ public final class PackSamplerRewriter {
     private static final String BASE_PARAMETERS = "vec2 kgv_uv";
 
     private static List<Form> forms() {
-        List<Form> forms = new java.util.ArrayList<>();
+        List<Form> forms = new ArrayList<>();
         // texture(bias) / textureLod, textureGrad, textureOffset(bias), textureLodOffset, textureGradOffset
         String[] tails = {"", ", float kgv_lodOrBias", ", vec2 kgv_dx, vec2 kgv_dy", ", ivec2 kgv_offset",
                 ", ivec2 kgv_offset, float kgv_bias", ", float kgv_lod, ivec2 kgv_offset",

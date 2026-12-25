@@ -109,6 +109,19 @@ class KGMaterialValuesTest {
     }
 
     @Test
+    void aUniformSetByItsNameIsSetInThePacksBuildUnderItsNameThere() {
+        var values = new KGMaterialValues(program(1f), surface(1f));
+        values.setUniformField("kg_Shared", 7f);
+        assertArrayEquals(new float[]{7f}, values.value("kg_Shared"));
+        assertArrayEquals(new float[]{7f}, pack(values).value("kg_Shared_1"));
+        // the pack's build has another variable under this name, or none
+        values.setUniformField("kg_Pack", 8f);
+        assertArrayEquals(new float[]{3f}, pack(values).value("kg_Pack"));
+        values.setUniformField("kg_Vanilla", 9f);
+        assertNull(pack(values).value("kg_Vanilla"));
+    }
+
+    @Test
     void editedDefaultsReachBothBuilds() {
         var values = new KGMaterialValues(program(1f), surface(1f));
         values.bakeDefaults(program(4f));

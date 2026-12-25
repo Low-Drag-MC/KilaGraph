@@ -67,7 +67,7 @@ public final class PackSurfaceInjector {
     /** Set for a pixel the graph discards. */
     private static final String CUT = "kgv_cut";
     /** The pack's {@code main()}, where one of ours calls it. */
-    private static final String PACK_MAIN = "kgv_packMain";
+    static final String PACK_MAIN = "kgv_packMain";
     private static final String INCLUDE_PREFIX = "kgi_";
     private static final Pattern MAIN = Pattern.compile("(?m)^[ \\t]*void\\s+main\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{");
     private static final Pattern DECLARATION = Pattern.compile("^\\s*(?:layout\\s*\\([^)]*\\)\\s*)?"

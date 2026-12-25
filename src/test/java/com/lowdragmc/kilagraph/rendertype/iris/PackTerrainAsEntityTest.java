@@ -92,11 +92,11 @@ class PackTerrainAsEntityTest {
         String source = PackTerrainAsEntity.fragment(WATER_FSH);
         assertTrue(source.contains("vec4 color = kgv_readAlbedo(texCoord) * glColor;"), source);
         int tinted = source.indexOf("texture(kgv_albedo, kgv_uv) * iris_ColorModulator * iris_vertexColor;");
-        int cut = source.indexOf("kgv_cut = kgv_color.a < 0.1 ? 1 : 0;");
+        int cut = source.indexOf("kgv_hole = kgv_color.a < 0.1 ? 1 : 0;");
         int flashed = source.indexOf("kgv_color.rgb = mix(kgv_color.rgb, entityColor.rgb, entityColor.a);");
         assertTrue(tinted > 0 && tinted < cut && cut < flashed, source);
         assertTrue(source.contains("void kgv_packMain() {"), source);
-        assertTrue(source.contains("if (kgv_cut == 1) discard;"), source);
+        assertTrue(source.contains("if (kgv_hole == 1) discard;"), source);
         // once: the pack's is renamed
         assertEquals(source.indexOf("void main()"), source.lastIndexOf("void main()"));
     }

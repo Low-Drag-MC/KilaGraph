@@ -29,8 +29,8 @@ final class PackTerrainAsEntity {
             "at_midBlock", "vec4(0.0)");
     private static final String ALBEDO = "kgv_readAlbedo";
     private static final String ALBEDO_SAMPLER = "kgv_albedo";
-    private static final String CUT = "kgv_cut";
-    private static final String PACK_MAIN = "kgv_packMain";
+    /** Whether the texture has a hole at the pixel, or -1 before the pack has read it. */
+    private static final String HOLE = "kgv_hole";
     private static final String WHITE = "vec4(1.0)";
 
     private PackTerrainAsEntity() {}
@@ -79,23 +79,23 @@ final class PackTerrainAsEntity {
         String source = PackSamplerRewriter.redirect(
                 PackSamplerRewriter.forwardSamplerArguments(patched, reads.keySet()).source(), reads).source();
         source = PackSurfaceInjector.renameReads(source, "iris_ColorModulator", WHITE);
-        source = PackSurfaceInjector.renameMain(source, PACK_MAIN);
+        source = PackSurfaceInjector.renameMain(source, PackSurfaceInjector.PACK_MAIN);
         String vertexColor = varying(patched, "iris_vertexColor");
         String flash = unreadFlash(patched);
         String declarations = PackSurfaceInjector.MARKER + "\n"
                 // Iris does not know this one, so it stays on unit 0, where Iris binds the albedo
                 + "uniform sampler2D " + ALBEDO_SAMPLER + ";\n"
                 + PackSamplerRewriter.forwardDeclarations(ALBEDO);
-        String definitions = "int " + CUT + " = -1;\n"
+        String definitions = "int " + HOLE + " = -1;\n"
                 + "vec4 " + ALBEDO + "(vec2 kgv_uv) {\n"
                 + "    vec4 kgv_color = texture(" + ALBEDO_SAMPLER + ", kgv_uv) * iris_ColorModulator"
                 + (vertexColor == null ? "" : " * " + vertexColor) + ";\n"
                 // by the first read: a later one may be of an average, or a step of a parallax
-                + "    if (" + CUT + " < 0) " + CUT + " = kgv_color.a < 0.1 ? 1 : 0;\n"
+                + "    if (" + HOLE + " < 0) " + HOLE + " = kgv_color.a < 0.1 ? 1 : 0;\n"
                 + (flash == null ? "" : flashed("kgv_color.rgb", flash))
                 + "    return kgv_color;\n}\n"
                 + PackSamplerRewriter.argumentOverloads(ALBEDO)
-                + "void main() {\n    " + PACK_MAIN + "();\n    if (" + CUT + " == 1) discard;\n}\n";
+                + "void main() {\n    " + PackSurfaceInjector.PACK_MAIN + "();\n    if (" + HOLE + " == 1) discard;\n}\n";
         return PackSamplerRewriter.inject(source, declarations, definitions);
     }
 

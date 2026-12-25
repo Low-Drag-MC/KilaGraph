@@ -35,7 +35,7 @@ public class FragmentStageNode extends ContextNode implements IShaderNodeDescrip
         return NodeDescriptions.build(this);
     }
 
-    /** The tail of the generated {@code main()} — exactly how the four block outputs become fragColor. */
+    /** The tail of an unlit graph's generated {@code main()}: how its block outputs become fragColor. */
     @Override
     public String glslExample() {
         return """
