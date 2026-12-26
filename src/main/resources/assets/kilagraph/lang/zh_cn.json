@@ -1421,8 +1421,13 @@
 
   "kg.node.rt_fragment_emission.desc.1": "在基础色之上叠加光。它在 Base Color 写入之后应用，因此不受该块自身运算的影响。",
   "kg.node.rt_fragment_emission.in.color": "要叠加的颜色。不做裁剪；大于 1 的值只在能读取过亮输出的管线中才有意义。",
+  "kg.node.rt_fragment_emission.option.under_pack.glow": "发光",
+  "kg.node.rt_fragment_emission.option.under_pack.as_is": "保持原色",
+  "kg.node.rt_fragment_emission.option.under_pack.tooltip": "开了光影包时，受光的图的自发光怎么显示。没开光影包时两种一样。",
+  "kg.node.rt_fragment_emission.option.under_pack.tooltip.glow": "发光：由光影包当成发光体来画，亮度和光晕由光影包决定，很多光影包还会照亮旁边的东西。适合灯、眼睛、余烬。",
+  "kg.node.rt_fragment_emission.option.under_pack.tooltip.as_is": "保持原色：按这个颜色原样加在打好光的表面上，不照亮旁边。适合已经算好的光，比如烘焙了灯光的房间。",
   "kg.node.rt_fragment_emission.example.1": "Fresnel 接 Multiply 乘上一个颜色再接 Emission，就得到在黑暗中依然发光的边缘光。",
-  "kg.node.rt_fragment_emission.note.1": "受光的图里自发光在打光之后才加上，所以在暗处也亮；雾会把它和表面一起盖住。开了光影包时，表面按这个颜色发光，强度是它最亮的通道；有自发光强度块时由那个块定。看起来有多亮由光影包决定。",
+  "kg.node.rt_fragment_emission.note.1": "受光的图里自发光在打光之后才加上，所以在暗处也亮；雾会把它和表面一起盖住。开了光影包时，表面按这个颜色发光，强度是它最亮的通道；有自发光强度块时由那个块定。看起来有多亮由光影包决定。选「保持原色」时改为按给的颜色显示。",
 
   "kg.node.rt_fragment_normal.tooltip": "受光的图用来打光的表面法线，开不开光影包都有用。不管受不受光，折射块都可以按它弯折画面。",
   "kg.node.rt_fragment_normal.desc.1": "表面打光用的法线，让平坦的面也能表现出凹凸的细节。没开光影包时它驱动原版风格的光照；开了光影包时由光影包用它打光。",
@@ -5653,5 +5658,6 @@
   "kg.pin.tag": "标签",
   "kg.pin.text": "文本",
   "kg.pin.ui": "UI",
+  "kg.pin.under_pack": "开光影包时",
   "kg.pin.vector": "向量"
 }

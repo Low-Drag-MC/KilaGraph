@@ -60,7 +60,7 @@ class KGMaterialValuesTest {
                 layout, Map.of("kg_Shared_1", new float[]{shared}, "kg_Pack", new float[]{3f}),
                 Map.of("kg_Skin", DIRT, "kg_PackSkin", STONE), fields("Shared", "kg_Shared_1", "Pack", "kg_Pack"),
                 Map.of("Skin", "kg_Skin", "PackSkin", "kg_PackSkin"), Settings.defaults(), List.of(), List.of(),
-                false, false, false, false, false, false, false, false);
+                false, false, false, false, false, false, false, false, false);
     }
 
     private static Map<String, MaterialUniformLayout.Field> fields(String... namesAndUniforms) {

@@ -510,6 +510,29 @@ public final class SurfaceCompilerGameTest {
         helper.succeed();
     }
 
+    /** What a host is told of an emission that is not a glow; the graph's own program knows no difference. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void emissionCanBeAskedForAsItIs(GameTestHelper helper) {
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        NodeModel block = emissionFrom(graph, vec3(graph, 0.25f, 0.5f, 0.75f), "out");
+        CompiledSurface glow = surface(graph);
+        String own = compile(graph).fragmentSource();
+        assertFalse(helper, "a glow unless it is asked for", glow.emissionAsIs());
+
+        setOption(block, FragmentEmissionBlock.OPTION, FragmentEmissionBlock.AS_IS);
+        CompiledSurface asIs = surface(graph);
+        assertTrue(helper, "told to the host", asIs.emissionAsIs() && asIs.emitsColor());
+        assertEq(helper, "with the same colour", glow.fragmentSource(), asIs.fragmentSource());
+        assertEq(helper, "and nothing else without a pack", own, compile(graph).fragmentSource());
+
+        RenderTypeGraph unlit = new RenderTypeGraph();
+        setOption(emissionFrom(unlit, vec3(unlit, 0.25f, 0.5f, 0.75f), "out"),
+                FragmentEmissionBlock.OPTION, FragmentEmissionBlock.AS_IS);
+        assertFalse(helper, "an unlit graph has no glow of its own", surface(unlit).emissionAsIs());
+        helper.succeed();
+    }
+
     /**
      * A normal handed to the pack is in tangent space; turning one given in another space uses the program's
      * own tangent with the bitangent the way packs build theirs, {@code cross(T, N) * w}.

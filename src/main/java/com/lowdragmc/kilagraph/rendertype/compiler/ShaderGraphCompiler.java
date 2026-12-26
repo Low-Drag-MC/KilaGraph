@@ -368,7 +368,8 @@ public class ShaderGraphCompiler {
                 new LinkedHashMap<>(variableUniformFields), new LinkedHashMap<>(variableSamplerNames),
                 graph.getSettings(), new ArrayList<>(stageErrors.values()), List.copyOf(unsupported),
                 usesOverlay, usesLightmap, usesSceneColor, usesSceneDepth, displacedPosition != null,
-                displacedNormal != null, isLit() && out.emission != null, isLit() && out.emissiveness != null);
+                displacedNormal != null, isLit() && out.emission != null, isLit() && out.emissiveness != null,
+                isLit() && out.emissionAsIs);
     }
 
     /**

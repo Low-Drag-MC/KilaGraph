@@ -168,7 +168,7 @@ class PackSurfaceInjectorTest {
                 inputs, map("kg_v_uv0", GlslType.VEC2, "kg_v_color", GlslType.VEC4, "kg_v_fog", GlslType.FLOAT),
                 new MaterialUniformLayout(), Map.of(), Map.of(), Map.of(), Map.of(),
                 Settings.defaults().withShadingModel(shading), errors, unsupported,
-                false, false, sceneColor, false, displaces, displaces, true, false);
+                false, false, sceneColor, false, displaces, displaces, true, false, false);
     }
 
     private static CompiledSurface surface(String fragmentSource, boolean setsEmissiveness) {
@@ -178,7 +178,7 @@ class PackSurfaceInjectorTest {
                 of.layout(), of.uniformDefaults(), of.samplerDefaults(), of.uniformFields(), of.variableSamplers(),
                 of.settings(), of.stageErrors(), of.unsupportedBlocks(), of.usesOverlay(), of.usesLightmap(),
                 of.usesSceneColor(), of.usesSceneDepth(), of.displacesPosition(), of.displacesNormal(),
-                of.emitsColor(), setsEmissiveness);
+                of.emitsColor(), setsEmissiveness, of.emissionAsIs());
     }
 
     private static CompiledSurface surface(boolean displaces) {

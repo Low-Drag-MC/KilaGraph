@@ -19,6 +19,8 @@ public final class FragmentOutputs {
     @Nullable public ShaderExpr alpha;
     /** Emission rgb (vec3), added on top of base color. Null means none. */
     @Nullable public ShaderExpr emission;
+    /** Whether a lit graph's {@link #emission} is to show in its own colour under a shader pack, not as the pack's glow. */
+    public boolean emissionAsIs;
     /** Alpha discard cutoff (float). When set, {@code if (alpha < cutoff) discard;} is emitted. */
     @Nullable public ShaderExpr alphaDiscardCutoff;
 

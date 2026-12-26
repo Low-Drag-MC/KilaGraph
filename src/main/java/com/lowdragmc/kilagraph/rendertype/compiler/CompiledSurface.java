@@ -42,6 +42,8 @@ import java.util.UUID;
  * @param emitsColor         whether a lit graph has an Emission block, so {@code emissionColor} is not always black
  * @param setsEmissiveness   whether a lit graph has an Emissiveness block, whose strength {@code emission} then is
  *                           whatever the emission colour
+ * @param emissionAsIs       whether {@code emissionColor} is meant to show as it is: a host that can adds it over the
+ *                           pack's picture and does not hand it to the pack as a glow
  */
 public record CompiledSurface(
         String vertexSource,
@@ -68,7 +70,8 @@ public record CompiledSurface(
         boolean displacesPosition,
         boolean displacesNormal,
         boolean emitsColor,
-        boolean setsEmissiveness) {
+        boolean setsEmissiveness,
+        boolean emissionAsIs) {
 
     /** Prefix of the vertex inputs: {@code kg_in_} + the vertex element's attribute name. */
     public static final String INPUT_PREFIX = "kg_in_";
