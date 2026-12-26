@@ -453,7 +453,7 @@ public final class RefractionGameTest {
         helper.succeed();
     }
 
-    // ---- holes, and the host's epilogue -----------------------------------------------------
+    // ---- holes, and what a host adds --------------------------------------------------------
 
     /** Clear glass still bends; only an Alpha Discard block cuts holes, by the alpha the surface has. */
     @GameTest(template = "empty")
@@ -481,10 +481,10 @@ public final class RefractionGameTest {
         helper.succeed();
     }
 
-    /** A host's cutoff for the surface does not run here; what it adds to this program goes before the output. */
+    /** A host's cutoff for the surface does not run here; how it places the vertex does. */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
-    public static void theHostHasAnEpilogueOfItsOwnHere(GameTestHelper helper) {
+    public static void theHostsCutoffForTheSurfaceDoesNotRunHere(GameTestHelper helper) {
         RenderTypeGraph graph = new RenderTypeGraph();
         refractionBlock(graph, IOR);
         class Host extends ShaderGraphCompiler {
@@ -501,25 +501,15 @@ public final class RefractionGameTest {
             protected String fragmentEpilogue() {
                 return "    if (kg_alpha < 0.1) discard;\n";
             }
-
-            @Override
-            protected String refractionEpilogue() {
-                return "    kg_refraction.xy *= " + useBuiltinUniform("host_strength", GlslType.FLOAT) + ";\n";
-            }
         }
-        CompiledShaderGraph compiled = new Host().compileRefraction();
-        String fsh = compiled.fragmentSource();
-        assertFalse(helper, "not the surface's", fsh.contains("discard") || fsh.contains("kg_alpha"));
-        int own = fsh.indexOf("kg_refraction.xy *= host_strength;");
-        assertTrue(helper, "its own: " + fsh, own > fsh.indexOf("vec4 kg_refraction = ")
-                && own < fsh.indexOf("fragColor = kg_refraction;") && own > 0);
-        assertTrue(helper, "whose uniform is declared", fsh.contains("uniform float host_strength;")
-                && compiled.builtinUniforms().containsKey("host_strength"));
+        CompiledShaderGraph surface = new Host().compile();
+        CompiledShaderGraph refraction = new Host().compileRefraction();
+        assertTrue(helper, "the surface has the cutoff", surface.fragmentSource().contains("if (kg_alpha < 0.1) discard;"));
+        String fsh = refraction.fragmentSource();
+        assertFalse(helper, "this has not: " + fsh, fsh.contains("discard") || fsh.contains("kg_alpha"));
         assertTrue(helper, "the host places the vertex in both",
-                compiled.vertexSource().contains("gl_Position = host_clip(")
-                        && new Host().compile().vertexSource().contains("gl_Position = host_clip("));
-        assertFalse(helper, "and the surface has nothing of it",
-                new Host().compile().fragmentSource().contains("host_strength"));
+                surface.vertexSource().contains("gl_Position = host_clip(")
+                        && refraction.vertexSource().contains("gl_Position = host_clip("));
         helper.succeed();
     }
 

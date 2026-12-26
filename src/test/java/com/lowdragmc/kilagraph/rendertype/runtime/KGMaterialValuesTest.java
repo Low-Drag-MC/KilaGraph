@@ -82,8 +82,8 @@ class KGMaterialValuesTest {
         assertNull(values.value("kg_Pack"));
         assertArrayEquals(new float[]{3f}, pack(values).value("kg_Pack"));
         assertNull(pack(values).value("kg_Vanilla"));
-        assertEquals(STONE, pack(values).samplers().get("kg_PackSkin"));
-        assertFalse(values.samplers().containsKey("kg_PackSkin"));
+        assertEquals(STONE, pack(values).sampler("kg_PackSkin"));
+        assertEquals(SamplerDefault.missing(), values.sampler("kg_PackSkin"));
     }
 
     @Test
@@ -100,12 +100,12 @@ class KGMaterialValuesTest {
         var gold = ResourceLocation.withDefaultNamespace("block/gold_block");
         assertTrue(values.setTexture("PackSkin", gold));
         assertEquals(new SamplerDefault(gold, SamplerFilter.LINEAR, SamplerAddress.REPEAT, true),
-                pack(values).samplers().get("kg_PackSkin"), "the graph's own filter and wrap");
+                pack(values).sampler("kg_PackSkin"), "the graph's own filter and wrap");
         // unlike the graph's: nearest, clamped
         var pixels = Sampler2DValue.defaultValue().withLocation(gold.toString());
         assertTrue(values.setSampler("Skin", pixels));
-        assertEquals(SamplerDefault.of(pixels), values.samplers().get("kg_Skin"));
-        assertEquals(SamplerDefault.of(pixels), pack(values).samplers().get("kg_Skin"));
+        assertEquals(SamplerDefault.of(pixels), values.sampler("kg_Skin"));
+        assertEquals(SamplerDefault.of(pixels), pack(values).sampler("kg_Skin"));
     }
 
     @Test
@@ -122,12 +122,11 @@ class KGMaterialValuesTest {
     }
 
     @Test
-    void editedDefaultsReachBothBuilds() {
+    void editedDefaultsReachTheProgramAlone() {
         var values = new KGMaterialValues(program(1f), surface(1f));
         values.bakeDefaults(program(4f));
-        values.bakeDefaults(surface(5f));
         assertArrayEquals(new float[]{4f}, values.value("kg_Shared"));
-        assertArrayEquals(new float[]{5f}, pack(values).value("kg_Shared_1"));
+        assertArrayEquals(new float[]{1f}, pack(values).value("kg_Shared_1"));
     }
 
     @Test

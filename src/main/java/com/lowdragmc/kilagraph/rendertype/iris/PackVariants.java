@@ -99,23 +99,10 @@ public final class PackVariants {
     }
 
     /**
-     * Like {@link #request}, but builds the variant now if it is not built yet, waiting for the compiler.
-     *
-     * <p>Render thread only, and never between a shader's {@code apply()} and {@code clear()}: linking runs Iris's
-     * program setup and creates framebuffers, which is not safe in the middle of a draw.</p>
-     */
-    public static PackVariant get(PackProgramKey key, PackVariantSpec spec) {
-        Slot slot = slot(key, spec);
-        if (slot.build != null) {
-            PENDING.remove(slot);
-            if (submit(slot)) finish(slot);
-        }
-        return slot.variant;
-    }
-
-    /**
      * Submits the builds whose rewrite is done and links the ones the driver has finished, within a small time
-     * budget. Call once per frame, outside any draw (see {@link #get}); {@code PackVariantFrames} does.
+     * budget. Call once per frame, never between a shader's {@code apply()} and {@code clear()}: linking runs Iris's
+     * program setup and creates framebuffers, which is not safe in the middle of a draw. {@code PackVariantFrames}
+     * does.
      */
     public static void pump() {
         RenderSystem.assertOnRenderThread();
@@ -171,7 +158,7 @@ public final class PackVariants {
 
     /** Why no variant can be built right now, or null if one can. */
     @Nullable
-    public static String unavailableReason() {
+    private static String unavailableReason() {
         if (hooksBroken != null) return hooksBroken;
         WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
         if (!(pipeline instanceof IrisRenderingPipeline)) return NO_PACK;
@@ -228,13 +215,12 @@ public final class PackVariants {
         }
         if (source.isEmpty()) {
             return new Slot(failed(key, name, "the pack has no program for " + key.source()
-                    + ", so Iris draws it with a fallback shader", PackVariantTimings.NONE), null);
+                    + ", so Iris draws it with a fallback shader"), null);
         }
         if (key.isShadow() && !pipeline.hasShadowRenderTargets()) {
-            return new Slot(failed(key, name, "the pack has no shadow pass", PackVariantTimings.NONE), null);
+            return new Slot(failed(key, name, "the pack has no shadow pass"), null);
         }
 
-        long started = System.nanoTime();
         Map<PatchShaderType, String> patched;
         try {
             patched = Objects.requireNonNull(patch(pipeline, access, source.get(), key.setup(), name),
@@ -242,72 +228,56 @@ public final class PackVariants {
         } catch (LinkageError e) {
             return new Slot(disable("Iris's TransformPatcher.patchVanilla changed: " + e), null);
         } catch (RuntimeException e) {
-            return new Slot(failed(key, name, "Iris failed to patch the pack's program: " + describe(e),
-                    PackVariantTimings.NONE), null);
+            return new Slot(failed(key, name, "Iris failed to patch the pack's program: " + describe(e)), null);
         }
-        long patchNanos = System.nanoTime() - started;
-        CompletableFuture<Rewritten> rewriting;
+        CompletableFuture<Map<PatchShaderType, String>> rewriting;
         try {
-            rewriting = CompletableFuture.supplyAsync(() -> {
-                long start = System.nanoTime();
-                Map<PatchShaderType, String> out = PackVariantRequest.rewrite(spec, patched);
-                return new Rewritten(out, System.nanoTime() - start);
-            }, Util.backgroundExecutor());
+            rewriting = CompletableFuture.supplyAsync(() -> PackVariantRequest.rewrite(spec, patched),
+                    Util.backgroundExecutor());
         } catch (RejectedExecutionException e) {
-            return new Slot(failed(key, name, "cannot start the rewrite: " + describe(e),
-                    new PackVariantTimings(patchNanos, 0, 0, 0, 0, false)), null);
+            return new Slot(failed(key, name, "cannot start the rewrite: " + describe(e)), null);
         }
-        var build = new Build(pipeline, key, spec, name, source, patched, rewriting, started, patchNanos);
-        return new Slot(new PackVariant(PackVariant.Status.PENDING, null, name, null,
-                new PackVariantTimings(patchNanos, 0, 0, 0, 0, false)), build);
+        var build = new Build(pipeline, key, spec, name, source, patched, rewriting);
+        return new Slot(new PackVariant(PackVariant.Status.PENDING, null, name, null), build);
     }
 
     /**
-     * Hands a build's rewritten vertex and fragment stages to the driver, waiting for the rewrite if it is not done.
-     * False, with the slot failed, if the rewrite failed.
+     * Hands the vertex and fragment stages of a build whose rewrite is done to the driver. False, with the slot failed,
+     * if that was not possible.
      */
     private static boolean submit(Slot slot) {
         Build build = Objects.requireNonNull(slot.build);
-        if (build.submitted()) return true;
-        Rewritten rewritten;
+        Map<PatchShaderType, String> rewritten;
         try {
             rewritten = build.rewriting.join();
         } catch (CompletionException | CancellationException e) {
             slot.build = null;
             slot.variant = failed(build.key, build.name,
-                    "the rewrite failed: " + describe(e.getCause() != null ? e.getCause() : e),
-                    new PackVariantTimings(build.patchNanos, 0, 0, 0, 0, false));
+                    "the rewrite failed: " + describe(e.getCause() != null ? e.getCause() : e));
             return false;
         }
-        String vertexSource = rewritten.sources().get(PatchShaderType.VERTEX);
-        String fragmentSource = rewritten.sources().get(PatchShaderType.FRAGMENT);
+        String vertexSource = rewritten.get(PatchShaderType.VERTEX);
+        String fragmentSource = rewritten.get(PatchShaderType.FRAGMENT);
         if (vertexSource == null || fragmentSource == null) {
             slot.build = null;
-            slot.variant = failed(build.key, build.name, "the rewrite dropped the vertex or fragment stage",
-                    new PackVariantTimings(build.patchNanos, rewritten.nanos(), 0, 0, 0, false));
+            slot.variant = failed(build.key, build.name, "the rewrite dropped the vertex or fragment stage");
             return false;
         }
-        long start = System.nanoTime();
         build.vertex = compile(GL20.GL_VERTEX_SHADER, vertexSource);
         build.fragment = compile(GL20.GL_FRAGMENT_SHADER, fragmentSource);
-        build.rewriteNanos = rewritten.nanos();
-        build.rewritten = rewritten.sources();
+        build.rewritten = rewritten;
         if (build.vertex == 0 || build.fragment == 0) {
             build.delete();
             slot.build = null;
-            slot.variant = failed(build.key, build.name, "the driver made no shader object",
-                    new PackVariantTimings(build.patchNanos, build.rewriteNanos, 0, 0, 0, false));
+            slot.variant = failed(build.key, build.name, "the driver made no shader object");
             return false;
         }
         // A program with more stages than these two is linked by Iris, with the stages it compiles itself.
-        if (Boolean.TRUE.equals(parallelCompile) && rewritten.sources().get(PatchShaderType.GEOMETRY) == null
-                && rewritten.sources().get(PatchShaderType.TESS_CONTROL) == null
-                && rewritten.sources().get(PatchShaderType.TESS_EVAL) == null) {
+        if (Boolean.TRUE.equals(parallelCompile) && rewritten.get(PatchShaderType.GEOMETRY) == null
+                && rewritten.get(PatchShaderType.TESS_CONTROL) == null
+                && rewritten.get(PatchShaderType.TESS_EVAL) == null) {
             build.prelink = prelink(build.key.setup(), build.vertex, build.fragment);
         }
-        build.submitNanos = System.nanoTime() - start;
-        slot.variant = new PackVariant(PackVariant.Status.PENDING, null, build.name, null,
-                new PackVariantTimings(build.patchNanos, build.rewriteNanos, build.submitNanos, 0, 0, false));
         return true;
     }
 
@@ -393,13 +363,12 @@ public final class PackVariants {
     private static void finish(Slot slot) {
         Build build = Objects.requireNonNull(slot.build);
         slot.build = null;
-        long linkStart = System.nanoTime();
         String name = build.name;
         PackProgramKey key = build.key;
         String problem = problem(build);
         if (problem != null) {
             build.delete();
-            slot.variant = failed(key, name, problem, build.timings(linkStart, false));
+            slot.variant = failed(key, name, problem);
             return;
         }
         // getOrCreate finds these by name and links them instead of compiling the sources again.
@@ -440,7 +409,6 @@ public final class PackVariants {
             if (request.adopted() && shader != null) build.prelink = 0;
             build.deletePrelink();
         }
-        var timings = build.timings(linkStart, request.adopted());
 
         if (broken != null) {
             releaseStages(name);
@@ -451,7 +419,7 @@ public final class PackVariants {
             // Nothing owns the stages compiled before the failure. Out of our reach, and leaked: the GL id of a stage
             // that failed to compile, and a program Iris linked itself if its setup threw after that.
             releaseStages(name);
-            slot.variant = failed(key, name, describe(error), timings);
+            slot.variant = failed(key, name, describe(error));
             return;
         }
         if (!request.hookRan()) {
@@ -465,7 +433,7 @@ public final class PackVariants {
             // it would draw with the blend the pack or Iris gives its kind: additive, for the glowing eyes
             releaseStages(name);
             slot.variant = failed(key, name, "KilaGraph's blend hooks in ShaderCreator.create did not run "
-                    + "(unsupported Iris version?)", timings);
+                    + "(unsupported Iris version?)");
             return;
         }
         if (request.mismatched()) {
@@ -478,14 +446,12 @@ public final class PackVariants {
             // pipeline; its stages go now so nothing can pick them up by name.
             String log = GlStateManager.glGetProgramInfoLog(program, INFO_LOG_MAX);
             releaseStages(name);
-            slot.variant = failed(key, name, "link failed: " + (log == null ? "" : log.strip()), timings);
+            slot.variant = failed(key, name, "link failed: " + (log == null ? "" : log.strip()));
             return;
         }
-        LOGGER.debug("[KilaGraph] built pack variant {}: {} ms on the render thread ({} ms linking), {} ms in the "
-                        + "background, background link {}", name, timings.blockingNanos() / 1e6,
-                timings.linkNanos() / 1e6, timings.waitNanos() / 1e6,
+        LOGGER.debug("[KilaGraph] built pack variant {}, background link {}", name,
                 !prelinked ? "none" : request.adopted() ? "taken by Iris" : "not taken");
-        slot.variant = new PackVariant(PackVariant.Status.READY, shader, name, null, timings);
+        slot.variant = new PackVariant(PackVariant.Status.READY, shader, name, null);
         slot.pipeline = build.pipeline;
     }
 
@@ -532,13 +498,13 @@ public final class PackVariants {
         if (stage != null) stage.close();
     }
 
-    private static PackVariant failed(PackProgramKey key, String name, String error, PackVariantTimings timings) {
+    private static PackVariant failed(PackProgramKey key, String name, String error) {
         LOGGER.warn("[KilaGraph] pack variant {} of {} failed: {}", name, key, error);
-        return new PackVariant(PackVariant.Status.FAILED, null, name, error, timings);
+        return new PackVariant(PackVariant.Status.FAILED, null, name, error);
     }
 
     private static PackVariant unavailable(String reason) {
-        return new PackVariant(PackVariant.Status.UNAVAILABLE, null, "", reason, PackVariantTimings.NONE);
+        return new PackVariant(PackVariant.Status.UNAVAILABLE, null, "", reason);
     }
 
     private static PackVariant disable(String reason) {
@@ -616,8 +582,6 @@ public final class PackVariants {
         }
     }
 
-    private record Rewritten(Map<PatchShaderType, String> sources, long nanos) {}
-
     /** A build: rewriting in the background, then {@linkplain #submitted() submitted} and compiling in the driver. */
     private static final class Build {
         final IrisRenderingPipeline pipeline;
@@ -627,14 +591,10 @@ public final class PackVariants {
         final Optional<ProgramSource> source;
         /** Iris's patched sources the rewrite started from. */
         final Map<PatchShaderType, String> patched;
-        final CompletableFuture<Rewritten> rewriting;
-        final long started;
-        final long patchNanos;
+        final CompletableFuture<Map<PatchShaderType, String>> rewriting;
         /** What {@link #vertex} / {@link #fragment} were compiled from; null until submitted. */
         @Nullable
         Map<PatchShaderType, String> rewritten;
-        long rewriteNanos;
-        long submitNanos;
         int vertex;
         int fragment;
         /** {@link #prelink}'s program, or 0. */
@@ -642,7 +602,7 @@ public final class PackVariants {
 
         Build(IrisRenderingPipeline pipeline, PackProgramKey key, PackVariantSpec spec, String name,
               Optional<ProgramSource> source, Map<PatchShaderType, String> patched,
-              CompletableFuture<Rewritten> rewriting, long started, long patchNanos) {
+              CompletableFuture<Map<PatchShaderType, String>> rewriting) {
             this.pipeline = pipeline;
             this.key = key;
             this.spec = spec;
@@ -650,8 +610,6 @@ public final class PackVariants {
             this.source = source;
             this.patched = patched;
             this.rewriting = rewriting;
-            this.started = started;
-            this.patchNanos = patchNanos;
         }
 
         boolean submitted() {
@@ -672,11 +630,6 @@ public final class PackVariants {
         void deletePrelink() {
             if (prelink != 0) GL20.glDeleteProgram(prelink);
             prelink = 0;
-        }
-
-        PackVariantTimings timings(long linkStart, boolean linkedInBackground) {
-            return new PackVariantTimings(patchNanos, rewriteNanos, submitNanos, linkStart - started,
-                    System.nanoTime() - linkStart, linkedInBackground);
         }
     }
 }

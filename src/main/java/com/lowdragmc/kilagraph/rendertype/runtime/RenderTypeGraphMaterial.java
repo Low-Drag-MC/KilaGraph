@@ -117,15 +117,10 @@ public final class RenderTypeGraphMaterial implements AutoCloseable {
      *  editor preview) must then enable the light layer itself; the RenderType path binds it via its shard. */
     public boolean usesLightmap() { return usesLightmap; }
 
-    /** Re-bake baked defaults from a freshly compiled graph with the same content hash (value-only edit). */
+    /** Re-bake baked defaults from a freshly compiled graph with the same content hash (value-only edit). Those of the
+     *  surface a material was built with stay: build it again for these. */
     public void refreshDefaults(CompiledShaderGraph compiled) {
         values.bakeDefaults(compiled);
-    }
-
-    /** {@link #refreshDefaults(CompiledShaderGraph)} for a material built with the graph's surface. */
-    public void refreshDefaults(CompiledShaderGraph compiled, CompiledSurface surface) {
-        values.bakeDefaults(compiled);
-        if (pack != null) values.bakeDefaults(surface);
     }
 
     // ---- uniform / texture setters (by EXPOSED variable display name) -------------------------

@@ -77,7 +77,7 @@ final class PackTerrainAsEntity {
     static String fragment(String patched) {
         Map<Role, String> reads = Map.of(Role.ALBEDO, ALBEDO);
         String source = PackSamplerRewriter.redirect(
-                PackSamplerRewriter.forwardSamplerArguments(patched, reads.keySet()).source(), reads).source();
+                PackSamplerRewriter.forwardSamplerArguments(patched, reads.keySet()), reads);
         source = PackSurfaceInjector.renameReads(source, "iris_ColorModulator", WHITE);
         source = PackSurfaceInjector.renameMain(source, PackSurfaceInjector.PACK_MAIN);
         String vertexColor = varying(patched, "iris_vertexColor");

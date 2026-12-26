@@ -37,11 +37,14 @@ final class PackPrograms {
      */
     record Route(PackProgramKey program, boolean waits) {}
 
+    /** Both routes of one program, made once: asked for on every draw. */
+    private record Routes(Route atOnce, Route waiting) {}
+
     private static final Logger LOGGER = LogUtils.getLogger();
 
     // the answers in the pipeline whose serial this is
     private static final Map<ShaderKey, Boolean> REPLACES = new EnumMap<>(ShaderKey.class);
-    private static final Map<ShaderKey, PackProgramKey> SEE_THROUGH = new EnumMap<>(ShaderKey.class);
+    private static final Map<ShaderKey, Routes> SEE_THROUGH = new EnumMap<>(ShaderKey.class);
     @Nullable
     private static PackGlow glow;
     @Nullable
@@ -111,19 +114,21 @@ final class PackPrograms {
      */
     static Route seeThrough(IrisRenderingPipeline pipeline, ShaderKey key, PackProgramKey water) {
         validate(pipeline);
-        PackProgramKey program = SEE_THROUGH.get(key);
-        if (program == null) {
+        Routes routes = SEE_THROUGH.get(key);
+        if (routes == null) {
             // what Iris draws with where the pack has no program at all blends as the draw does
             boolean blends = declares(pipeline, key, true,
                     (directives, b) -> PackBlends.showsThrough(directives.getDrawBuffers(), b.whole(), b.perBuffer()));
             // its own: what Iris falls back to is the program of what is opaque there
             boolean has = ((IrisRenderingPipelineAccessor) pipeline).kilagraph$resolver().has(water.source());
-            program = blends || !has ? PackProgramKey.of(key) : water;
-            SEE_THROUGH.put(key, program);
+            PackProgramKey program = blends || !has ? PackProgramKey.of(key) : water;
+            routes = new Routes(new Route(program, false), new Route(program, true));
+            SEE_THROUGH.put(key, routes);
         }
         // a pack can have Iris hold back its see-through entities until then, not the hands
-        return new Route(program, program == water
-                || water.terrainAsEntity() && WorldRenderingSettings.INSTANCE.shouldSeparateEntityDraws());
+        boolean waits = routes.waiting().program() == water
+                || water.terrainAsEntity() && WorldRenderingSettings.INSTANCE.shouldSeparateEntityDraws();
+        return waits ? routes.waiting() : routes.atOnce();
     }
 
     private static void validate(IrisRenderingPipeline pipeline) {

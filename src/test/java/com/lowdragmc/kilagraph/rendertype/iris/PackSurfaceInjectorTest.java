@@ -7,7 +7,6 @@ import com.lowdragmc.kilagraph.rendertype.compiler.MaterialUniformLayout;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderStage;
 import com.lowdragmc.kilagraph.rendertype.compiler.StageAffinity;
 import com.lowdragmc.kilagraph.rendertype.compiler.StageError;
-import com.lowdragmc.kilagraph.rendertype.iris.PackSamplerRewriter.Role;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -193,6 +192,19 @@ class PackSurfaceInjectorTest {
         });
     }
 
+    /** The vertex stage drawing the surface, not into a shadow map and with no geometry stage after it. */
+    private static String vertex(PackSurfaceInjector injector, String pack) {
+        return injector.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.SURFACE, false);
+    }
+
+    private static String fragment(PackSurfaceInjector injector, String pack) {
+        return fragment(injector, pack, PackSurfaceOutput.SURFACE);
+    }
+
+    private static String fragment(PackSurfaceInjector injector, String pack, PackSurfaceOutput output) {
+        return injector.fragment(pack, output, null, false);
+    }
+
     /** The body of the definition {@code signature} (not a forward declaration of it). */
     private static String body(String source, String signature) {
         int start = source.indexOf(signature + " {");
@@ -210,7 +222,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void vertexMainRunsTheGraphFirstFromTheProgramsAttributes() {
-        String out = injector(surface(false)).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface(false)), PACK_VSH);
         assertTrue(body(out, "void main()").startsWith("\n\tkg_vertexHost();\n\tiris_vertexColor"), out);
         String host = body(out, "void kg_vertexHost()");
         assertTrue(host.contains("kg_in_UV0 = vec2(iris_UV0);"), host);
@@ -227,7 +239,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void packReadsThePositionAndNormalTheGraphMoved() {
-        String out = injector(surface(true)).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface(true)), PACK_VSH);
         assertTrue(out.contains("return (iris_ProjMat * iris_ModelViewMat) * vec4(kg_hostPosition(), 1.0f);"), out);
         assertTrue(out.contains("normal = normalize(kg_hostNormal());"), out);
         assertTrue(out.contains("in vec3 iris_Position;\n"), "declarations are not reads");
@@ -239,7 +251,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void packReadsItsOwnPositionWhenTheGraphLeavesIt() {
-        String out = injector(surface(false)).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface(false)), PACK_VSH);
         assertTrue(out.contains("vec4(iris_Position, 1.0f)"), out);
         assertFalse(out.contains("kg_hostPosition"), out);
         assertFalse(out.contains("kg_hostNormal"), out);
@@ -252,21 +264,20 @@ class PackSurfaceInjectorTest {
         var lit = injector(surface(false));
         var unlit = injector(surface(Settings.ShadingModel.UNLIT, false, map("ColorModulator", GlslType.VEC4,
                 "GameTime", GlslType.FLOAT), List.of("minecraft:fog.glsl"), false, List.of(), List.of()));
-        assertTrue(lit.vertex(pack, ENTITY_ATTRIBUTES, false).source()
-                .contains("light = vec2(iris_UV2) / 256.0;"));
-        for (String out : List.of(unlit.vertex(pack, ENTITY_ATTRIBUTES, false).source(),
-                lit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.EMISSION, false).source())) {
+        assertTrue(vertex(lit, pack).contains("light = vec2(iris_UV2) / 256.0;"));
+        for (String out : List.of(vertex(unlit, pack),
+                lit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.EMISSION, false))) {
             assertTrue(out.contains("light = vec2(ivec2(240)) / 256.0;"), out);
             assertTrue(body(out, "void kg_vertexHost()").contains("kg_in_UV2 = ivec2(iris_UV2);"),
                     "the graph itself reads the real light");
         }
-        assertTrue(unlit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.SURFACE, true).source()
+        assertTrue(unlit.vertex(pack, ENTITY_ATTRIBUTES, false, PackSurfaceOutput.SURFACE, true)
                 .contains("light = vec2(iris_UV2) / 256.0;"), "no lamp to a pack that voxelises its shadow pass");
     }
 
     @Test
     void packVertexColourAndModulatorReadOne() {
-        String out = injector(surface(false)).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface(false)), PACK_VSH);
         assertTrue(out.contains("glColor = (vec4(1.0) * vec4(1.0));"), out);
         assertTrue(out.contains("iris_vertexColor = vec4(1.0);"), out);
         assertTrue(out.contains("in vec4 iris_Color;\n"));
@@ -276,11 +287,11 @@ class PackSurfaceInjectorTest {
     @Test
     void missingAttributeIsDeclaredWhenTheFormatHasIt() {
         String pack = PACK_VSH.replace("in vec4 at_tangent;\n", "");
-        String out = injector(surface(false)).vertex(pack, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface(false)), pack);
         assertTrue(out.contains("void kg_vertexHost();\nin vec4 at_tangent;\n"), out);
         var noTangent = Set.of("iris_Position", "iris_Color", "iris_UV0", "iris_UV2", "iris_Normal");
         var error = assertThrows(IllegalArgumentException.class,
-                () -> injector(surface(false)).vertex(pack, noTangent, false));
+                () -> injector(surface(false)).vertex(pack, noTangent, false, PackSurfaceOutput.SURFACE, false));
         assertTrue(error.getMessage().contains("at_tangent"), error.getMessage());
     }
 
@@ -288,7 +299,7 @@ class PackSurfaceInjectorTest {
     void builtinsReachIrisUniformsConstantsAndOurOwn() {
         var surface = surface(false, map("ColorModulator", GlslType.VEC4, "GameTime", GlslType.FLOAT,
                 "FogStart", GlslType.FLOAT, "kg_IViewMat", GlslType.MAT4), List.of(), false, List.of(), List.of());
-        String out = injector(surface).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface), PACK_VSH);
         String definitions = out.substring(out.lastIndexOf(PackSurfaceInjector.MARKER));
         // the pack declares iris_ColorModulator already, not iris_FogStart
         assertTrue(definitions.contains("#define ColorModulator iris_ColorModulator\n"), definitions);
@@ -301,7 +312,7 @@ class PackSurfaceInjectorTest {
         assertFalse(definitions.contains("#define kg_IViewMat"), definitions);
         assertTrue(definitions.endsWith("#undef ColorModulator\n#undef GameTime\n#undef FogStart\n"), definitions);
 
-        String fragment = injector(surface).fragment(PACK_FSH).source();
+        String fragment = fragment(injector(surface), PACK_FSH);
         String fragmentDefinitions = fragment.substring(fragment.lastIndexOf(PackSurfaceInjector.MARKER));
         assertTrue(fragmentDefinitions.contains("#define ModelOffset vec3(0.0)\n"), fragmentDefinitions);
         assertTrue(fragmentDefinitions.contains("#define ModelViewMat iris_ModelViewMat\n"), fragmentDefinitions);
@@ -312,7 +323,7 @@ class PackSurfaceInjectorTest {
     void integerCameraBlockIsDeclaredAsItsOwnType() {
         var surface = surface(false, map("kg_CameraBlockPosInt", GlslType.IVEC3), List.of(), false, List.of(), List.of());
         assertNull(PackSurfaceInjector.unsupportedReason(surface));
-        String out = injector(surface).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface), PACK_VSH);
         assertEquals(1, count(out, "uniform ivec3 kg_CameraBlockPosInt;"), out);
     }
 
@@ -320,7 +331,7 @@ class PackSurfaceInjectorTest {
     void includesAreInlinedOnceRenamedAndWithoutVersion() {
         var surface = surface(false, map(), List.of("minecraft:fog.glsl", "minecraft:fog.glsl"), false, List.of(),
                 List.of());
-        String out = injector(surface).vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector(surface), PACK_VSH);
         assertEquals(1, count(out, "#version"));
         assertEquals(1, count(out, "float fog_distance(vec3 pos, int shape)"));
         assertTrue(out.contains("#define fog_distance kgi_fog_distance\n"), out);
@@ -337,7 +348,7 @@ class PackSurfaceInjectorTest {
             case "a:inner.glsl" -> "#version 150\nfloat inner() { return 1.0; }\n";
             default -> throw new IllegalArgumentException(path);
         });
-        String out = injector.vertex(PACK_VSH, ENTITY_ATTRIBUTES, false).source();
+        String out = vertex(injector, PACK_VSH);
         assertTrue(out.indexOf("float inner() {") < out.indexOf("float outer() {"), out);
         assertFalse(out.contains("moj_import"), out);
     }
@@ -377,12 +388,12 @@ class PackSurfaceInjectorTest {
     @Test
     void geometryStageHandsTheVaryingsOfTheVertexItEmits() {
         var injector = injector(surface(false));
-        String vertex = injector.vertex(PACK_VSH, ENTITY_ATTRIBUTES, true).source();
+        String vertex = injector.vertex(PACK_VSH, ENTITY_ATTRIBUTES, true, PackSurfaceOutput.SURFACE, false);
         assertTrue(vertex.contains("#define kg_v_uv0 kg_vv_uv0\nout vec2 kg_vv_uv0;\n"), vertex);
         assertFalse(vertex.contains("out vec2 kg_v_uv0;"), vertex);
         assertTrue(vertex.endsWith("#undef kg_v_fog\n"), vertex);
 
-        String out = injector.geometry(PACK_GSH).source();
+        String out = injector.geometry(PACK_GSH);
         assertTrue(out.contains("in vec2 kg_vv_uv0[];\nout vec2 kg_v_uv0;\n"), out);
         assertTrue(out.indexOf("in vec2 kg_vv_uv0[];") < out.indexOf("layout(triangles) in;"), out);
         assertTrue(out.contains("gl_Position = kg_gsAt(gl_in[1].gl_Position + offset, int(1));"), out);
@@ -400,7 +411,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void fragmentMainEvaluatesTheSurfaceOnceFirst() {
-        String out = injector(surface(false)).fragment(PACK_FSH).source();
+        String out = fragment(injector(surface(false)), PACK_FSH);
         assertTrue(body(out, "void main()").startsWith("\n\tkg_surfaceHost();\n\tfloat iris_vertexColorAlpha"), out);
         assertTrue(out.contains("kg_Surface kg_s;\nvoid kg_surfaceHost() {\n    kg_s = kg_surface();\n}\n"), out);
         assertTrue(out.indexOf("void kg_surfaceHost();") < out.indexOf("uniform sampler2D tex;"));
@@ -409,23 +420,25 @@ class PackSurfaceInjectorTest {
 
     @Test
     void everyReadOfThePacksTexturesReturnsTheSurface() {
-        var result = injector(surface(false)).fragment(PACK_FSH);
-        String out = result.source();
+        String out = fragment(injector(surface(false)), PACK_FSH);
         assertTrue(out.contains("vec4 color = kg_readAlbedo(texCoord) * glColor;"), out);
         assertTrue(out.contains("vec3 skin = kg_readAlbedo(ivec2(0, 0), 0).rgb;"), out);
         assertTrue(out.contains("vec4 n = kgc_normals_0_pick(texCoord, 0.0);"), out);
         assertTrue(out.contains("return kg_readNormals(coord, lod);"), out);
         assertTrue(out.contains("vec4 s = kg_readSpecularGather(texCoord, 3);"), out);
-        assertEquals(Map.of(Role.ALBEDO, 2, Role.NORMALS, 1, Role.SPECULAR, 1), result.sites());
-        assertEquals(List.of("kgc_normals_0_pick <- pick"), result.clones());
-        assertTrue(result.residualReads().isEmpty(), result.residualReads().toString());
+        String pack = out.substring(out.indexOf("uniform mat4 iris_ModelViewMat;"), out.lastIndexOf(PackSurfaceInjector.MARKER));
+        assertEquals(4, count(pack, "kg_read"), pack);
+        assertEquals(1, count(pack, "vec4 kgc_"), "one of its functions is copied: " + pack);
+        for (String sampler : List.of("tex", "normals", "specular")) {
+            assertFalse(pack.contains("(" + sampler + ","), "none left on the pack's own: " + pack);
+        }
         // the pack's colour modulator reads 1; the graph applies its own
         assertTrue(out.contains("iris_FragData0 = color * vec4(1.0) + "), out);
     }
 
     @Test
     void readsAreTheSurfaceEncodedLabPbr() {
-        String out = injector(surface(false)).fragment(PACK_FSH).source();
+        String out = fragment(injector(surface(false)), PACK_FSH);
         assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.albedo, kg_s.alpha);\n}"));
         assertTrue(out.contains("return vec4(normalize(kg_s.normal).xy * 0.5 + 0.5, kg_s.ao, kg_s.height);"));
         assertTrue(out.contains("kg_s.metallic >= 0.5 ? 1.0 : min(kgv_gloss, 0.04)"), out);
@@ -441,7 +454,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void emissionOutputIsTheEmissionColourWhereThereIsAny() {
-        String out = injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.EMISSION).source();
+        String out = fragment(injector(surface(false)), PACK_FSH, PackSurfaceOutput.EMISSION);
         assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.emissionColor, kg_s.alpha);\n}"),
                 out);
         String host = body(out, "void kg_surfaceHost()");
@@ -454,8 +467,8 @@ class PackSurfaceInjectorTest {
     /** Where a glow goes into a layer over the surface, its alpha would hide what it only faintly glows over. */
     @Test
     void anOverlaidGlowIsOnlyJustOpaqueEnoughToBeDrawn() {
-        String host = body(injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.EMISSION, null, true)
-                .source(), "void kg_surfaceHost()");
+        String host = body(injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.EMISSION, null, true),
+                "void kg_surfaceHost()");
         assertTrue(host.endsWith("kg_s.alpha = min(kg_s.alpha, 0.11);\n    if (kgv_cut) kg_s.alpha = 0.0;"), host);
     }
 
@@ -464,7 +477,7 @@ class PackSurfaceInjectorTest {
     void whatTheGraphDiscardsGoesAfterThePacksCode() {
         String cut = FRAGMENT_SOURCE.replace("    kg_Surface kg_s;\n",
                 "    // discard below it\n    if (f_0.a < 0.5) discard;\n    kg_Surface kg_s;\n");
-        String out = injector(surface(cut, false)).fragment(PACK_FSH).source();
+        String out = fragment(injector(surface(cut, false)), PACK_FSH);
         assertTrue(out.contains("bool kgv_cut = false;\n"), out);
         assertTrue(out.indexOf("bool kgv_cut = false;\n") < out.indexOf("if (f_0.a < 0.5) kgv_cut = true;"), out);
         assertTrue(body(out, "void kg_surfaceHost()").endsWith("if (kgv_cut) kg_s.alpha = 0.0;"), out);
@@ -475,14 +488,14 @@ class PackSurfaceInjectorTest {
         assertEquals(1, count(out, "discard;"));
 
         // one that discards nothing leaves the depth test where it is
-        String whole = injector(surface(false)).fragment(PACK_FSH).source();
+        String whole = fragment(injector(surface(false)), PACK_FSH);
         assertFalse(whole.contains("discard") || whole.contains("kgv_cut") || whole.contains("kgv_packMain"), whole);
     }
 
     @Test
     void anEmissivenessBlockSetsTheStrengthOfTheGlow() {
-        String host = body(injector(surface(FRAGMENT_SOURCE, true))
-                .fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source(), "void kg_surfaceHost()");
+        String host = body(fragment(injector(surface(FRAGMENT_SOURCE, true)), PACK_FSH,
+                PackSurfaceOutput.SURFACE_AND_EMISSION), "void kg_surfaceHost()");
         assertTrue(host.contains("float kgv_share = sqrt(clamp(kg_s.emission, 0.0, 1.0)) "
                 + "* min(kgv_strength * 32.0, 1.0);"), host);
         assertFalse(host.contains("kg_s.emission ="), host);
@@ -491,7 +504,7 @@ class PackSurfaceInjectorTest {
 
     @Test
     void theSurfaceCanCarryItsEmissionColour() {
-        String out = injector(surface(false)).fragment(PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION).source();
+        String out = fragment(injector(surface(false)), PACK_FSH, PackSurfaceOutput.SURFACE_AND_EMISSION);
         assertTrue(out.contains("vec4 kg_readAlbedo(vec2 kgv_uv) {\n    return vec4(kg_s.albedo, kg_s.alpha);\n}"), out);
         String host = body(out, "void kg_surfaceHost()");
         assertTrue(host.contains("float kgv_share = min(kgv_strength, 1.0);"), host);
@@ -499,7 +512,7 @@ class PackSurfaceInjectorTest {
                 + "kgv_share * (2.0 - kgv_share));"), host);
         assertTrue(host.contains("kg_s.emission = kgv_share * kgv_share;"), host);
         assertFalse(host.contains("discard"), "all of the surface is drawn, glowing or not");
-        assertFalse(injector(surface(false)).fragment(PACK_FSH).source().contains("kgv_glow"));
+        assertFalse(fragment(injector(surface(false)), PACK_FSH).contains("kgv_glow"));
     }
 
     // ---- refusals -------------------------------------------------------------------------------
@@ -525,11 +538,11 @@ class PackSurfaceInjectorTest {
     @Test
     void stageNeedsExactlyOneMain() {
         var injector = injector(surface(false));
-        assertThrows(IllegalArgumentException.class, () -> injector.fragment("#version 330 core\nvoid f() {}\n"));
+        assertThrows(IllegalArgumentException.class, () -> fragment(injector, "#version 330 core\nvoid f() {}\n"));
         assertThrows(IllegalArgumentException.class,
-                () -> injector.fragment("#version 330 core\nvoid main() {}\nvoid main() {}\n"));
+                () -> fragment(injector, "#version 330 core\nvoid main() {}\nvoid main() {}\n"));
         // one in a comment does not count
-        String out = injector.fragment("#version 330 core\n// void main() {}\nvoid main() {\n}\n").source();
+        String out = fragment(injector, "#version 330 core\n// void main() {}\nvoid main() {\n}\n");
         assertEquals(1, count(out, "\tkg_surfaceHost();"), out);
         assertTrue(out.contains("// void main() {}\n"), out);
         assertTrue(out.contains("\nvoid main() {\n\tkg_surfaceHost();\n}"), out);
@@ -539,11 +552,10 @@ class PackSurfaceInjectorTest {
     @Test
     void globalsInitializedFromTheGraphAreRefused() {
         String fragment = PACK_FSH.replace("void main() {", "vec4 early = texture(tex, texCoord);\nvoid main() {");
-        assertThrows(IllegalArgumentException.class, () -> injector(surface(false)).fragment(fragment));
+        assertThrows(IllegalArgumentException.class, () -> fragment(injector(surface(false)), fragment));
         String vertex = PACK_VSH.replace("void main() {", "vec4 early = vec4(iris_Position, 1.0);\nvoid main() {");
-        assertThrows(IllegalArgumentException.class,
-                () -> injector(surface(true)).vertex(vertex, ENTITY_ATTRIBUTES, false));
-        injector(surface(false)).vertex(vertex, ENTITY_ATTRIBUTES, false);
+        assertThrows(IllegalArgumentException.class, () -> vertex(injector(surface(true)), vertex));
+        vertex(injector(surface(false)), vertex);
     }
 
     @Test

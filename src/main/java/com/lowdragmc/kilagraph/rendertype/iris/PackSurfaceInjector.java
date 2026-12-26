@@ -51,7 +51,7 @@ public final class PackSurfaceInjector {
     public static final String HOST_POSITION = "kg_hostPosition";
     public static final String HOST_NORMAL = "kg_hostNormal";
     /** What the pack's texture reads call instead, by role. */
-    public static final Map<Role, String> READS = readFunctions();
+    static final Map<Role, String> READS = readFunctions();
     /** Starts the forward declarations a variant adds after the header. */
     public static final String MARKER = "// KilaGraph surface";
 
@@ -75,15 +75,6 @@ public final class PackSurfaceInjector {
             + "(?:in|out|uniform|attribute|varying)\\s+\\w+\\s+[^=;]*;?\\s*$");
 
     private record Attribute(String name, String type) {}
-
-    /**
-     * @param source        the rewritten stage
-     * @param sites         texture reads redirected, per role (fragment stage only)
-     * @param clones        pack functions copied to take the sampler away, as {@code "copy <- original"}
-     * @param residualReads reads of the roles' samplers still left, by the call they are in (fragment stage only)
-     */
-    public record Result(String source, Map<Role, Integer> sites, List<String> clones,
-                         Map<String, Integer> residualReads) {}
 
     private final CompiledSurface surface;
     private final String vertexIncludes;
@@ -122,11 +113,6 @@ public final class PackSurfaceInjector {
         return null;
     }
 
-    /** The vertex stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}, not into a shadow map. */
-    public Result vertex(String patched, Set<String> attributes, boolean geometry) {
-        return vertex(patched, attributes, geometry, PackSurfaceOutput.SURFACE, false);
-    }
-
     /**
      * The vertex stage of a variant.
      *
@@ -139,7 +125,7 @@ public final class PackSurfaceInjector {
      *                   light there for a lamp, and put it among the lights it traces
      * @throws IllegalArgumentException if the stage has no single {@code main()}, or the format lacks an input
      */
-    public Result vertex(String patched, Set<String> attributes, boolean geometry, PackSurfaceOutput output,
+    public String vertex(String patched, Set<String> attributes, boolean geometry, PackSurfaceOutput output,
                          boolean shadow) {
         String source = patched;
         if (!shadow && (!surface.settings().isLit() || output == PackSurfaceOutput.EMISSION)) {
@@ -196,8 +182,7 @@ public final class PackSurfaceInjector {
                     .append(CompiledSurface.OUT_NORMAL).append("; }\n");
         }
         closeDefinitions(definitions, defined);
-        return new Result(PackSamplerRewriter.inject(source, header.toString(), definitions.toString()),
-                Map.of(), List.of(), Map.of());
+        return PackSamplerRewriter.inject(source, header.toString(), definitions.toString());
     }
 
     /**
@@ -206,7 +191,7 @@ public final class PackSurfaceInjector {
      * was last set from, the first {@code [index]} in that assignment ({@code gl_in[2].gl_Position},
      * {@code offsets[i]}), or of the last such vertex when an assignment has no index.
      */
-    public Result geometry(String patched) {
+    public String geometry(String patched) {
         BitSet comments = PackSamplerRewriter.comments(patched);
         StringBuilder source = new StringBuilder(patched.length() + 256);
         Matcher m = Pattern.compile("(?<![\\w.])(gl_Position\\s*=(?!=)\\s*)([^;]*);|(?<![\\w.])EmitVertex\\s*\\(\\s*\\)")
@@ -247,8 +232,7 @@ public final class PackSurfaceInjector {
                 + "vec4 " + GEOMETRY_AT + "(vec4 kgv_position, int kgv_vertex) {\n"
                 + "    kg_gsVertex = kgv_vertex;\n    return kgv_position;\n}\n"
                 + "void " + GEOMETRY_EMIT + "() {\n" + copies + "    EmitVertex();\n}\n";
-        return new Result(PackSamplerRewriter.inject(source.toString(), header.toString(), definitions),
-                Map.of(), List.of(), Map.of());
+        return PackSamplerRewriter.inject(source.toString(), header.toString(), definitions);
     }
 
     private static final String GEOMETRY_AT = "kg_gsAt";
@@ -276,16 +260,6 @@ public final class PackSurfaceInjector {
         return varying.replaceFirst("^kg_v_", "kg_vv_");
     }
 
-    /** The fragment stage of a variant drawing the {@linkplain PackSurfaceOutput#SURFACE surface}. */
-    public Result fragment(String patched) {
-        return fragment(patched, PackSurfaceOutput.SURFACE);
-    }
-
-    /** {@link #fragment(String, PackSurfaceOutput, String, boolean)} for a program that needs nothing of the two last. */
-    public Result fragment(String patched, PackSurfaceOutput output) {
-        return fragment(patched, output, null, false);
-    }
-
     /**
      * The fragment stage of a variant.
      *
@@ -297,13 +271,12 @@ public final class PackSurfaceInjector {
      *                 says ({@link PackPrograms#overlaysGlow})
      * @throws IllegalArgumentException if the stage has no single {@code main()}
      */
-    public Result fragment(String patched, PackSurfaceOutput output, @Nullable String flash, boolean overlaid) {
+    public String fragment(String patched, PackSurfaceOutput output, @Nullable String flash, boolean overlaid) {
         boolean emission = output == PackSurfaceOutput.EMISSION;
-        var forwarded = PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet());
-        var redirect = PackSamplerRewriter.redirect(forwarded.source(), READS);
-        requireInFunctions(redirect.source(), READS.values());
-        String source = renameReads(redirect.source(), "iris_ColorModulator", "vec4(1.0)");
-        Map<String, Integer> residual = PackSamplerRewriter.residualReads(source, READS.keySet());
+        String source = PackSamplerRewriter.redirect(
+                PackSamplerRewriter.forwardSamplerArguments(patched, READS.keySet()), READS);
+        requireInFunctions(source, READS.values());
+        source = renameReads(source, "iris_ColorModulator", "vec4(1.0)");
         String graph = renameReads(surface.fragmentSource(), "discard", CUT + " = true");
         // only then: a program that may discard has no early depth test
         boolean cuts = emission || !graph.equals(surface.fragmentSource());
@@ -366,8 +339,7 @@ public final class PackSurfaceInjector {
             definitions.append("void main() {\n    ").append(SURFACE_HOST).append("();\n    ").append(PACK_MAIN)
                     .append("();\n    if (").append(CUT).append(") discard;\n}\n");
         }
-        return new Result(PackSamplerRewriter.inject(source, header.toString(), definitions.toString()),
-                redirect.sites(), forwarded.clones(), residual);
+        return PackSamplerRewriter.inject(source, header.toString(), definitions.toString());
     }
 
     // ---- definitions ---------------------------------------------------------------------------

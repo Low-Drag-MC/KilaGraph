@@ -326,7 +326,6 @@ public class ShaderGraphCompiler {
                 || (node instanceof FragmentAlphaBlock || node instanceof FragmentAlphaDiscardBlock) && cutsHoles);
         ShaderExpr push = refractionPush(out);
         ShaderExpr eyeDepth = fragmentEyeDepth();
-        String epilogue = refractionEpilogue();
         if (usesSceneColor) {
             UUID uid = refraction.getNodeModel().getUid();
             stageErrors.put(uid, new StageError(uid, refraction.getDisplayName().getString(), ShaderStage.FRAGMENT,
@@ -335,7 +334,7 @@ public class ShaderGraphCompiler {
 
         placeVertex(vertexStage);
 
-        return program(assembleVertex(), assembleRefraction(out, push, eyeDepth, epilogue));
+        return program(assembleVertex(), assembleRefraction(out, push, eyeDepth));
     }
 
     /**
@@ -506,7 +505,7 @@ public class ShaderGraphCompiler {
      * <p>Each step its own temp, in the order and form the same chain built from nodes takes (Dot, Saturate, Add,
      * Multiply, Apply Fog), so a graph that wrote this lighting out by hand looks the same as lit.</p>
      */
-    protected ShaderExpr vanillaLighting(FragmentOutputs out) {
+    private ShaderExpr vanillaLighting(FragmentOutputs out) {
         ShaderExpr base = out.baseColor != null ? convert(out.baseColor, GlslType.VEC3)
                 : new ShaderExpr("vec3(1.0)", GlslType.VEC3);
         ShaderExpr normal = hoist(GlslType.VEC3, worldSurfaceNormal(out).code());
@@ -550,7 +549,7 @@ public class ShaderGraphCompiler {
      * {@code kg_lightmapColor} varying, as vanilla {@code block.vsh} samples it but without the vertex colour. White
      * without UV2.
      */
-    protected ShaderExpr lightmapColor() {
+    private ShaderExpr lightmapColor() {
         return varyingInput("kg_lightmapColor", GlslType.VEC4,
                 () -> {
                     if (!hasAttribute(KGVertexElements.UV2)) {
@@ -567,7 +566,7 @@ public class ShaderGraphCompiler {
     }
 
     /** The Normal block's normal in world space, or the mesh's own without one; unit length. */
-    protected ShaderExpr worldSurfaceNormal(FragmentOutputs out) {
+    private ShaderExpr worldSurfaceNormal(FragmentOutputs out) {
         if (out.normal == null) {
             return worldSpaceNormal();
         }
@@ -694,18 +693,11 @@ public class ShaderGraphCompiler {
      * returned), where {@code kg_baseColor} and {@code kg_alpha} hold the graph's colour: a discard below a cutoff
      * of the host's own, say. Called in the fragment scope after every block compiled, so uniforms it reads can be
      * declared with {@link #useBuiltinUniform}. Default: none.
+     *
+     * <p>Not part of {@link #compileRefraction()}: a cutoff that suits the surface's colour would keep nearly clear
+     * glass from refracting.</p>
      */
     protected String fragmentEpilogue() {
-        return "";
-    }
-
-    /**
-     * Statements a host adds at the end of {@link #compileRefraction()}'s fragment stage, before {@code
-     * kg_refraction}, the program's output, is written. Apart from {@link #fragmentEpilogue()}, which does not run
-     * there: a cutoff that suits the surface's colour would keep nearly clear glass from refracting. {@code kg_alpha}
-     * exists only in a graph with an Alpha Discard block. Called as {@link #fragmentEpilogue()} is. Default: none.
-     */
-    protected String refractionEpilogue() {
         return "";
     }
 
@@ -1243,7 +1235,7 @@ public class ShaderGraphCompiler {
      * space): see {@link #packTangentBasis}.
      */
     @Nullable
-    protected TangentBasis hostTangentBasis(ShaderExpr n) {
+    private TangentBasis hostTangentBasis(ShaderExpr n) {
         if (!isSurfaceTarget()) {
             return null;
         }
@@ -1470,7 +1462,7 @@ public class ShaderGraphCompiler {
      * The GLSL identifier of the varying named {@code name}: the name itself, or in a surface compile {@code
      * kg_v_<name>}, which a shader pack's program does not declare.
      */
-    protected String varyingIdentifier(String name) {
+    private String varyingIdentifier(String name) {
         return isSurfaceTarget() ? "kg_v_" + name : name;
     }
 
@@ -2364,11 +2356,8 @@ public class ShaderGraphCompiler {
         return sb.toString();
     }
 
-    /**
-     * @param push     the offset in screen heights (vec2)
-     * @param epilogue {@link #refractionEpilogue()}
-     */
-    private String assembleRefraction(FragmentOutputs out, ShaderExpr push, ShaderExpr eyeDepth, String epilogue) {
+    /** @param push the offset in screen heights (vec2) */
+    private String assembleRefraction(FragmentOutputs out, ShaderExpr push, ShaderExpr eyeDepth) {
         StringBuilder sb = openFragment();
         if (out.alphaDiscardCutoff != null) {
             appendAlpha(sb, out);
@@ -2377,7 +2366,6 @@ public class ShaderGraphCompiler {
         String depthBias = orDefault(out.refractionDepthBias, "0.0");
         sb.append("    vec4 kg_refraction = vec4(").append(push.code()).append(", ").append(depthBias).append(", ")
                 .append(eyeDepth.code()).append(" + ").append(depthBias).append(");\n");
-        sb.append(epilogue);
         sb.append("    fragColor = kg_refraction;\n");
         sb.append("}\n");
         return sb.toString();

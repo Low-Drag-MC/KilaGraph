@@ -5,8 +5,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,7 +12,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -24,7 +21,7 @@ import java.util.stream.IntStream;
  * specular-map reads to functions we inject, and place our declarations and definitions. Pure string logic, no Iris
  * or GL types.
  */
-public final class PackSamplerRewriter {
+final class PackSamplerRewriter {
 
     /** The pack textures a variant replaces, and the sampler names packs read them through. */
     public enum Role {
@@ -47,17 +44,6 @@ public final class PackSamplerRewriter {
         }
     }
 
-    /** @param sites call sites rewritten per role; every role that was asked for is present, possibly with 0 */
-    public record Redirect(String source, Map<Role, Integer> sites) {
-        public int sites(Role role) {
-            return sites.getOrDefault(role, 0);
-        }
-
-        public int total() {
-            return sites.values().stream().mapToInt(Integer::intValue).sum();
-        }
-    }
-
     /** Appended to a role's function for the {@code textureGather} reads, which return one component of 4 texels. */
     public static final String GATHER_SUFFIX = "Gather";
 
@@ -67,9 +53,6 @@ public final class PackSamplerRewriter {
     private static final String SAMPLE_FUNCTIONS = "texture(?:2D)?(?:Lod|Grad(?:ARB)?)?|textureLodOffset"
             + "|textureGradOffset|textureOffset|textureProj(?:Lod|Grad)?(?:Offset)?|texelFetch(?:Offset)?";
     private static final String GATHER_FUNCTIONS = "textureGather(?:Offset)?";
-    // what precedes a sampler's name in its declaration, and in a call it is the first argument of
-    private static final Pattern DECLARED = Pattern.compile("\\bsampler\\w*\\s+$");
-    private static final Pattern CALLED = Pattern.compile("(\\w+)\\s*\\(\\s*$");
 
     private PackSamplerRewriter() {}
 
@@ -81,17 +64,14 @@ public final class PackSamplerRewriter {
      * {@link #forwardDeclarations} form. Reads inside comments are left alone.
      *
      * <p>Not recognised, so the pack's texture is still read: a sampler passed to one of the pack's own functions
-     * ({@link #forwardSamplerArguments} turns those into reads first). Check the variant for still active sampler
-     * uniforms, or {@link #residualReads}, to find what is left.</p>
+     * ({@link #forwardSamplerArguments} turns those into reads first).</p>
      */
-    public static Redirect redirect(String source, Map<Role, String> functions) {
-        Map<Role, Integer> sites = new EnumMap<>(Role.class);
+    public static String redirect(String source, Map<Role, String> functions) {
         Map<String, Role> bySampler = new LinkedHashMap<>();
-        for (Map.Entry<Role, String> entry : functions.entrySet()) {
-            sites.put(entry.getKey(), 0);
-            for (String sampler : entry.getKey().samplers()) bySampler.put(sampler, entry.getKey());
+        for (Role role : functions.keySet()) {
+            for (String sampler : role.samplers()) bySampler.put(sampler, role);
         }
-        if (bySampler.isEmpty()) return new Redirect(source, Collections.unmodifiableMap(sites));
+        if (bySampler.isEmpty()) return source;
 
         Pattern reads = Pattern.compile("(?<![\\w.])(" + SAMPLE_FUNCTIONS + "|" + GATHER_FUNCTIONS + ")\\s*\\(\\s*("
                 + String.join("|", bySampler.keySet()) + ")\\s*,\\s*");
@@ -107,19 +87,14 @@ public final class PackSamplerRewriter {
             }
             if (comments.get(m.start()) || shadows.covers(m.group(2), m.start(2))) continue;
             if (out == null) out = new StringBuilder(source.length() + 64);
-            Role role = bySampler.get(m.group(2));
-            String function = functions.get(role) + (m.group(1).startsWith("textureGather") ? GATHER_SUFFIX : "");
+            String function = functions.get(bySampler.get(m.group(2)))
+                    + (m.group(1).startsWith("textureGather") ? GATHER_SUFFIX : "");
             out.append(source, copied, m.start()).append(function).append('(');
             copied = m.end();
-            sites.merge(role, 1, Integer::sum);
         }
-        if (out == null) return new Redirect(source, Collections.unmodifiableMap(sites));
-        out.append(source, copied, source.length());
-        return new Redirect(out.toString(), Collections.unmodifiableMap(sites));
+        if (out == null) return source;
+        return out.append(source, copied, source.length()).toString();
     }
-
-    /** @param clones the functions copied, as {@code "clone <- original"} */
-    public record Forwarded(String source, List<String> clones) {}
 
     // how many levels of a sampler handed on from one function to the next are followed
     private static final int MAX_FORWARD_DEPTH = 8;
@@ -160,22 +135,21 @@ public final class PackSamplerRewriter {
      * (and after its prototype, if it has one), and the calls passing a role's sampler call the copy. Followed through
      * functions that hand the sampler on. Functions whose name is overloaded are left alone.
      */
-    public static Forwarded forwardSamplerArguments(String source, Collection<Role> roles) {
+    public static String forwardSamplerArguments(String source, Collection<Role> roles) {
         Set<String> samplers = new LinkedHashSet<>();
         roles.forEach(role -> samplers.addAll(role.samplers()));
-        List<String> clones = new ArrayList<>();
-        if (samplers.isEmpty()) return new Forwarded(source, List.of());
+        if (samplers.isEmpty()) return source;
         for (int level = 0; level < MAX_FORWARD_DEPTH; level++) {
-            String next = forwardOnce(source, samplers, clones);
+            String next = forwardOnce(source, samplers);
             if (next == null) break;
             source = next;
         }
-        return new Forwarded(source, List.copyOf(clones));
+        return source;
     }
 
     /** One level of {@link #forwardSamplerArguments}; null when there is nothing (more) to forward. */
     @Nullable
-    private static String forwardOnce(String source, Set<String> samplers, List<String> clones) {
+    private static String forwardOnce(String source, Set<String> samplers) {
         BitSet comments = comments(source);
         Map<String, List<Function>> byName = functions(source, comments);
         Shadows shadows = Shadows.of(source, comments, samplers);
@@ -220,7 +194,6 @@ public final class PackSamplerRewriter {
                 // a copy an earlier level made, for a call that was then inside another call's arguments
                 if (!byName.containsKey(clone)) {
                     cloneFunction(source, call, clone, byName.get(call.function().name()), edits);
-                    clones.add(clone + " <- " + call.function().name());
                 }
                 cloneNames.put(call.key(), clone);
             }
@@ -426,35 +399,6 @@ public final class PackSamplerRewriter {
             }
         }
         out.add(list.substring(from));
-        return out;
-    }
-
-    /**
-     * Uses of the roles' samplers left in {@code source}, keyed {@code "function(sampler)"} by the call they are an
-     * argument of, {@code "?(sampler)"} when not directly inside one. What {@link #redirect} does not recognise shows
-     * here; size queries ({@code textureSize}) and declarations are not reads and are left out, so a sampler can stay
-     * an active uniform with nothing counted.
-     */
-    public static Map<String, Integer> residualReads(String source, Collection<Role> roles) {
-        Map<String, Integer> out = new TreeMap<>();
-        List<String> names = roles.stream().flatMap(role -> role.samplers().stream()).toList();
-        if (names.isEmpty()) return out;
-        Matcher m = Pattern.compile("(?<![\\w.])(" + String.join("|", names) + ")(?!\\w)").matcher(source);
-        BitSet comments = null;
-        Shadows shadows = null;
-        while (m.find()) {
-            if (comments == null) {
-                comments = comments(source);
-                shadows = Shadows.of(source, comments, names);
-            }
-            if (comments.get(m.start()) || shadows.covers(m.group(1), m.start())) continue;
-            String before = source.substring(Math.max(0, m.start() - 64), m.start());
-            if (DECLARED.matcher(before).find()) continue;
-            Matcher call = CALLED.matcher(before);
-            String function = call.find() ? call.group(1) : "?";
-            if (function.equals("textureSize")) continue;
-            out.merge(function + "(" + m.group(1) + ")", 1, Integer::sum);
-        }
         return out;
     }
 

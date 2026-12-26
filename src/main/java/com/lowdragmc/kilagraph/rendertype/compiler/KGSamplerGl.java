@@ -36,14 +36,25 @@ public final class KGSamplerGl {
     /** A sampler object to bind: which texture {@code unit} it goes on, and its {@link GlSampler} params. */
     public record Binding(int unit, GlSampler sampler) {}
 
+    // shared: asked for with every texture of every draw
+    private static final GlSampler LINEAR_REPEAT = sampler(GL11.GL_LINEAR, GL11.GL_REPEAT);
+    private static final GlSampler LINEAR_CLAMP = sampler(GL11.GL_LINEAR, GL12.GL_CLAMP_TO_EDGE);
+    private static final GlSampler NEAREST_REPEAT = sampler(GL11.GL_NEAREST, GL11.GL_REPEAT);
+    private static final GlSampler NEAREST_CLAMP = sampler(GL11.GL_NEAREST, GL12.GL_CLAMP_TO_EDGE);
+
     /**
      * The GL params for a {@link SamplerDefault}. Mipmap is intentionally not turned into a mipmapped min-filter:
      * a graph sampler binds an arbitrary {@code TextureManager} texture that usually has no uploaded mip levels,
      * which would sample as black — so filtering stays plain {@code GL_LINEAR}/{@code GL_NEAREST}.
      */
     public static GlSampler params(SamplerDefault def) {
-        int filter = def.filter() == SamplerFilter.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
-        int wrap = def.address() == SamplerAddress.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE;
+        boolean repeat = def.address() == SamplerAddress.REPEAT;
+        return def.filter() == SamplerFilter.LINEAR
+                ? (repeat ? LINEAR_REPEAT : LINEAR_CLAMP)
+                : (repeat ? NEAREST_REPEAT : NEAREST_CLAMP);
+    }
+
+    private static GlSampler sampler(int filter, int wrap) {
         return new GlSampler(filter, filter, wrap, wrap);
     }
 

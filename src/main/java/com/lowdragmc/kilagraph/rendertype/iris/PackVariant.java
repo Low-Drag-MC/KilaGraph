@@ -10,8 +10,7 @@ import org.jetbrains.annotations.Nullable;
  * @param name   the program name; empty when {@link Status#UNAVAILABLE}
  * @param error  why it is not ready
  */
-public record PackVariant(Status status, @Nullable ShaderInstance shader, String name, @Nullable String error,
-                          PackVariantTimings timings) {
+public record PackVariant(Status status, @Nullable ShaderInstance shader, String name, @Nullable String error) {
 
     public enum Status {
         /** The driver is compiling it; {@link PackVariants#pump} links it once that is done. Draw the old way. */

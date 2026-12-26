@@ -109,8 +109,8 @@ public final class PackSurface {
     }
 
     /** @param includes the source of a {@code #moj_import} path ({@code minecraft:fog.glsl}); throws if none */
-    public static PackSurface of(CompiledSurface surface, PackSurfaceOutput output, boolean ownBlend,
-                                 Function<String, String> includes) {
+    private static PackSurface of(CompiledSurface surface, PackSurfaceOutput output, boolean ownBlend,
+                                  Function<String, String> includes) {
         RenderSystem.assertOnRenderThread();
         String unsupported = PackSurfaceInjector.unsupportedReason(surface);
         if (unsupported != null) return new PackSurface(surface, output, null, unsupported, 0, ownBlend);
@@ -247,13 +247,13 @@ public final class PackSurface {
     /** Where the variant for {@code key} is, and why it failed if it did. Starts the build. Render thread. */
     public PackVariant status(PackProgramKey key) {
         if (unsupported != null) {
-            return new PackVariant(PackVariant.Status.FAILED, null, "", unsupported, PackVariantTimings.NONE);
+            return new PackVariant(PackVariant.Status.FAILED, null, "", unsupported);
         }
         PackVariant variant = PackVariants.request(key, spec(key));
         if (!variant.ready()) return variant;
         String error = created(variant, key).error();
         return error == null ? variant
-                : new PackVariant(PackVariant.Status.FAILED, null, variant.name(), error, variant.timings());
+                : new PackVariant(PackVariant.Status.FAILED, null, variant.name(), error);
     }
 
     private PackSurfaceProgram.Created created(PackVariant variant, PackProgramKey key) {
@@ -306,13 +306,9 @@ public final class PackSurface {
             flash = PackTerrainAsEntity.unreadFlash(packFragment);
         }
         stages.put(PatchShaderType.VERTEX,
-                injector.vertex(packVertex, attributes, geometry != null, output, key.isShadow()).source());
-        if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry).source());
-        var fragment = injector.fragment(packFragment, output, flash, overlaid);
-        if (!fragment.residualReads().isEmpty()) {
-            LOGGER.debug("[KilaGraph] pack reads left on its own textures: {}", fragment.residualReads());
-        }
-        stages.put(PatchShaderType.FRAGMENT, fragment.source());
+                injector.vertex(packVertex, attributes, geometry != null, output, key.isShadow()));
+        if (geometry != null) stages.put(PatchShaderType.GEOMETRY, injector.geometry(geometry));
+        stages.put(PatchShaderType.FRAGMENT, injector.fragment(packFragment, output, flash, overlaid));
         return stages;
     }
 

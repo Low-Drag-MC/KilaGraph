@@ -22,7 +22,6 @@ import org.joml.Vector3fc;
 import org.joml.Vector4fc;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +50,6 @@ public final class KGMaterialValues implements SurfaceValues {
     /** sampler uniform name -> bound texture + GPU sampler params (filter/address/mipmap): the texture is
      *  resolved to an AbstractTexture and the params staged for a GL sampler object at {@link #apply}. */
     private final Map<String, SamplerDefault> samplerBindings = new HashMap<>();
-    private final Map<String, SamplerDefault> samplersView = Collections.unmodifiableMap(samplerBindings);
     /**
      * The values of the graph's build for a shader pack, or null without one. A store of its own: that build reads
      * what this one may not (the render environment switch compiles one side in each) and names its uniforms itself.
@@ -73,7 +71,8 @@ public final class KGMaterialValues implements SurfaceValues {
     /** The values of a graph compiled for a shader pack's program to call. */
     public KGMaterialValues(CompiledSurface surface) {
         this(surface.layout(), surface.uniformFields(), surface.variableSamplers(), null);
-        bakeDefaults(surface);
+        values.putAll(surface.uniformDefaults());
+        samplerBindings.putAll(surface.samplerDefaults());
     }
 
     private KGMaterialValues(MaterialUniformLayout layout, Map<String, MaterialUniformLayout.Field> uniformFields,
@@ -88,13 +87,6 @@ public final class KGMaterialValues implements SurfaceValues {
     public void bakeDefaults(CompiledShaderGraph compiled) {
         values.putAll(compiled.uniformDefaults());
         samplerBindings.putAll(compiled.samplerDefaults());
-    }
-
-    /** {@link #bakeDefaults(CompiledShaderGraph)} for the values of the shader pack's build. */
-    public void bakeDefaults(CompiledSurface compiled) {
-        KGMaterialValues of = surface != null ? surface : this;
-        of.values.putAll(compiled.uniformDefaults());
-        of.samplerBindings.putAll(compiled.samplerDefaults());
     }
 
     /** What a shader pack's program with the graph in it reads: the values of that build, or these when it is that. */
@@ -222,13 +214,10 @@ public final class KGMaterialValues implements SurfaceValues {
         return KGSamplerGl.params(sampler(sampler));
     }
 
-    private SamplerDefault sampler(String sampler) {
-        return samplerBindings.getOrDefault(sampler, SamplerDefault.missing());
-    }
-
-    /** Sampler uniform name -> its current texture + params (read-only view). */
-    public Map<String, SamplerDefault> samplers() {
-        return samplersView;
+    /** The texture and params of {@code sampler}, the missing texture for one that is not bound. */
+    SamplerDefault sampler(String sampler) {
+        SamplerDefault bound = samplerBindings.get(sampler);
+        return bound != null ? bound : SamplerDefault.missing();
     }
 
     // ---- draw-time staging ---------------------------------------------------------------------

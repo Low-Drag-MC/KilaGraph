@@ -12,7 +12,7 @@ import java.util.HexFormat;
  * the name carries the pipeline's serial and the full content hash. It is parsed as a {@code ResourceLocation},
  * hence path characters only.</p>
  */
-public final class PackVariantNames {
+final class PackVariantNames {
 
     public static final String SEPARATOR = "_kgv_";
 

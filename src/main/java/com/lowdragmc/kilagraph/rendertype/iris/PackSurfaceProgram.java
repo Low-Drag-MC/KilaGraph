@@ -359,11 +359,4 @@ public final class PackSurfaceProgram {
     private static float at(float @Nullable [] v, int i) {
         return v != null && i < v.length ? v[i] : 0f;
     }
-
-    /** The texture units the material's samplers read, by sampler name, for diagnostics. */
-    public Map<String, Integer> textureUnits() {
-        Map<String, Integer> out = new LinkedHashMap<>();
-        for (Texture texture : textures) out.put(texture.sampler(), texture.unit());
-        return out;
-    }
 }
