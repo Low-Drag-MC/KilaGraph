@@ -1426,7 +1426,7 @@
   "kg.node.rt_fragment_emission.option.under_pack.as_is": "As Is",
   "kg.node.rt_fragment_emission.option.under_pack.tooltip": "How a lit graph's emission shows with a shader pack. Without a pack it is the same either way.",
   "kg.node.rt_fragment_emission.option.under_pack.tooltip.glow": "Glow: the pack draws it as a glow, with its own brightness and bloom, and many packs light what is around it. For lamps, eyes and embers.",
-  "kg.node.rt_fragment_emission.option.under_pack.tooltip.as_is": "As Is: added on top of the lit surface in exactly this color, and lights nothing around it. For light that is already worked out, such as a room with baked lamps.",
+  "kg.node.rt_fragment_emission.option.under_pack.tooltip.as_is": "As Is: added on top of the lit surface in exactly this color, and lights nothing around it. For light that is already worked out, such as a room with baked lamps. A render type made from the graph draws in a single pass and glows as with Glow.",
   "kg.node.rt_fragment_emission.example.1": "Fresnel into Multiply with a color, then into Emission, gives a glowing rim that survives darkness.",
   "kg.node.rt_fragment_emission.note.1": "In a lit graph the emission is added after lighting, so it stays bright in the dark; the fog hides it with the surface. With a shader pack the surface glows in this color, as strongly as its brightest channel unless an Emissiveness block sets the strength; how bright that looks is up to the pack. As Is keeps the color as given instead.",
 

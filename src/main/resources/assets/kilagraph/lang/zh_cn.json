@@ -1425,7 +1425,7 @@
   "kg.node.rt_fragment_emission.option.under_pack.as_is": "保持原色",
   "kg.node.rt_fragment_emission.option.under_pack.tooltip": "开了光影包时，受光的图的自发光怎么显示。没开光影包时两种一样。",
   "kg.node.rt_fragment_emission.option.under_pack.tooltip.glow": "发光：由光影包当成发光体来画，亮度和光晕由光影包决定，很多光影包还会照亮旁边的东西。适合灯、眼睛、余烬。",
-  "kg.node.rt_fragment_emission.option.under_pack.tooltip.as_is": "保持原色：按这个颜色原样加在打好光的表面上，不照亮旁边。适合已经算好的光，比如烘焙了灯光的房间。",
+  "kg.node.rt_fragment_emission.option.under_pack.tooltip.as_is": "保持原色：按这个颜色原样加在打好光的表面上，不照亮旁边。适合已经算好的光，比如烘焙了灯光的房间。用这个图生成的渲染类型只画一遍，仍按「发光」处理。",
   "kg.node.rt_fragment_emission.example.1": "Fresnel 接 Multiply 乘上一个颜色再接 Emission，就得到在黑暗中依然发光的边缘光。",
   "kg.node.rt_fragment_emission.note.1": "受光的图里自发光在打光之后才加上，所以在暗处也亮；雾会把它和表面一起盖住。开了光影包时，表面按这个颜色发光，强度是它最亮的通道；有自发光强度块时由那个块定。看起来有多亮由光影包决定。选「保持原色」时改为按给的颜色显示。",
 
