@@ -740,8 +740,11 @@ public final class SurfaceCompilerGameTest {
         emissionFrom(graph, sw, "out");
         String program = compile(graph).fragmentSource();
         String pack = surface(graph).fragmentSource();
+        String beside = new ShaderGraphCompiler(graph).besideShaderPack().compile().fragmentSource();
         assertTrue(helper, "vanilla side in the program", program.contains("0.125") && !program.contains("0.875"));
         assertTrue(helper, "pack side in the surface", pack.contains("0.875") && !pack.contains("0.125"));
+        assertTrue(helper, "and in a program drawn over it", beside.contains("0.875") && !beside.contains("0.125"));
+        assertTrue(helper, "which is a program still", beside.contains("void main()"));
         helper.succeed();
     }
 

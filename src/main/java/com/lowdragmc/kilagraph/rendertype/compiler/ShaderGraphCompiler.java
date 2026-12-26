@@ -165,6 +165,7 @@ public class ShaderGraphCompiler {
     private CompileTarget target = CompileTarget.PROGRAM;
     /** Vertex inputs a surface compile read through the default {@link #attributeRef}: attribute name -> GLSL type. */
     private final Map<String, String> surfaceVertexInputs = new LinkedHashMap<>();
+    private boolean besideShaderPack;
     private boolean environmentAsked;
     /** Nodes reached that light or fog the colour themselves ({@link ShaderCompileContext#lightsItself()}). */
     private final Set<UUID> selfLightingNodes = new LinkedHashSet<>();
@@ -222,6 +223,15 @@ public class ShaderGraphCompiler {
         return editorPreview;
     }
 
+    /**
+     * Compile {@link #compile() a program of its own} with what the graph has for shader packs: for a host that draws
+     * part of the graph, its glow say, over what a pack's program drew of the rest. Fluent, before the compile.
+     */
+    public ShaderGraphCompiler besideShaderPack() {
+        this.besideShaderPack = true;
+        return this;
+    }
+
     public enum CompileTarget {
         /** A whole program of KilaGraph's own (or its host's), lit and fogged by the vanilla rules. */
         PROGRAM,
@@ -240,7 +250,7 @@ public class ShaderGraphCompiler {
 
     boolean askShaderPackEnvironment() {
         environmentAsked = true;
-        return isSurfaceTarget();
+        return besideShaderPack || isSurfaceTarget();
     }
 
     /**

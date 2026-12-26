@@ -83,8 +83,9 @@ public final class ShaderCompileContext {
     }
 
     /**
-     * Whether this compile runs in a shader pack's program ({@link ShaderGraphCompiler#compileSurface()}) rather than
-     * in a program of its own: the pack lights and fogs, and the render environment is the pack's.
+     * Whether this compile runs in a shader pack's program ({@link ShaderGraphCompiler#compileSurface()}), or in one
+     * drawn over what that drew ({@link ShaderGraphCompiler#besideShaderPack()}), rather than in a program of its own:
+     * the pack lights and fogs, and the render environment is the pack's.
      */
     public boolean isShaderPackEnvironment() {
         return compiler.askShaderPackEnvironment();
