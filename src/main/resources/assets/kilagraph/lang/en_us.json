@@ -1423,7 +1423,7 @@
   "kg.node.rt_fragment_emission.desc.1": "Adds light on top of the base color. It is applied after Base Color is written, so it is unaffected by that block's own math.",
   "kg.node.rt_fragment_emission.in.color": "The color to add. Not clamped; values above 1 only matter in a pipeline that reads over-bright output.",
   "kg.node.rt_fragment_emission.example.1": "Fresnel into Multiply with a color, then into Emission, gives a glowing rim that survives darkness.",
-  "kg.node.rt_fragment_emission.note.1": "In a lit graph the emission is added after lighting and fog, so it stays bright in the dark. With a shader pack the surface glows in this color, as strongly as its brightest channel unless an Emissiveness block sets the strength; how bright that looks is up to the pack.",
+  "kg.node.rt_fragment_emission.note.1": "In a lit graph the emission is added after lighting, so it stays bright in the dark; the fog hides it with the surface. With a shader pack the surface glows in this color, as strongly as its brightest channel unless an Emissiveness block sets the strength; how bright that looks is up to the pack.",
 
   "kg.node.rt_fragment_normal.tooltip": "The surface normal a lit graph is lit with, with or without a shader pack. In any graph a Refraction block can bend by it.",
   "kg.node.rt_fragment_normal.desc.1": "The normal the surface is lit with, so a flat face can carry the detail of a bumpy one. Without a shader pack it drives the vanilla-style lighting; with one the pack lights with it.",

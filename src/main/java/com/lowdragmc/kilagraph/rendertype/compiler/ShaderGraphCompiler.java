@@ -277,7 +277,7 @@ public class ShaderGraphCompiler {
         current = fragment;
         FragmentOutputs out = compileFragmentOutputs(fragmentStage, ShaderGraphCompiler::isSurfaceBlock);
         ShaderExpr litColor = isLit() ? vanillaLighting(out) : null;
-        String emission = out.emission == null ? "" : addEmission(out.emission);
+        String emission = out.emission == null ? "" : addEmission(isLit() ? fadedByFog(out.emission) : out.emission);
         String epilogue = fragmentEpilogue();
 
         // 2) Vertex position (gl_Position).
@@ -487,7 +487,7 @@ public class ShaderGraphCompiler {
      * A lit graph's colour without a shader pack (rgb, fogged): its base colour lit as vanilla lights an entity — the
      * level's light at the vertex (the lightmap), times the two directional lights ({@code minecraft_mix_light}
      * written out: each light's facing, times 0.6, plus 0.4 ambient, at most 1) on the surface's world normal — then
-     * vanilla's fog. Emission is added after, as in an unlit graph.
+     * vanilla's fog. Emission is added after, {@linkplain #fadedByFog faded} by the same fog.
      *
      * <p>Vertex colour is not in it: a lit graph reads vertex colour as data (the Vertex Color node's Auto mode gives
      * it raw) and multiplies it in where it wants it, and a shader pack does not multiply it in either.</p>
@@ -519,6 +519,19 @@ public class ShaderGraphCompiler {
                 + fogField("FogEnd", GlslType.FLOAT).code() + ", "
                 + fogField("FogColor", GlslType.VEC4).code() + ")");
         return new ShaderExpr("(" + fogged.code() + ").xyz", GlslType.VEC3);
+    }
+
+    /**
+     * A lit graph's emission as it goes onto the fogged colour, which has the fog's own colour in it already: what is
+     * left of it at that distance, as vanilla's glowing eyes do it. Added whole, a glowing surface far away would be
+     * brighter than the fog that hides it.
+     */
+    private ShaderExpr fadedByFog(ShaderExpr emission) {
+        addInclude("minecraft:fog.glsl");
+        return hoist(GlslType.VEC3, "(" + convert(emission, GlslType.VEC3).code() + " * linear_fog_fade("
+                + sphericalVertexDistance().code() + ", "
+                + fogField("FogStart", GlslType.FLOAT).code() + ", "
+                + fogField("FogEnd", GlslType.FLOAT).code() + "))");
     }
 
     /**

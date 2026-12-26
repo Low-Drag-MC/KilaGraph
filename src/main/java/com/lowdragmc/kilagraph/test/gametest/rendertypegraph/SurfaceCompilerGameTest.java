@@ -186,7 +186,8 @@ public final class SurfaceCompilerGameTest {
 
     /**
      * A lit graph is lit like a vanilla entity after its outputs: the lightmap at the vertex times the two
-     * directional lights (0.6 each, 0.4 ambient) on the surface normal, then fogged; emission is added after.
+     * directional lights (0.6 each, 0.4 ambient) on the surface normal, then fogged; emission is added after, as much
+     * of it as the fog leaves.
      */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)
@@ -207,6 +208,10 @@ public final class SurfaceCompilerGameTest {
         int fog = fsh.lastIndexOf("linear_fog(vec4(");
         int emission = fsh.indexOf("kg_baseColor += ");
         assertTrue(helper, "emission is added after the lighting and fog", emission > fog && fog >= 0);
+        int faded = fsh.indexOf(" * linear_fog_fade(");
+        assertTrue(helper, "the fog fades the emission", faded >= 0);
+        String name = fsh.substring(fsh.lastIndexOf("vec3 ", faded) + 5, fsh.lastIndexOf(" = ", faded));
+        assertTrue(helper, "what is left of it is what is added", fsh.contains("kg_baseColor += " + name + ";"));
         helper.succeed();
     }
 
