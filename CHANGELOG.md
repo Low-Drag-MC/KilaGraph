@@ -1,9 +1,15 @@
-## v21.1.0.20
-* Added double precision vectors (Vector 2/3/4 (Double)) and a Precision option on Make Vector and the Vec2/Vec3/Vec4 conversions, for positions far from the world origin
-* Added a Precision option to the Minecraft nodes that give a position (entity position, eye position, damage source info, AABB centre, block pos to vector, raycasts): a newly placed node gives a double vector, one from an older graph keeps float
-* Changed the position inputs of Minecraft nodes to double vectors, so a far position is not rounded on the way in; saved graphs load as before
-* Added a World (Camera Relative) space to the shader graph's Position and Transform nodes, and a Tiled World Position node, for world-aligned effects that stay exact far from the origin
-* Added the built-in uniform kg_CameraBlockPosInt (the camera's block as an ivec3); a host that binds KG's built-in uniforms itself has to supply it
-* Fixed Set Var and subgraph inputs and outputs keeping a value as the wire carried it: a variable now holds the type it declares (number kind, vector width and precision, text for a String)
-* Fixed a variable or constant of the Vector type failing to save a value that is not three floats wide
-* Requires LDLib2 2.2.52 or newer
+## v21.1.0.21
+* Added Iris shader pack support: a render type made from a shader graph is drawn with the pack's own programs, so the pack lights, shadows and fogs it like the rest of the world
+* Added a Shading Model setting to the shader graph: a Lit graph describes a surface and is lit and fogged by the renderer, by the shader pack with one on and vanilla-style without; saved graphs stay Unlit
+* Added surface blocks for lit graphs: Normal, Smoothness, Metallic, Ambient Occlusion, Height, Porosity, Subsurface and Emissiveness
+* Added an Under a Shader Pack option to the Emission block: Glow lets the pack draw it as a glow, As Is keeps the color exactly as given
+* Added a Refraction block, bending what is seen through a surface by an offset, an index of refraction or its normal; it is drawn by hosts that support it, not by KG's own render types
+* Added a World Environment node, giving the sun and moon direction, time of day, weather, sky color, the light and fluid at the camera and more
+* Added a Render Environment Switch node, picking one input without a shader pack and the other with one
+* Added an Auto mode to the Vertex Color node, now its default: Mix Light in an unlit graph, the raw color in a lit one
+* Added editor warnings for a graph a shader pack cannot draw, and for a lit graph that lights or fogs its color twice
+* Added ShaderGraphCompiler#compileSurface and the pack variant API, letting a host draw its own graphs and geometry with a shader pack's programs
+* Fixed the Spherical and Cylindrical Distance nodes failing to compile
+* Fixed a shader graph variable named like one of the compiler's own names (such as Time or alpha) clashing with it
+* Fixed a variable or constant of the Vector type that is not three floats wide reading as nothing
+* Fixed Equals, Not Equals and the list search nodes never matching a float vector with a double one
