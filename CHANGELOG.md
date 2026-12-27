@@ -1,3 +1,6 @@
+## v21.1.0.21.a
+* Fixed dropping a variable on the canvas of a shader graph offering Set, which only a blueprint can run; it now places the variable right away
+
 ## v21.1.0.21
 * Added Iris shader pack support: a render type made from a shader graph is drawn with the pack's own programs, so the pack lights, shadows and fogs it like the rest of the world
 * Added a Shading Model setting to the shader graph: a Lit graph describes a surface and is lit and fogged by the renderer, by the shader pack with one on and vanilla-style without; saved graphs stay Unlit
