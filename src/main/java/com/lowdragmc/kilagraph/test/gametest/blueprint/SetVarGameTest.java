@@ -9,13 +9,18 @@ import com.lowdragmc.kilagraph.blueprint.nodes.exec.EntryNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.exec.SetVarNode;
 import com.lowdragmc.kilagraph.blueprint.nodes.math.AddNode;
 import com.lowdragmc.kilagraph.graph.exec.GraphExecutor;
+import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
+import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.VariableKind;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 import java.util.Map;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertEq;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertTrue;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.newGraph;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setOption;
@@ -105,5 +110,20 @@ public final class SetVarGameTest {
         }
         assertEq(helper, "no stray vars", 0, exec.getEnvironment().variables().snapshot().size());
         helper.succeed();
+    }
+
+    /** A variable dropped on the canvas offers Set only in a graph that has the node for it: a shader graph does not. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void setOfferedOnlyWhereSupported(GameTestHelper helper) {
+        assertTrue(helper, "a blueprint offers Set", offersSet(newGraph()));
+        assertTrue(helper, "a shader graph offers no Set", !offersSet(new RenderTypeGraph()));
+        assertTrue(helper, "a shader function offers no Set", !offersSet(new ShaderFunctionGraph()));
+        helper.succeed();
+    }
+
+    private static boolean offersSet(Graph graph) {
+        var variable = graph.graphModel.createVariable("x", float.class, 0f, VariableKind.LOCAL);
+        return graph.graphModel.createVariableSetterItem((VariableDeclarationModelBase) variable) != null;
     }
 }

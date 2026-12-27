@@ -62,10 +62,13 @@ public class KGGraphModel extends CustomGraphModelImpl {
     /**
      * Dropping a variable on a blueprint canvas offers Set as well as Get, because a blueprint has a
      * node that writes one. The spawned node is pointed at the declaration that was dragged, so its
-     * value pin arrives typed rather than {@code UNKNOWN}.
+     * value pin arrives typed rather than {@code UNKNOWN}. A graph without that node, such as a shader
+     * graph, only gets.
      */
     @Override
+    @Nullable
     public NodeModelLibraryItem createVariableSetterItem(VariableDeclarationModelBase variable) {
+        if (!getSupportNodes().contains(SetVarNode.class)) return null;
         return new NodeModelLibraryItem("exec_set_var", data -> {
             var created = createNodeFromData(data, SetVarNode.class);
             if (created instanceof NodeModel node) {
