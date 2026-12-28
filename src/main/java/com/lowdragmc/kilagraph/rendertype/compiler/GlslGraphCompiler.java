@@ -674,8 +674,7 @@ public abstract class GlslGraphCompiler {
         // Stage inference: this node is being used in the current stage. Flag if its affinity forbids it.
         StageAffinity affinity = sn.stageAffinity();
         if (checksStages() && !affinity.allows(current.stage)) {
-            stageErrors.putIfAbsent(nm.getUid(),
-                    new StageError(nm.getUid(), sn.getDisplayName().getString(), current.stage, affinity));
+            addStageError(new StageError(nm.getUid(), sn.getDisplayName().getString(), current.stage, affinity));
         }
         var ctx = new ShaderCompileContext(this, nm);
         NodeModel outer = compiling;
@@ -717,6 +716,11 @@ public abstract class GlslGraphCompiler {
         return null;
     }
 
+    /** Whether {@code variable} is one a host can set. Anything else is the default it was declared with. */
+    protected boolean isExposed(IVariable variable) {
+        return variable instanceof VariableDeclarationModelBase declared && declared.getScope() == VariableScope.EXPOSED;
+    }
+
     /** Emit GLSL for each output port of a variable node (see scope rules at the call site). */
     private void compileVariableNode(NodeModel nm, IVariableNode varNode) {
         IVariable variable = varNode.getVariable();
@@ -733,8 +737,8 @@ public abstract class GlslGraphCompiler {
                 return;
             }
         }
-        VariableScope scope = (variable instanceof VariableDeclarationModelBase vd)
-                ? vd.getScope() : VariableScope.LOCAL;
+        boolean exposed = isExposed(variable);
+        boolean declaredExposed = variable instanceof VariableDeclarationModelBase vd && vd.getScope() == VariableScope.EXPOSED;
         Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
         for (PortModel outp : nm.getOutputsByDisplayOrder()) {
             GlslType decl = GlslType.of(outp.getDataTypeHandle());
@@ -744,9 +748,9 @@ public abstract class GlslGraphCompiler {
                 layout.addSampler(name);
                 SamplerDefault def = SamplerDefault.of(defaultValue);
                 if (def != null) samplerDefaults.putIfAbsent(name, def);
-                variableSamplerNames.putIfAbsent(variable.getName(), name);
+                if (exposed || !declaredExposed) variableSamplerNames.putIfAbsent(variable.getName(), name);
                 current.cache.put(outp, new ShaderExpr(name, decl));
-            } else if (scope == VariableScope.EXPOSED) {
+            } else if (exposed) {
                 ShaderExpr hosted = exposedVariable(variable, decl);
                 if (hosted != null) {
                     current.cache.put(outp, hoist(decl, convert(hosted, decl).code()));
