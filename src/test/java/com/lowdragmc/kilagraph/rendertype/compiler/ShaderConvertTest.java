@@ -77,7 +77,12 @@ class ShaderConvertTest {
                 Arguments.of("i", GlslType.INT, GlslType.FLOAT, "float(i)"),
                 Arguments.of("a", GlslType.FLOAT, GlslType.INT, "int(a)"),
                 Arguments.of("i", GlslType.INT, GlslType.VEC3, "vec3(float(i))"),
-                Arguments.of("b", GlslType.BOOL, GlslType.VEC2, "vec2(float(b))")
+                Arguments.of("b", GlslType.BOOL, GlslType.VEC2, "vec2(float(b))"),
+                Arguments.of("b", GlslType.BOOL, GlslType.INT, "int(b)"),
+                Arguments.of("i", GlslType.INT, GlslType.BOOL, "bool(i)"),
+                Arguments.of("a", GlslType.FLOAT, GlslType.BOOL, "bool(a)"),
+                Arguments.of("v", GlslType.VEC3, GlslType.INT, "int((v).x)"),
+                Arguments.of("v", GlslType.VEC2, GlslType.BOOL, "bool((v).x)")
         );
     }
 

@@ -91,7 +91,7 @@ public abstract class ShaderNode extends Node implements IShaderNodeDescription 
         // The per-node preview renders the port's value on a flat fragment quad. A VERTEX_ONLY node
         // (e.g. a vertex attribute like Position/Normal) has no meaning in the fragment stage, so
         // compiling its preview would both fail and spuriously record a stage error — skip it.
-        return previewOutputPortId() != null && stageAffinity() != StageAffinity.VERTEX_ONLY;
+        return previewOutputPortId() != null && stageAffinity().allows(ShaderStage.FRAGMENT);
     }
 
     @Override

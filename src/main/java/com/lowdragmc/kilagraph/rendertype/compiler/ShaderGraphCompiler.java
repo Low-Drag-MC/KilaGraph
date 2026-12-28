@@ -9,41 +9,26 @@ import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentAlphaDiscardBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentNormalBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentRefractionBlock;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IConstantNode;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.AbstractNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.BlockNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ContextNodeModel;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.ModifierFlags;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
-import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableScope;
 import com.mojang.logging.LogUtils;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
-import java.util.regex.Pattern;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -59,59 +44,15 @@ import org.slf4j.Logger;
  * compiler treats it as a stage boundary: the varying is built once in the vertex scope and the
  * fragment scope receives a reference to the interpolated {@code in} variable.</p>
  */
-public class ShaderGraphCompiler {
+public class ShaderGraphCompiler extends GlslGraphCompiler {
 
     private static final String GLSL_VERSION = "#version 330";
 
-    /** Per-stage emission state. */
-    private static final class StageScope {
-        final String tempPrefix;
-        final StringBuilder body = new StringBuilder();
-        final Set<String> includes = new LinkedHashSet<>();
-        /** 1.21.1: builtin / KG-managed values referenced in this stage, declared as individual
-         *  {@code uniform <type> <name>;} in the prelude and bound per-draw by the runtime (no UBO). */
-        final Map<String, GlslType> builtinUniforms = new LinkedHashMap<>();
-        /** Global-scope helper function definitions for this stage, keyed by function name (first
-         *  registration wins, so a same-named helper can't be redefined) and emitted in insertion order
-         *  (a dependency registered first is declared first) before main(). */
-        final Map<String, String> functions = new LinkedHashMap<>();
-        final Map<PortModel, ShaderExpr> cache = new IdentityHashMap<>();
-        final Set<AbstractNodeModel> visiting = Collections.newSetFromMap(new IdentityHashMap<>());
-        int tempCounter;
-        /** Whether this stage references the {@code KG_Gradient} struct (so its decl is emitted in the prelude). */
-        boolean usesGradient;
-        /** Whether this stage references the {@code KG_Curve} struct (so its decl is emitted in the prelude). */
-        boolean usesCurve;
-        /** Tangent basis per coordinate space, built at most once each per stage: deriving the object basis
-         *  costs four screen-space derivatives and rotating it costs two mat3 multiplies per column, so every
-         *  tangent-reading node in a stage shares one set of hoisted temps. */
-        final Map<String, TangentBasis> tangentBases = new HashMap<>();
-
-        StageScope(String tempPrefix) {
-            this.tempPrefix = tempPrefix;
-        }
-    }
-
     private final RenderTypeGraph graph;
-    private final StageScope vertex = new StageScope("v");
-    private final StageScope fragment = new StageScope("f");
-    private final MaterialUniformLayout layout = new MaterialUniformLayout();
+    private final StageScope vertex = new StageScope(ShaderStage.VERTEX, "v");
+    private final StageScope fragment = new StageScope(ShaderStage.FRAGMENT, "f");
     /** name -> type of varyings already built in the vertex shader. */
     private final Map<String, GlslType> varyings = new LinkedHashMap<>();
-    /** Baked default values for EXPOSED variable uniforms: uniform field name -> std140 components. */
-    private final Map<String, float[]> uniformDefaults = new LinkedHashMap<>();
-    /** Baked default textures+params for Sampler2D samplers: sampler name -> {@link SamplerDefault}. */
-    private final Map<String, SamplerDefault> samplerDefaults = new LinkedHashMap<>();
-    /** EXPOSED variable display name -> its KG_Material field (name + type), for set-by-name uniform updates. */
-    private final Map<String, MaterialUniformLayout.Field> variableUniformFields = new LinkedHashMap<>();
-    /** Sampler2D variable display name -> its sampler uniform name, for set-by-name texture updates. */
-    private final Map<String, String> variableSamplerNames = new LinkedHashMap<>();
-    /** Variable declaration uid -> the sanitized, unique GLSL identifier chosen for it. */
-    private final Map<UUID, String> variableNames = new HashMap<>();
-    /** Texture node uid -> its allocated sampler uniform name. */
-    private final Map<UUID, String> nodeSamplerNames = new HashMap<>();
-    /** All GLSL identifiers already handed out to variables/constants, to keep them unique. */
-    private final Set<String> usedVariableNames = new LinkedHashSet<>();
     /** Attribute names a node/block default referenced that aren't in the active vertex format (a safe
      *  constant was substituted) — surfaced as editor warnings so the user knows a default degraded. */
     private final Set<String> missingAttributes = new LinkedHashSet<>();
@@ -119,33 +60,6 @@ public class ShaderGraphCompiler {
      *  useless for normal maps) — surfaced as an editor warning. See {@link #objectTangentBasis()}. */
     private boolean tangentBasisDegraded;
 
-    /** Sampler name for an unconnected Sampler2D fallback — bound to the MC missing-texture. */
-    public static final String MISSING_SAMPLER = "kg_MissingSampler";
-
-    /**
-     * What the compiler, the nodes and a pack's program with a graph in it name {@code kg_*} themselves: a variable
-     * called {@code Time}, {@code alpha} or {@code surface} is not to be taken for one of them.
-     */
-    private static final Set<String> OWN_NAMES = Set.of(
-            // built-in uniforms
-            "kg_Time", "kg_ViewMat", "kg_IViewMat", "kg_IModelViewMat", "kg_IProjMat", "kg_CameraBlockPos",
-            "kg_CameraBlockPosInt", "kg_CameraOffset", MISSING_SAMPLER,
-            // what a stage computes or passes on
-            "kg_baseColor", "kg_alpha", "kg_modelPos", "kg_objectNormal", "kg_objectTangent", "kg_vertexNormal",
-            "kg_vertexPos", "kg_worldNormal", "kg_worldViewDir", "kg_vertexId", "kg_instanceId", "kg_lightmapColor",
-            "kg_refraction",
-            // a surface compile's, and the injector's
-            "kg_Surface", "kg_s", "kg_surface", "kg_surfaceHost", "kg_vertex", "kg_vertexHost", "kg_outPosition",
-            "kg_outNormal", "kg_hostPosition", "kg_hostNormal", "kg_readAlbedo", "kg_readNormals", "kg_readSpecular",
-            "kg_gsAt", "kg_gsVertex", "kg_emitVertex",
-            // functions
-            "kg_gradientDefault", "kg_sampleGradient", "kg_curveDefault", "kg_sampleCurve", "kg_gradientDir",
-            "kg_valueNoise", "kg_voronoi", "kg_voronoiRandom", "kg_dither", "kg_hsv2rgb", "kg_rgb2hsv",
-            "kg_rgbToLms", "kg_lmsToRgb", "kg_parallaxOffset", "kg_parallaxOcclusion", "kg_sdRoundedPolygon",
-            "kg_tangentFrameFromNormal", "kg_tangentFrameFromUv", "kg_camera_near", "kg_camera_far",
-            "kg_eye_depth", "kg_eye_from_ndcz", "kg_linear01_depth");
-    /** The names made up while compiling, beside {@link #OWN_NAMES}. */
-    private static final Pattern OWN_PATTERN = Pattern.compile("kg_(?:(?:in|v|vv|World)_.*|(?:curve|grad)_\\d+)");
     /** Whether an OverlayTextureNode referenced {@code Sampler1} (so the pipeline must enable overlay). */
     private boolean usesOverlay;
     /** Whether a LightMapTextureNode referenced {@code Sampler2} (so the pipeline must enable lightmap). */
@@ -155,7 +69,6 @@ public class ShaderGraphCompiler {
     /** Whether a SceneDepthNode referenced {@code KG_SceneDepth} (the runtime must capture+bind scene depth). */
     private boolean usesSceneDepth;
 
-    private StageScope current;
     /** Preview mode: compile a single port onto a flat quad, substituting stage inputs with defaults. */
     private boolean preview;
     /** Editor whole-graph preview ({@code ShaderPreviewTool}): compiles the real graph, but screen-space
@@ -169,6 +82,7 @@ public class ShaderGraphCompiler {
     private boolean environmentAsked;
     /** Nodes reached that light or fog the colour themselves ({@link ShaderCompileContext#lightsItself()}). */
     private final Set<UUID> selfLightingNodes = new LinkedHashSet<>();
+
     /** GLSL name of the vertex stage's displaced model position ({@code kg_vertexPos}) when a driven
      *  Position block replaced the mesh position — {@link #modelPosition()} then returns it, so gl_Position,
      *  the fog distances, {@code kg_modelPos} and the view direction all follow. Null = identity (the block
@@ -176,15 +90,6 @@ public class ShaderGraphCompiler {
     @Nullable private String displacedPosition;
     /** GLSL name of the displaced model normal ({@code kg_vertexNormal}); see {@link #modelNormal()}. */
     @Nullable private String displacedNormal;
-    /** Stage-affinity violations found during traversal, keyed by node uid (first conflict per node). */
-    private final Map<UUID, StageError> stageErrors = new LinkedHashMap<>();
-    /**
-     * Active subgraph-inlining bindings: one frame per nested {@link SubgraphNodeModel} we're inside,
-     * mapping an inner READ-variable's declaration uid → the outer input expression bound to it.
-     * The {@link IVariableNode} branch consults this so an inner READ variable resolves to its caller's
-     * argument instead of the top-level const/uniform path.
-     */
-    private final Deque<Map<UUID, ShaderExpr>> bindingStack = new ArrayDeque<>();
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -201,6 +106,7 @@ public class ShaderGraphCompiler {
             false, false);
 
     public ShaderGraphCompiler(RenderTypeGraph graph) {
+        super(graph);
         this.graph = graph;
     }
 
@@ -261,6 +167,7 @@ public class ShaderGraphCompiler {
         return environmentAsked;
     }
 
+    @Override
     protected boolean isLit() {
         return graph.getSettings().isLit();
     }
@@ -725,6 +632,7 @@ public class ShaderGraphCompiler {
      * Whether the fragment faces the camera (bool): {@code gl_FrontFacing}. A host that draws a back face as front
      * (to light it as the side seen) overrides this with what it knows.
      */
+    @Override
     protected ShaderExpr frontFacing() {
         return new ShaderExpr("gl_FrontFacing", GlslType.BOOL);
     }
@@ -799,22 +707,8 @@ public class ShaderGraphCompiler {
         return zero(type);
     }
 
-    private static ShaderExpr zero(GlslType type) {
-        return switch (type) {
-            case FLOAT, INT, BOOL -> new ShaderExpr("0.0", type);
-            case VEC2 -> new ShaderExpr("vec2(0.0)", GlslType.VEC2);
-            case VEC3 -> new ShaderExpr("vec3(0.0)", GlslType.VEC3);
-            case VEC4 -> new ShaderExpr("vec4(0.0)", GlslType.VEC4);
-            case MAT4 -> new ShaderExpr("mat4(1.0)", GlslType.MAT4);
-            case SAMPLER2D -> new ShaderExpr(MISSING_SAMPLER, GlslType.SAMPLER2D);
-            // Defensive: GRADIENT/CURVE are opaque and never flow as varyings, so these are unreachable in practice.
-            case GRADIENT -> new ShaderExpr("kg_gradientDefault()", GlslType.GRADIENT);
-            case CURVE -> new ShaderExpr("kg_curveDefault()", GlslType.CURVE);
-            case IVEC3 -> new ShaderExpr("ivec3(0)", GlslType.IVEC3);
-        };
-    }
-
     /** The interpolated primary mesh uv (UV0). See {@link #meshUv(RenderTypeGraphTypes.UvChannel)}. */
+    @Override
     protected ShaderExpr meshUv() {
         return meshUv(RenderTypeGraphTypes.UvChannel.UV0);
     }
@@ -828,6 +722,7 @@ public class ShaderGraphCompiler {
      * the preview mesh and are constant per draw, so they preview as a flat {@code vec2(0.0)} (a solid colour,
      * not a misleading gradient). Shared first-writer-wins with the matching varying block / fragment input.
      */
+    @Override
     protected ShaderExpr meshUv(RenderTypeGraphTypes.UvChannel channel) {
         ShaderExpr quadUv = new ShaderExpr("vUv", GlslType.VEC2);
         ShaderExpr flatUv = new ShaderExpr("vec2(0.0)", GlslType.VEC2);
@@ -844,6 +739,7 @@ public class ShaderGraphCompiler {
      * + {@code Color} attributes), so an entity is lit out of the box with no lighting block placed. (Mix
      * light is vertex-only, hence a varying.) Missing Normal/Color degrade to up / white. Preview: white.
      */
+    @Override
     protected ShaderExpr litVertexColor() {
         return varyingInput("vertexColor", GlslType.VEC4,
                 () -> {
@@ -862,6 +758,7 @@ public class ShaderGraphCompiler {
 
     /** The interpolated <b>raw</b> (unlit) vertex colour — the {@code Color} attribute through the
      *  {@code rawColor} varying. Missing Color degrades to white. Preview: white. */
+    @Override
     protected ShaderExpr meshColor() {
         return varyingInput("rawColor", GlslType.VEC4,
                 () -> attribute(KGVertexElements.COLOR, GlslType.VEC4, new ShaderExpr("vec4(1.0)", GlslType.VEC4)),
@@ -875,6 +772,7 @@ public class ShaderGraphCompiler {
      * {@code usesLightmap} so the runtime binds the vanilla lightmap. Missing UV2 degrades to the raw Color
      * (unlit); missing Color degrades to white. Preview: white.
      */
+    @Override
     protected ShaderExpr blockVertexColor() {
         return varyingInput("blockColor", GlslType.VEC4,
                 () -> {
@@ -916,6 +814,7 @@ public class ShaderGraphCompiler {
      * attribute, see {@code PREVIEW_SETTINGS}) — exact on every preview geometry, like Unity's sphere
      * preview. Registers DynamicTransforms + KG_Transforms.
      */
+    @Override
     protected ShaderExpr meshNormal() {
         return varyingInput("kg_worldNormal", GlslType.VEC3,
                 () -> {
@@ -940,6 +839,7 @@ public class ShaderGraphCompiler {
      * {@code (cameraPos - worldPos)}. Consumers should renormalize after interpolation. Preview: {@code +Z}
      * (looking straight at the quad). Registers DynamicTransforms + KG_Transforms.
      */
+    @Override
     protected ShaderExpr meshViewDir() {
         return varyingInput("kg_worldViewDir", GlslType.VEC3,
                 () -> {
@@ -958,6 +858,7 @@ public class ShaderGraphCompiler {
      * port. Fragment-safe (vsh writes it, fsh reads the interpolated value). Wire a Transform node for world
      * space. Preview: {@code vec3(0.0)}.
      */
+    @Override
     protected ShaderExpr meshPosition() {
         return varyingInput("kg_modelPos", GlslType.VEC3, this::modelPosition,
                 new ShaderExpr("vec3(0.0)", GlslType.VEC3));
@@ -968,6 +869,7 @@ public class ShaderGraphCompiler {
      * model position. The vsh default ({@code fog_spherical_distance((Position + ModelOffset))}) is only used
      * if no varying block already wrote {@code sphericalVertexDistance} (first-writer-wins).
      */
+    @Override
     protected ShaderExpr sphericalVertexDistance() {
         return varyingInput("sphericalVertexDistance", GlslType.FLOAT,
                 () -> {
@@ -979,6 +881,7 @@ public class ShaderGraphCompiler {
 
     /** The interpolated {@code cylindricalVertexDistance} varying (vanilla's cylindrical fog distance). See
      *  {@link #sphericalVertexDistance()}. */
+    @Override
     protected ShaderExpr cylindricalVertexDistance() {
         return varyingInput("cylindricalVertexDistance", GlslType.FLOAT,
                 () -> {
@@ -990,7 +893,8 @@ public class ShaderGraphCompiler {
 
     /** A raw Minecraft {@code Fog} UBO field accessor (e.g. {@code FogColor}, {@code FogEnvironmentalStart}),
      *  registering the fog include + builtin UBO so the field resolves. Mirrors {@code FogUboNode}. */
-    ShaderExpr fogField(String name, GlslType type) {
+    @Override
+    protected ShaderExpr fogField(String name, GlslType type) {
         // 1.21.1 fog is individual uniforms (FogStart/FogEnd/FogColor/FogShape). Modern environmental/
         // render-distance fog fields don't exist here; nodes referencing them are handled in the fog pass.
         return new ShaderExpr(useBuiltinUniform(name, type), type);
@@ -1003,6 +907,7 @@ public class ShaderGraphCompiler {
      * harmless when unused, so it's the correct default for {@code gl_Position} and fog distances. Adds the
      * {@code dynamictransforms.glsl} import to the current (vertex) stage.
      */
+    @Override
     protected ShaderExpr modelPosition() {
         // A driven Position block replaces the mesh position for the WHOLE vsh — gl_Position, the fog
         // distances, kg_modelPos and the view direction all read this single seam.
@@ -1053,6 +958,7 @@ public class ShaderGraphCompiler {
      * {@link #modelNormal()} in the vertex stage, the interpolated {@code kg_objectNormal} varying in the
      * fragment stage, the preview quad's {@code vNormal} in previews.
      */
+    @Override
     protected ShaderExpr objectNormal() {
         return varyingInput("kg_objectNormal", GlslType.VEC3, this::modelNormal,
                 new ShaderExpr("vNormal", GlslType.VEC3));
@@ -1080,23 +986,27 @@ public class ShaderGraphCompiler {
      * pipelines, and routing them here would double-apply the instance matrix on a subclass whose
      * {@link #objectNormal()} is not object-space.
      */
+    @Override
     protected ShaderExpr objectToViewMatrix() {
         return new ShaderExpr(useBuiltinUniform("ModelViewMat", GlslType.MAT4), GlslType.MAT4);
     }
 
     /** The <b>view&rarr;object</b> matrix — the inverse of {@link #objectToViewMatrix()}. Default:
      *  KilaGraph's precomputed {@code IModelViewMat}. */
+    @Override
     protected ShaderExpr viewToObjectMatrix() {
         return transformField("IModelViewMat", GlslType.MAT4);
     }
 
     /** Object/model-space vertex position (the space the vertices were authored in). Base: the interpolated
      *  mesh position ({@link #meshPosition()}) — the Position node's "Object" output. */
+    @Override
     protected ShaderExpr objectSpacePosition() {
         return meshPosition();
     }
 
     /** Eye/view-space vertex position ({@code ModelViewMat · object}) — the Position node's "View" output. */
+    @Override
     protected ShaderExpr viewSpacePosition() {
         ShaderExpr obj = objectSpacePosition();
         String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
@@ -1105,6 +1015,7 @@ public class ShaderGraphCompiler {
 
     /** Absolute world-space vertex position: object→view, un-rotated view→world via {@code IViewMat}, plus the
      *  camera's world position (MC renders camera-relative) — the Position node's "World" output. */
+    @Override
     protected ShaderExpr worldSpacePosition() {
         ShaderExpr obj = objectSpacePosition();
         String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
@@ -1121,6 +1032,7 @@ public class ShaderGraphCompiler {
      * past 16,777,216). The Position node's "World (camera relative)" output. Built on
      * {@link #viewSpacePosition()}, so a pipeline that overrides that seam gets this one consistent with it.
      */
+    @Override
     protected ShaderExpr cameraRelativeWorldPosition() {
         String iView = transformField("IViewMat", GlslType.MAT4).code();
         return new ShaderExpr("(" + iView + " * vec4(" + viewSpacePosition().code() + ", 1.0)).xyz", GlslType.VEC3);
@@ -1128,12 +1040,14 @@ public class ShaderGraphCompiler {
 
     /** Object/model-space surface normal (normalized). Base: the {@link #objectNormal()} varying — the Normal
      *  node's "Object" output. */
+    @Override
     protected ShaderExpr objectSpaceNormal() {
         return new ShaderExpr("normalize(" + objectNormal().code() + ")", GlslType.VEC3);
     }
 
     /** Eye/view-space surface normal ({@code mat3(ModelViewMat) · object}, normalized) — the Normal node's
      *  "View" output. */
+    @Override
     protected ShaderExpr viewSpaceNormal() {
         ShaderExpr obj = objectNormal();
         String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
@@ -1142,6 +1056,7 @@ public class ShaderGraphCompiler {
 
     /** World-space surface normal ({@code mat3(IViewMat · ModelViewMat) · object}, normalized) — the Normal
      *  node's "World" output. */
+    @Override
     protected ShaderExpr worldSpaceNormal() {
         ShaderExpr obj = objectNormal();
         String mv = useBuiltinUniform("ModelViewMat", GlslType.MAT4);
@@ -1292,6 +1207,7 @@ public class ShaderGraphCompiler {
      * that convert a vector read all three columns in one expression, so an inlined rotation would repeat
      * its {@code mat3 · mat3} chain three times per conversion.</p>
      */
+    @Override
     protected TangentBasis tangentBasis(String space) {
         // The preview quad has no meaningful camera, so its every space is the object basis — share the memo
         // slot too, or the same three temps would be hoisted once per space asked for.
@@ -1326,6 +1242,7 @@ public class ShaderGraphCompiler {
     }
 
     /** A tangent-space vector expressed in {@code space}: {@code T·v.x + B·v.y + N·v.z}. */
+    @Override
     protected ShaderExpr tangentToSpace(String space, ShaderExpr v) {
         TangentBasis basis = tangentBasis(space);
         ShaderExpr in = hoist(GlslType.VEC3, v.code());
@@ -1337,6 +1254,7 @@ public class ShaderGraphCompiler {
     /** A vector in {@code space} expressed in tangent space: {@code vec3(dot(v,T), dot(v,B), dot(v,N))}. The
      *  transpose stands in for the inverse — exact for an orthonormal frame, the standard approximation
      *  otherwise (a skewed uv layout makes T and B non-orthogonal). */
+    @Override
     protected ShaderExpr spaceToTangent(String space, ShaderExpr v) {
         TangentBasis basis = tangentBasis(space);
         ShaderExpr in = hoist(GlslType.VEC3, v.code());
@@ -1362,6 +1280,7 @@ public class ShaderGraphCompiler {
      *  camera): the camera sits at the view-space origin, so it is simply {@code -viewSpacePosition()} —
      *  the View Direction node's "View" output. Derived from {@link #viewSpacePosition()} so a subclass that
      *  overrides the position seams gets a consistent view direction for free. */
+    @Override
     protected ShaderExpr viewSpaceViewDir() {
         return new ShaderExpr("(-" + viewSpacePosition().code() + ")", GlslType.VEC3);
     }
@@ -1371,6 +1290,7 @@ public class ShaderGraphCompiler {
      *  {@code mat3} preserves length) — the View Direction node's "Object" output. Goes through the seam so it
      *  agrees with the Position/Normal/Transform object endpoints on a pipeline whose object&rarr;world is
      *  per-instance rather than the draw pose. */
+    @Override
     protected ShaderExpr objectSpaceViewDir() {
         String iModelView = viewToObjectMatrix().code();
         return new ShaderExpr("(mat3(" + iModelView + ") * " + viewSpaceViewDir().code() + ")", GlslType.VEC3);
@@ -1378,6 +1298,7 @@ public class ShaderGraphCompiler {
 
     /** World-space surface&rarr;camera direction: the view-space direction rotated view&rarr;world by
      *  {@code IViewMat} — the View Direction node's "World" output. */
+    @Override
     protected ShaderExpr worldSpaceViewDir() {
         String iView = transformField("IViewMat", GlslType.MAT4).code();
         return new ShaderExpr("(mat3(" + iView + ") * " + viewSpaceViewDir().code() + ")", GlslType.VEC3);
@@ -1391,6 +1312,7 @@ public class ShaderGraphCompiler {
     }
 
     /** Whether this is a per-node preview compile (single fragment quad; no real vertex stage). */
+    @Override
     protected boolean isPreview() {
         return preview;
     }
@@ -1403,6 +1325,7 @@ public class ShaderGraphCompiler {
 
     /** Whether the given vertex element is declared in the active vertex format (so its raw {@code in}
      *  attribute can be referenced without producing an undefined-variable shader). */
+    @Override
     protected boolean hasAttribute(KGVertexElement element) {
         return availableAttributes().contains(element.key());
     }
@@ -1413,6 +1336,7 @@ public class ShaderGraphCompiler {
      * attributes (e.g. an instanced/struct layout declared by an include) overrides this to route every
      * attribute read through its own source.
      */
+    @Override
     protected String attributeRef(KGVertexElement element) {
         if (isSurfaceTarget()) {
             // set by the host program from its own attributes before kg_vertex(); see CompiledSurface#vertexInputs
@@ -1429,6 +1353,7 @@ public class ShaderGraphCompiler {
      * user removed degrades to a safe constant instead of emitting undefined-variable GLSL (which the GPU
      * rejects). Records the substituted attribute so the editor can warn about the degraded default.
      */
+    @Override
     protected ShaderExpr attribute(KGVertexElement element, GlslType type, ShaderExpr fallback) {
         if (hasAttribute(element)) return new ShaderExpr(attributeRef(element), type);
         missingAttributes.add(element.attribName());
@@ -1437,6 +1362,7 @@ public class ShaderGraphCompiler {
 
     /** Record that a referenced attribute is absent from the format (for callers that build the ref
      *  themselves, e.g. an explicit attribute node that casts {@code ivec2 → vec2}). */
+    @Override
     protected void markMissingAttribute(String attribName) {
         missingAttributes.add(attribName);
     }
@@ -1480,99 +1406,17 @@ public class ShaderGraphCompiler {
         }
     }
 
-    /** World time in seconds from the {@code KG_Globals} engine block (updated by us each frame). */
-    ShaderExpr engineTime() {
-        // KG-managed world time in seconds — bound as an individual uniform by the runtime each frame.
-        return new ShaderExpr(useBuiltinUniform("kg_Time", GlslType.FLOAT), GlslType.FLOAT);
-    }
-
-    /**
-     * A {@code KG_Transforms} field accessor (e.g. {@code kg_transforms.ViewMat}), flagging the pipeline to
-     * declare + bind the block. Used by the Transform node for World-space / reverse-direction matrices that
-     * Minecraft's {@code DynamicTransforms}/{@code Projection} blocks don't expose. The {@code type} is the
-     * accessor's GLSL type ({@code MAT4} for the matrices, {@code VEC3} for {@code CameraPos}).
-     */
-    protected ShaderExpr transformField(String field, GlslType type) {
-        // KG-managed coordinate-space matrix (IModelViewMat/ViewMat/IViewMat/IProjMat), CPU-computed each
-        // frame and bound as an individual uniform (kg_<field>) by the runtime — 1.21.1 has no UBO.
-        return new ShaderExpr(useBuiltinUniform("kg_" + field, type), type);
-    }
-
-    /** Minecraft's builtin {@code Globals.GameTime} (day fraction). Bound by {@code bindDefaultUniforms}. */
-    ShaderExpr mcGameTime() {
-        return new ShaderExpr(useBuiltinUniform("GameTime", GlslType.FLOAT), GlslType.FLOAT);
-    }
-
-    /** The fallback sampler for an unconnected Sampler2D — declares it + bakes the MC missing-texture. */
-    ShaderExpr missingSampler() {
-        layout.addSampler(MISSING_SAMPLER);
-        samplerDefaults.putIfAbsent(MISSING_SAMPLER, SamplerDefault.missing());
-        return new ShaderExpr(MISSING_SAMPLER, GlslType.SAMPLER2D);
-    }
-
-    /** Mark the current stage as referencing {@code KG_Gradient} so its struct decl is emitted in the prelude
-     *  (before the UBO + helper functions). Also registers the shared sample/default functions. */
-    void useGradient() {
-        current.usesGradient = true;
-        addFunction(GradientGlsl.HELPER_KEY, GradientGlsl.HELPER);
-    }
-
-    /** The fallback gradient for an unconnected GRADIENT input — registers the helper, a black->white ramp. */
-    ShaderExpr defaultGradient() {
-        useGradient();
-        return new ShaderExpr("kg_gradientDefault()", GlslType.GRADIENT);
-    }
-
-    private int gradientCounter = 0;
-
-    /**
-     * A constant gradient value: registers the shared {@code KG_Gradient} helper plus a uniquely-named
-     * builder function for these keys, and returns a {@code KG_Gradient}-typed call expression. Used by the
-     * Gradient node and by an unconnected GRADIENT port carrying an inline gradient editor.
-     */
-    ShaderExpr constantGradient(RenderTypeGraphTypes.GradientValue value) {
-        useGradient();
-        String fn = "kg_grad_" + (gradientCounter++);
-        addFunction(fn, GradientGlsl.builderFunction(fn, value));
-        return new ShaderExpr(fn + "()", GlslType.GRADIENT);
-    }
-
-    /** Mark the current stage as referencing {@code KG_Curve} so its struct decl is emitted in the prelude
-     *  (before the helpers), and register the shared sample/default helper functions. */
-    void useCurve() {
-        current.usesCurve = true;
-        addFunction(CurveGlsl.HELPER_KEY, CurveGlsl.HELPER);
-    }
-
-    /** The fallback curve for an unconnected CURVE input — registers the helper, a linear 0->1 ramp. */
-    ShaderExpr defaultCurve() {
-        useCurve();
-        return new ShaderExpr("kg_curveDefault()", GlslType.CURVE);
-    }
-
-    private int curveCounter = 0;
-
-    /**
-     * A constant curve value: registers the shared {@code KG_Curve} helper plus a uniquely-named builder
-     * function for these segments, and returns a {@code KG_Curve}-typed call expression. Used by the
-     * Curve node and by an unconnected CURVE port carrying an inline curve editor.
-     */
-    ShaderExpr constantCurve(RenderTypeGraphTypes.CurveValue value) {
-        useCurve();
-        String fn = "kg_curve_" + (curveCounter++);
-        addFunction(fn, CurveGlsl.builderFunction(fn, value));
-        return new ShaderExpr(fn + "()", GlslType.CURVE);
-    }
-
     /** Vanilla overlay sampler ({@code Sampler1}); flags the pipeline to enable overlay binding. */
-    ShaderExpr overlaySampler() {
+    @Override
+    protected ShaderExpr overlaySampler() {
         usesOverlay = true;
         layout.addSampler("Sampler1");
         return new ShaderExpr("Sampler1", GlslType.SAMPLER2D);
     }
 
     /** Vanilla lightmap sampler ({@code Sampler2}); flags the pipeline to enable lightmap binding. */
-    ShaderExpr lightmapSampler() {
+    @Override
+    protected ShaderExpr lightmapSampler() {
         usesLightmap = true;
         layout.addSampler("Sampler2");
         return new ShaderExpr("Sampler2", GlslType.SAMPLER2D);
@@ -1622,6 +1466,7 @@ public class ShaderGraphCompiler {
      *  <p>In an editor preview the geometry only covers a small screen sub-rect, so true screen coordinates
      *  would sample just that corner of the full-screen capture; there we map the whole captured frame across
      *  the preview geometry's uv (mesh/quad uv) so the preview shows the entire scene.</p> */
+    @Override
     protected ShaderExpr screenUv() {
         if (preview || editorPreview) return meshUv();
         useBuiltinUniform("ScreenSize", GlslType.VEC2);
@@ -1629,19 +1474,22 @@ public class ShaderGraphCompiler {
     }
 
     /** Sample the captured opaque scene colour (vec3) at {@code uv} — Unity's Scene Color. */
-    ShaderExpr sampleSceneColor(ShaderExpr uv) {
+    @Override
+    protected ShaderExpr sampleSceneColor(ShaderExpr uv) {
         ShaderExpr s = sceneColorSampler();
         return new ShaderExpr("texture(" + s.code() + ", " + convert(uv, GlslType.VEC2).code() + ").rgb", GlslType.VEC3);
     }
 
     /** Raw hardware depth in {@code [0,1]} (Unity's Scene Depth "Raw"). */
-    ShaderExpr sampleSceneDepthRaw(ShaderExpr uv) {
+    @Override
+    protected ShaderExpr sampleSceneDepthRaw(ShaderExpr uv) {
         ShaderExpr s = sceneDepthSampler();
         return new ShaderExpr("texture(" + s.code() + ", " + convert(uv, GlslType.VEC2).code() + ").r", GlslType.FLOAT);
     }
 
     /** Eye-space distance from the camera in world units (Unity's Scene Depth "Eye"), reconstructed via {@code IProjMat}. */
-    ShaderExpr sampleSceneDepthEye(ShaderExpr uv) {
+    @Override
+    protected ShaderExpr sampleSceneDepthEye(ShaderExpr uv) {
         addInclude("kilagraph:kg_scene.glsl");
         ShaderExpr raw = sampleSceneDepthRaw(uv);
         ShaderExpr iproj = transformField("IProjMat", GlslType.MAT4);
@@ -1649,7 +1497,8 @@ public class ShaderGraphCompiler {
     }
 
     /** Linearised depth {@code 0}(near)..{@code 1}(far) (Unity's Scene Depth "Linear 01"), reconstructed via {@code IProjMat}. */
-    ShaderExpr sampleSceneDepthLinear01(ShaderExpr uv) {
+    @Override
+    protected ShaderExpr sampleSceneDepthLinear01(ShaderExpr uv) {
         addInclude("kilagraph:kg_scene.glsl");
         ShaderExpr raw = sampleSceneDepthRaw(uv);
         ShaderExpr iproj = transformField("IProjMat", GlslType.MAT4);
@@ -1660,437 +1509,31 @@ public class ShaderGraphCompiler {
      *  {@code gl_FragCoord.z} via {@code IProjMat} — the same basis as {@link #sampleSceneDepthEye}, so
      *  {@code sampleSceneDepthEye(uv) - fragmentEyeDepth()} cancels the camera (Unity's ScreenPosition raw
      *  {@code .w} / soft-particle depth fade). Fragment-only. */
-    ShaderExpr fragmentEyeDepth() {
+    @Override
+    protected ShaderExpr fragmentEyeDepth() {
         addInclude("kilagraph:kg_scene.glsl");
         ShaderExpr iproj = transformField("IProjMat", GlslType.MAT4);
         return new ShaderExpr("kg_eye_depth(gl_FragCoord.z, " + iproj.code() + ")", GlslType.FLOAT);
     }
 
-    /** Camera near-plane distance (world units), reconstructed from {@code IProjMat}. */
-    ShaderExpr cameraNear() {
-        addInclude("kilagraph:kg_scene.glsl");
-        ShaderExpr iproj = transformField("IProjMat", GlslType.MAT4);
-        return new ShaderExpr("kg_camera_near(" + iproj.code() + ")", GlslType.FLOAT);
-    }
-
-    /** Camera far-plane distance (world units), reconstructed from {@code IProjMat}. */
-    ShaderExpr cameraFar() {
-        addInclude("kilagraph:kg_scene.glsl");
-        ShaderExpr iproj = transformField("IProjMat", GlslType.MAT4);
-        return new ShaderExpr("kg_camera_far(" + iproj.code() + ")", GlslType.FLOAT);
-    }
-
-    /** Absolute world camera position in Minecraft's precision-split form: {@code kg_CameraBlockPos -
-     *  kg_CameraOffset}. The block is a per-frame {@code floor(camPos)} and the offset a small fractional,
-     *  both bound from the DOUBLE camera position by {@code KGBuiltinUniforms} — so world-position math stays
-     *  jitter-free (only the absolute block value rounds far from the origin). Used by Camera / Transform /
-     *  Position / GlobalsUbo nodes. Protected so a subclass building world space in a coordinate-space seam
-     *  can reuse the same jitter-free camera position. */
-    protected ShaderExpr cameraWorldPos() {
-        String block = useBuiltinUniform("kg_CameraBlockPos", GlslType.VEC3);
-        String offset = useBuiltinUniform("kg_CameraOffset", GlslType.VEC3);
-        return new ShaderExpr("(" + block + " - " + offset + ")", GlslType.VEC3);
-    }
-
-    /** The camera's block as integers ({@code kg_CameraBlockPosInt} = {@code floor(camPos)}): exact at any
-     *  distance, where the float {@code kg_CameraBlockPos} skips odd blocks past 16,777,216. */
-    protected ShaderExpr cameraBlockPosInt() {
-        return new ShaderExpr(useBuiltinUniform("kg_CameraBlockPosInt", GlslType.IVEC3), GlslType.IVEC3);
-    }
-
-    /** {@code kg_CameraOffset} = {@code floor(camPos) - camPos}, in (-1, 0]: the camera is its block minus this. */
-    protected ShaderExpr cameraBlockOffset() {
-        return new ShaderExpr(useBuiltinUniform("kg_CameraOffset", GlslType.VEC3), GlslType.VEC3);
-    }
-
     // ---- traversal ---------------------------------------------------------------------------
 
-    /** Pull an input port's value as a GLSL expression converted to {@code expected}. */
-    ShaderExpr pullInput(PortModel inputPort, @Nullable GlslType expected) {
-        GlslType target = expected != null ? expected : GlslType.of(inputPort.getDataTypeHandle());
-        if (!inputPort.isConnected()) {
-            // An unconnected UV port reads the mesh uv of the channel its configurator picked (not a literal).
-            if (inputPort.getDataTypeHandle().equals(RenderTypeGraphTypes.UV)) {
-                Object c = readConstant(inputPort);
-                RenderTypeGraphTypes.UvChannel ch = c instanceof RenderTypeGraphTypes.UvChannel u
-                        ? u : RenderTypeGraphTypes.UvChannel.UV0;
-                return convert(meshUv(ch), target);
-            }
-            GlslType declared = GlslType.of(inputPort.getDataTypeHandle());
-            // An unconnected sampler can't be a literal — fall back to the missing-texture sampler.
-            if (declared == GlslType.SAMPLER2D) return missingSampler();
-            // An unconnected gradient: a constant gradient editor sits on the port — build it (else default).
-            if (declared == GlslType.GRADIENT) {
-                Object c = readConstant(inputPort);
-                return c instanceof RenderTypeGraphTypes.GradientValue gv ? constantGradient(gv) : defaultGradient();
-            }
-            // An unconnected curve: a constant curve editor sits on the port — build it (else default).
-            if (declared == GlslType.CURVE) {
-                Object c = readConstant(inputPort);
-                return c instanceof RenderTypeGraphTypes.CurveValue cv ? constantCurve(cv) : defaultCurve();
-            }
-            Object constant = readConstant(inputPort);
-            String code = declared != null
-                    ? GlslFormat.literal(constant, declared)
-                    : "0.0";
-            ShaderExpr lit = new ShaderExpr(code, declared != null ? declared : GlslType.FLOAT);
-            return convert(lit, target);
-        }
-        // Resolve the real upstream output, FOLLOWING wire portals (an input wired through a portal is
-        // physically connected to the portal's exit, not the source). getFirstConnectedPort() walks the
-        // WirePortalModel entry/exit links; the raw getConnectedPorts() would stop at the portal node.
-        PortModel outputPort = inputPort.getFirstConnectedPort() instanceof PortModel pm ? pm : null;
-        if (outputPort == null) {
-            return convert(new ShaderExpr("0.0", GlslType.FLOAT), target);
-        }
-        Node ownerNode = nodeOf(outputPort);
-
-        // Varying boundary: a vertex varying block consumed from the fragment stage.
-        if (current == fragment && ownerNode instanceof IVaryingBlock vb) {
-            if (preview) {
-                // No vertex stage in preview — compute what the varying would carry. If the block's input is
-                // driven (e.g. a fixed value), that value is uniform across the quad, so use it; otherwise a
-                // sensible default. Same logic as the block's own preview (previewValueOf).
-                return convert(previewValueOf(outputPort), target);
-            }
-            ensureVaryingBuilt(outputPort, vb);
-            ShaderExpr ref = new ShaderExpr(varyingIdentifier(vb.varyingName()), vb.varyingType());
-            return convert(ref, target);
-        }
-
-        ShaderExpr value = evaluateOutput(outputPort);
-        if (value == null) value = new ShaderExpr("0.0", GlslType.FLOAT);
-        return convert(value, target);
-    }
-
-    /**
-     * Pull an input port's value at its <em>natural</em> GLSL type, with no resize to the port's declared
-     * type — used by Dynamic math/vector nodes that infer their result width from the operands. Int/bool
-     * are normalised to float (so arithmetic builtins apply); float-vectors pass through untouched. An
-     * unconnected port yields its embedded {@code float} default (the DYNAMIC port editor) as a literal.
-     */
-    ShaderExpr pullInputNatural(PortModel inputPort) {
-        if (!inputPort.isConnected()) {
-            Object constant = readConstant(inputPort);
-            float f = constant instanceof Number n ? n.floatValue() : 0f;
-            return new ShaderExpr(GlslFormat.f(f), GlslType.FLOAT);
-        }
-        PortModel outputPort = inputPort.getFirstConnectedPort() instanceof PortModel pm ? pm : null;
-        if (outputPort == null) return new ShaderExpr("0.0", GlslType.FLOAT);
-        Node ownerNode = nodeOf(outputPort);
-
-        // Varying boundary (same handling as pullInput): a vertex varying consumed from the fragment stage.
-        if (current == fragment && ownerNode instanceof IVaryingBlock vb) {
-            if (preview) return normaliseToFloat(previewValueOf(outputPort));
-            ensureVaryingBuilt(outputPort, vb);
-            return new ShaderExpr(varyingIdentifier(vb.varyingName()), vb.varyingType());
-        }
-        ShaderExpr value = evaluateOutput(outputPort);
-        if (value == null) return new ShaderExpr("0.0", GlslType.FLOAT);
-        return normaliseToFloat(value);
-    }
-
-    /** Normalise an int/bool expression to float (leaving float-vectors / opaque types unchanged). */
-    private static ShaderExpr normaliseToFloat(ShaderExpr e) {
-        return (e.type() == GlslType.INT || e.type() == GlslType.BOOL) ? convert(e, GlslType.FLOAT) : e;
-    }
-
+    /** A vertex varying block consumed from the fragment stage: what the varying carries, not the block's own code. */
+    @Override
     @Nullable
-    private ShaderExpr evaluateOutput(PortModel outputPort) {
-        ShaderExpr cached = current.cache.get(outputPort);
-        if (cached != null) return cached;
-        AbstractNodeModel owner = outputPort.getNodeModel() instanceof AbstractNodeModel a ? a : null;
-        if (owner == null) return null;
-        if (!current.visiting.add(owner)) {
-            throw new ShaderCompileException("Cycle detected while compiling node " + owner.getUid());
-        }
-        try {
-            evaluateNode(owner);
-        } finally {
-            current.visiting.remove(owner);
-        }
-        return current.cache.get(outputPort);
+    protected ShaderExpr acrossStages(PortModel outputPort, @Nullable Node owner) {
+        if (current != fragment || !(owner instanceof IVaryingBlock vb)) return null;
+        // No vertex stage in preview: compute what the varying would carry. A driven input is uniform across
+        // the quad, so it is used as is; otherwise a sensible default (see previewValueOf).
+        if (preview) return previewValueOf(outputPort);
+        ensureVaryingBuilt(outputPort, vb);
+        return new ShaderExpr(varyingIdentifier(vb.varyingName()), vb.varyingType());
     }
 
-    private void evaluateNode(AbstractNodeModel owner) {
-        if (!(owner instanceof NodeModel nm)) return;
-        // NGT built-in constant node (the generic "Constant" you drag a value into): not a ShaderNode,
-        // so read its value and emit it as a GLSL literal. Mirrors GraphExecutor's IConstantNode case.
-        if (owner instanceof IConstantNode constant) {
-            Object value = constant.tryGetValue(constant.getDataType()).result().orElse(null);
-            for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-                GlslType decl = GlslType.of(outp.getDataTypeHandle());
-                if (decl == null) continue;
-                // SAMPLER2D/GRADIENT/CURVE are opaque (not a constant scalar) — guard defensively.
-                current.cache.put(outp, decl == GlslType.SAMPLER2D ? missingSampler()
-                        : decl == GlslType.GRADIENT
-                        ? (value instanceof RenderTypeGraphTypes.GradientValue gv ? constantGradient(gv) : defaultGradient())
-                        : decl == GlslType.CURVE
-                        ? (value instanceof RenderTypeGraphTypes.CurveValue cv ? constantCurve(cv) : defaultCurve())
-                        : hoist(decl, GlslFormat.literal(value, decl)));
-            }
-            return;
-        }
-        // NGT variable node (a Blackboard variable dragged into the canvas). A variable is one
-        // shader-basic type; how it compiles depends on its scope:
-        //   LOCAL/UNKNOWN -> bake the declared value inline (like a constant);
-        //   EXPOSED       -> a KG_Material uniform field (default value baked at material build);
-        //   Sampler2D     -> ALWAYS a uniform (opaque type cannot be a literal), with a default texture.
-        if (owner instanceof IVariableNode varNode) {
-            compileVariableNode(nm, varNode);
-            return;
-        }
-        // Subgraph node: inline the inner ShaderFunctionGraph (mirrors GraphExecutor.evaluateSubgraph,
-        // emitting GLSL instead of values). Inner READ vars bind to the outer input expressions; inner
-        // WRITE vars become the outer output ports.
-        if (owner instanceof SubgraphNodeModel sub) {
-            compileSubgraphNode(sub, nm);
-            return;
-        }
-        if (!(owner instanceof ICustomNodeModel cnm)) return;
-        Node userNode = cnm.getNode();
-        if (!(userNode instanceof ShaderNode sn)) return; // non-shader nodes contribute nothing
-        // Stage inference: this node is being used in the current stage. Flag if its affinity forbids it.
-        ShaderStage stage = current == vertex ? ShaderStage.VERTEX : ShaderStage.FRAGMENT;
-        StageAffinity affinity = sn.stageAffinity();
-        // A per-node preview compiles the whole upstream chain into the fragment scope (single quad), so
-        // stage affinity is meaningless there — a VERTEX_ONLY attribute reader is substituted with a
-        // fragment-safe default (see VertexAttributeInputNode#compile). Only flag stage errors for a real
-        // two-stage compile.
-        if (!preview && !affinity.allows(stage)) {
-            stageErrors.putIfAbsent(nm.getUid(),
-                    new StageError(nm.getUid(), sn.getDisplayName().getString(), stage, affinity));
-        }
-        var ctx = new ShaderCompileContext(this, nm);
-        sn.compile(ctx);
-        for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-            ShaderExpr raw = ctx.outputs.get(outp.getPortId());
-            if (raw == null) continue;
-            GlslType decl = GlslType.of(outp.getDataTypeHandle());
-            if (decl == null) {
-                // A DYNAMIC (or otherwise unmapped) output: keep the node's own inferred type, but still
-                // hoist a concrete float-vector result into a temp so a value consumed N times is emitted
-                // once. Opaque/no-type exprs are cached inline (can't be copied into a temp).
-                current.cache.put(outp, raw.type() != null && raw.type().isFloatVector()
-                        ? hoist(raw.type(), raw.code()) : raw);
-                continue;
-            }
-            ShaderExpr conv = convert(raw, decl);
-            if (decl == GlslType.SAMPLER2D || decl == GlslType.GRADIENT || decl == GlslType.CURVE) {
-                current.cache.put(outp, conv); // opaque — cannot/should not copy into a temp
-            } else {
-                current.cache.put(outp, hoist(decl, conv.code()));
-            }
-        }
-    }
-
-    /**
-     * How the generated code reads an EXPOSED variable, for a host that supplies some of them per draw by other means
-     * than the material block (a value per drawn object, say). Null, the default, makes it a {@code KG_Material} field
-     * like any other; a variable answered here gets no field, default or name-lookup entry. Asked once per variable
-     * node per stage, from either stage ({@link #isFragmentStage()}).
-     */
-    @Nullable
-    protected ShaderExpr exposedVariable(IVariable variable, GlslType type) {
-        return null;
-    }
-
-    /** Emit GLSL for each output port of a variable node (see scope rules at the call site). */
-    private void compileVariableNode(NodeModel nm, IVariableNode varNode) {
-        IVariable variable = varNode.getVariable();
-        if (variable == null) return;
-        // Inside an inlined subgraph: a READ variable is a function input — emit the bound outer
-        // expression instead of a const/uniform. (WRITE/local vars of the subgraph fall through.)
-        if (variable instanceof VariableDeclarationModelBase vd) {
-            ShaderExpr bound = lookupBinding(vd.getUid());
-            if (bound != null) {
-                for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-                    GlslType decl = GlslType.of(outp.getDataTypeHandle());
-                    current.cache.put(outp, decl != null ? convert(bound, decl) : bound);
-                }
-                return;
-            }
-        }
-        VariableScope scope = (variable instanceof VariableDeclarationModelBase vd)
-                ? vd.getScope() : VariableScope.LOCAL;
-        Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
-        for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-            GlslType decl = GlslType.of(outp.getDataTypeHandle());
-            if (decl == null) continue;
-            if (decl == GlslType.SAMPLER2D) {
-                String name = variableUniformName(variable);
-                layout.addSampler(name);
-                SamplerDefault def = SamplerDefault.of(defaultValue);
-                if (def != null) samplerDefaults.putIfAbsent(name, def);
-                variableSamplerNames.putIfAbsent(variable.getName(), name);
-                current.cache.put(outp, new ShaderExpr(name, decl));
-            } else if (scope == VariableScope.EXPOSED) {
-                ShaderExpr hosted = exposedVariable(variable, decl);
-                if (hosted != null) {
-                    current.cache.put(outp, hoist(decl, convert(hosted, decl).code()));
-                    continue;
-                }
-                String name = variableUniformName(variable);
-                String accessor = layout.addField(name, decl);
-                uniformDefaults.putIfAbsent(name, GlslFormat.components(defaultValue, decl));
-                variableUniformFields.putIfAbsent(variable.getName(), new MaterialUniformLayout.Field(name, decl));
-                current.cache.put(outp, new ShaderExpr(accessor, decl));
-            } else if (decl == GlslType.GRADIENT) {
-                // LOCAL gradient: bake the actual keys as a builder (opaque — don't hoist into a temp).
-                current.cache.put(outp, defaultValue instanceof RenderTypeGraphTypes.GradientValue gv
-                        ? constantGradient(gv) : defaultGradient());
-            } else if (decl == GlslType.CURVE) {
-                // LOCAL curve: bake the actual segments as a builder (opaque — don't hoist into a temp).
-                current.cache.put(outp, defaultValue instanceof RenderTypeGraphTypes.CurveValue cv
-                        ? constantCurve(cv) : defaultCurve());
-            } else {
-                // LOCAL / UNKNOWN: bake the declared value inline (mirrors the IConstantNode branch).
-                current.cache.put(outp, hoist(decl, GlslFormat.literal(defaultValue, decl)));
-            }
-        }
-    }
-
-    /**
-     * Inline a subgraph node by emitting the inner {@code ShaderFunctionGraph}'s logic into the current
-     * stage. Binds each inner READ variable to the outer input port's expression (pushed as a binding
-     * frame), then computes each outer output port from the inner WRITE variable's source. Mirrors
-     * {@link com.lowdragmc.kilagraph.graph.exec.GraphExecutor}'s {@code evaluateSubgraph}.
-     */
-    private void compileSubgraphNode(SubgraphNodeModel sub, NodeModel nm) {
-        if (!(sub.getSubgraphModel() instanceof CustomGraphModelImpl inner)) return; // unresolved → outputs null
-        if (inner == graph.graphModel) return; // trivial self-reference guard
-
-        Map<UUID, ShaderExpr> frame = new HashMap<>();
-        for (var v : inner.getGraphVariableModels()) {
-            if (v == null) continue;
-            var mods = v.getModifiers();
-            if (mods == null || !mods.hasFlag(ModifierFlags.READ)) continue;
-            PortModel outerInput = lookupSubgraphPort(sub, v, true, mods);
-            if (outerInput == null) continue;
-            frame.put(v.getUid(), pullInput(outerInput, GlslType.of(outerInput.getDataTypeHandle())));
-        }
-        bindingStack.push(frame);
-        try {
-            for (var v : inner.getGraphVariableModels()) {
-                if (v == null) continue;
-                var mods = v.getModifiers();
-                if (mods == null || !mods.hasFlag(ModifierFlags.WRITE)) continue;
-                PortModel outerOutput = lookupSubgraphPort(sub, v, false, mods);
-                if (outerOutput == null) continue;
-                GlslType decl = GlslType.of(outerOutput.getDataTypeHandle());
-                current.cache.put(outerOutput, compileInnerWriteVar(v, inner, decl));
-            }
-        } finally {
-            bindingStack.pop();
-        }
-    }
-
-    /** Compile the value assigned to an inner WRITE variable (its "set" writer node's input source). */
-    private ShaderExpr compileInnerWriteVar(VariableDeclarationModelBase v, CustomGraphModelImpl inner, @Nullable GlslType decl) {
-        GlslType target = decl != null ? decl : GlslType.FLOAT;
-        for (var innerNm : inner.getNodeModels()) {
-            if (!(innerNm instanceof NodeModel n)) continue;
-            IVariableNode vn = null;
-            if (innerNm instanceof IVariableNode direct) {
-                vn = direct;
-            } else if (innerNm instanceof ICustomNodeModel cnm && cnm.getNode() instanceof IVariableNode wrapped) {
-                vn = wrapped;
-            }
-            if (vn == null) continue;
-            IVariable ref = vn.getVariable();
-            if (ref == null || !Objects.equals(ref.getName(), v.getName())) continue;
-            var inputs = n.getInputsById();
-            if (inputs.isEmpty()) continue; // not the "set" form
-            return pullInput(inputs.values().iterator().next(), target);
-        }
-        // No writer node — fall back to the variable's declared default (baked literal), else zero.
-        Object def = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(v);
-        return decl != null ? hoist(decl, GlslFormat.literal(def, decl)) : new ShaderExpr("0.0", GlslType.FLOAT);
-    }
-
-    /** The outer subgraph-node port mirroring an inner variable (port id = uid, or uid+"-in"/"-out"). */
-    @Nullable
-    private PortModel lookupSubgraphPort(SubgraphNodeModel sub, VariableDeclarationModelBase v,
-                                         boolean wantInput, ModifierFlags mods) {
-        String suffix = (mods == ModifierFlags.READ_WRITE) ? (wantInput ? "-in" : "-out") : "";
-        String portId = v.getUid().toString() + suffix;
-        return wantInput ? sub.getInputsById().get(portId) : sub.getOutputsById().get(portId);
-    }
-
-    /** The bound outer expression for an inner READ variable, or null if not inside that subgraph. */
-    @Nullable
-    private ShaderExpr lookupBinding(UUID uid) {
-        for (var frame : bindingStack) { // head = innermost subgraph; uids are globally unique
-            ShaderExpr e = frame.get(uid);
-            if (e != null) return e;
-        }
-        return null;
-    }
-
-    /**
-     * The unique GLSL identifier (uniform field / sampler name) for a variable, namespaced with a
-     * {@code kg_} prefix so it can never collide with builtin samplers (Sampler0/1/2) or UBO names.
-     * Stable per variable declaration uid; distinct sanitized collisions, and one with a name of the compiler's own
-     * ({@link #OWN_NAMES}), get a numeric suffix, one that {@link #OWN_PATTERN} would take for its own another prefix.
-     */
-    private String variableUniformName(IVariable variable) {
-        UUID uid = (variable instanceof VariableDeclarationModelBase vd) ? vd.getUid() : null;
-        if (uid != null) {
-            String existing = variableNames.get(uid);
-            if (existing != null) return existing;
-        }
-        String base = ("kg_" + sanitizeIdentifier(variable.getName())).replaceAll("_+", "_");
-        if (OWN_PATTERN.matcher(base).matches()) {
-            base = "kg_var_" + base.substring("kg_".length());
-        }
-        String name = base;
-        for (int i = 1; usedVariableNames.contains(name) || OWN_NAMES.contains(name); i++) {
-            name = base + "_" + i;
-        }
-        usedVariableNames.add(name);
-        if (uid != null) variableNames.put(uid, name);
-        return name;
-    }
-
-    /**
-     * Reduce an arbitrary variable name to a legal GLSL identifier body ([A-Za-z0-9_]). Runs of
-     * non-identifier chars (and any resulting consecutive underscores) collapse to a single {@code _} —
-     * GLSL reserves identifiers containing {@code __}, so a doubled underscore fails to compile. Callers
-     * always prefix with {@code kg_*}, so a leading digit is fine (the result never starts with one).
-     */
-    private static String sanitizeIdentifier(String raw) {
-        if (raw == null || raw.isEmpty()) return "var";
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            sb.append((c < 128 && (Character.isLetterOrDigit(c) || c == '_')) ? c : '_');
-        }
-        String s = sb.toString().replaceAll("_+", "_");
-        return s.isEmpty() ? "var" : s;
-    }
-
-    /**
-     * Allocate a per-node {@code uniform sampler2D kg_tex_*} for a {@code TextureNode}'s value and bake
-     * its texture + sampler params as the material default. The sampler name is stable per node uid.
-     */
-    ShaderExpr textureSampler(NodeModel nm, Object value) {
-        String name = nodeSamplerName(nm);
-        layout.addSampler(name);
-        SamplerDefault def = SamplerDefault.of(value);
-        samplerDefaults.putIfAbsent(name, def != null ? def : SamplerDefault.missing());
-        return new ShaderExpr(name, GlslType.SAMPLER2D);
-    }
-
-    /** The stable, unique {@code kg_tex_*} sampler name for a texture node (keyed by node uid). */
-    private String nodeSamplerName(NodeModel nm) {
-        return nodeSamplerNames.computeIfAbsent(nm.getUid(), uid -> {
-            // collapse so the uid's dashes-turned-underscores can't double the prefix's trailing '_'.
-            String base = ("kg_tex_" + sanitizeIdentifier(uid.toString())).replaceAll("_+", "_");
-            String name = base;
-            for (int i = 1; usedVariableNames.contains(name); i++) name = base + "_" + i;
-            usedVariableNames.add(name);
-            return name;
-        });
+    /** A preview compiles the whole upstream chain into the fragment scope, where stage affinity means nothing. */
+    @Override
+    protected boolean checksStages() {
+        return !preview;
     }
 
     private void ensureVaryingBuilt(PortModel blockOutput, IVaryingBlock vb) {
@@ -2112,48 +1555,6 @@ public class ShaderGraphCompiler {
 
     // ---- emission helpers (called via ShaderCompileContext) ----------------------------------
 
-    protected ShaderExpr hoist(GlslType type, String code) {
-        String name = current.tempPrefix + "_" + (current.tempCounter++);
-        current.body.append("    ").append(type.glsl()).append(' ').append(name)
-                .append(" = ").append(code).append(";\n");
-        return new ShaderExpr(name, type);
-    }
-
-    protected void line(String statement) {
-        current.body.append("    ").append(statement).append('\n');
-    }
-
-    /**
-     * Register a global-scope GLSL helper function (the full definition {@code glsl}) under {@code name}
-     * in the current stage, declared once before {@code main()}. Keyed by name — the same helper used by
-     * many node instances appears once, and a re-registration with the same name is ignored (so a helper
-     * can't be redefined). A node that needs helper B to call helper A must register A first (insertion
-     * order is preserved). Used by procedural nodes (noise / Voronoi) whose math is clearest as a reusable
-     * function rather than an inlined expression.
-     */
-    void addFunction(String name, String glsl) {
-        current.functions.putIfAbsent(name, glsl);
-    }
-
-    /** Emit the {@code KG_Gradient} / {@code KG_Curve} struct declarations when this stage needs them —
-     *  before the UBO + functions (both reference the types). Needed if the material uniforms have a
-     *  gradient/curve field or a node samples a gradient/curve. */
-    private void appendStructDecls(StringBuilder sb, StageScope scope) {
-        if (layout.hasGradientField() || scope.usesGradient) {
-            sb.append('\n').append(GradientGlsl.STRUCT).append('\n');
-        }
-        if (layout.hasCurveField() || scope.usesCurve) {
-            sb.append('\n').append(CurveGlsl.STRUCT).append('\n');
-        }
-    }
-
-    /** Emit a stage's helper function definitions (if any), each on its own line, after a blank line. */
-    private static void appendFunctions(StringBuilder sb, StageScope scope) {
-        if (scope.functions.isEmpty()) return;
-        sb.append('\n');
-        for (String fn : scope.functions.values()) sb.append(fn).append('\n');
-    }
-
     /**
      * Minecraft include files that unconditionally declare a {@code layout(std140) uniform} block.
      * Importing one means the generated GLSL contains that block, so the pipeline must declare the
@@ -2167,99 +1568,12 @@ public class ShaderGraphCompiler {
             "minecraft:globals.glsl", "Globals"
     );
 
-    /** Emit a stage's function includes. 1.21.1 backport: only the real GLSL helper libraries that exist in
-     *  1.21.1 are ever added ({@code fog/light/projection/matrix.glsl}) — the modern builtin-UBO includes
-     *  (dynamictransforms/projection/globals as uniform blocks) were replaced by {@link #useBuiltinUniform}. */
-    private static void emitIncludes(StringBuilder sb, StageScope stage) {
-        for (String inc : stage.includes) sb.append("#moj_import <").append(inc).append(">\n");
-        if (!stage.includes.isEmpty()) sb.append('\n');
-    }
-
-    /** Emit a stage's builtin / KG-managed uniform declarations (1.21.1: individual uniforms, no UBO). */
-    private static void emitBuiltinUniforms(StringBuilder sb, StageScope stage) {
-        for (var e : stage.builtinUniforms.entrySet()) {
-            sb.append("uniform ").append(e.getValue().glsl()).append(' ').append(e.getKey()).append(";\n");
-        }
-        if (!stage.builtinUniforms.isEmpty()) sb.append('\n');
-    }
-
-    /**
-     * Declare a builtin / KG-managed uniform used in the current stage and return its GLSL accessor (the bare
-     * uniform name). 1.21.1 has no core-shader UBOs, so every such value is an individual {@code uniform} the
-     * runtime binds per-draw by name — vanilla builtins ({@code ModelViewMat}/{@code ProjMat}/{@code FogColor}
-     * /…) from {@code RenderSystem}, KG-managed values ({@code kg_Time} / transform matrices) from KilaGraph's
-     * own per-frame computation. Idempotent per stage.
-     */
-    protected String useBuiltinUniform(String name, GlslType type) {
-        current.builtinUniforms.putIfAbsent(name, type);
-        return name;
-    }
-
-    protected void addInclude(String path) {
-        current.includes.add(path);
-    }
-
-    MaterialUniformLayout layout() {
-        return layout;
-    }
-
     /** The union of both stages' builtin/KG-managed uniforms (name -> type) — the runtime binds each per-draw
      *  by name (vanilla builtins from RenderSystem; KG-managed kg_* from KilaGraph's own computation). */
     private Map<String, GlslType> allBuiltinUniforms() {
         Map<String, GlslType> all = new LinkedHashMap<>(vertex.builtinUniforms);
         all.putAll(fragment.builtinUniforms);
         return all;
-    }
-
-    // ---- type conversion ---------------------------------------------------------------------
-
-    protected static ShaderExpr convert(ShaderExpr expr, @Nullable GlslType target) {
-        if (expr == null || target == null || expr.type() == target) return expr;
-        GlslType from = expr.type();
-        String code = expr.code();
-        if (from == GlslType.SAMPLER2D || target == GlslType.SAMPLER2D
-                || from == GlslType.MAT4 || target == GlslType.MAT4) {
-            return new ShaderExpr(code, target); // not convertible; keep code, retag
-        }
-        // An integer block (kg_CameraBlockPosInt) read as a number: through vec3, then as any vec3 converts.
-        if (from == GlslType.IVEC3) {
-            from = GlslType.VEC3;
-            code = "vec3(" + code + ")";
-            if (target == GlslType.VEC3) return new ShaderExpr(code, target);
-        }
-        // Normalise int/bool to float for arithmetic targets.
-        if ((from == GlslType.INT || from == GlslType.BOOL) && target.isFloatVector()) {
-            from = GlslType.FLOAT;
-            code = "float(" + code + ")";
-        }
-        if (from == GlslType.FLOAT && target == GlslType.INT) {
-            return new ShaderExpr("int(" + code + ")", GlslType.INT);
-        }
-        if (from == GlslType.INT && target == GlslType.FLOAT) {
-            return new ShaderExpr("float(" + code + ")", GlslType.FLOAT);
-        }
-        if (!from.isFloatVector() || !target.isFloatVector()) {
-            return new ShaderExpr(code, target);
-        }
-        if (from == GlslType.FLOAT) {
-            // scalar broadcast
-            return new ShaderExpr(target == GlslType.FLOAT ? code : target.glsl() + "(" + code + ")", target);
-        }
-        if (target == GlslType.FLOAT) {
-            return new ShaderExpr("(" + code + ").x", GlslType.FLOAT);
-        }
-        int fc = from.components();
-        int tc = target.components();
-        if (tc <= fc) {
-            return new ShaderExpr("(" + code + ")." + "xyzw".substring(0, tc), target);
-        }
-        // pad missing components: 0.0, with w forced to 1.0 for vec4 targets
-        StringBuilder pad = new StringBuilder();
-        for (int i = fc; i < tc; i++) {
-            pad.append(", ");
-            pad.append((target == GlslType.VEC4 && i == tc - 1) ? "1.0" : "0.0");
-        }
-        return new ShaderExpr(target.glsl() + "(" + code + pad + ")", target);
     }
 
     // ---- assembly ----------------------------------------------------------------------------
@@ -2475,25 +1789,6 @@ public class ShaderGraphCompiler {
     }
 
     // ---- helpers -----------------------------------------------------------------------------
-
-    @Nullable
-    private static Node nodeOf(AbstractNodeModel model) {
-        return model instanceof ICustomNodeModel cnm ? cnm.getNode() : null;
-    }
-
-    @Nullable
-    private static Node nodeOf(PortModel port) {
-        return port.getNodeModel() instanceof AbstractNodeModel a ? nodeOf(a) : null;
-    }
-
-    @Nullable
-    private static Object readConstant(PortModel inputPort) {
-        try {
-            return inputPort.tryGetValue(Object.class).result().orElse(null);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
 
     private static ContextNodeModel asContext(NodeModel model, String which) {
         if (model instanceof ContextNodeModel cnm) return cnm;

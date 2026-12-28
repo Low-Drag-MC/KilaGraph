@@ -5004,6 +5004,8 @@
   "rendertypegraph.warn.refraction_opaque": "混合模式是「不透明」时不会弯折：表面挡住了背后的画面。请在这里或使用这张图的地方选一种能透出背后的混合模式，或删掉这个块",
   "rendertypegraph.warn.refraction_not_drawn": "在这里不起作用：这类图绘制时不带折射",
   "rendertypegraph.error.stage_affinity": "%s：%s 节点被用于 %s 阶段",
+  "rendertypegraph.error.cycle": "它的结果又接回了自己：请断开环路中的一条连线",
+  "rendertypegraph.error.draw_only_input": "它读取的是只有正在绘制的物体才有的数据（网格的 UV、位置、法线、光照，或屏幕位置），而模拟阶段什么都不画。请给这个输入接上连线，或改用粒子自己的属性",
   "rendertypegraph.error.refraction_scene_color": "这里不能读取场景颜色：算折射的时候画面还没画完。请检查接到这个块的节点，以及它用到的法线块和 Alpha 块。场景深度可以读取",
   "rendertypegraph.error.duplicate_vertex_block": "顶点阶段只能有一个 %s 块",
   "rendertypegraph.error.position_block_conflict": "glPosition 与 Position 块不能同时使用 —— 二者都定义顶点位置，请只保留一个",
