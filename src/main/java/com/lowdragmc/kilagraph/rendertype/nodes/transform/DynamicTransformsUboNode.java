@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderCompileContext;
-import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
@@ -30,9 +29,9 @@ public class DynamicTransformsUboNode extends ShaderNode {
     public void compile(ShaderCompileContext ctx) {
         // 1.21.1: these are individual uniforms (no dynamictransforms.glsl UBO). ModelViewMat/ColorModulator/
         // TextureMat are auto-set by ShaderInstance.setDefaultUniforms; ModelOffset by KGBuiltinUniforms (0).
-        ctx.output("ModelViewMat", new ShaderExpr(ctx.useBuiltinUniform("ModelViewMat", GlslType.MAT4), GlslType.MAT4));
-        ctx.output("ColorModulator", new ShaderExpr(ctx.useBuiltinUniform("ColorModulator", GlslType.VEC4), GlslType.VEC4));
-        ctx.output("ModelOffset", new ShaderExpr(ctx.useBuiltinUniform("ModelOffset", GlslType.VEC3), GlslType.VEC3));
-        ctx.output("TextureMat", new ShaderExpr(ctx.useBuiltinUniform("TextureMat", GlslType.MAT4), GlslType.MAT4));
+        ctx.outputBuiltin("ModelViewMat", "ModelViewMat", GlslType.MAT4);
+        ctx.outputBuiltin("ColorModulator", "ColorModulator", GlslType.VEC4);
+        ctx.outputBuiltin("ModelOffset", "ModelOffset", GlslType.VEC3);
+        ctx.outputBuiltin("TextureMat", "TextureMat", GlslType.MAT4);
     }
 }

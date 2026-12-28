@@ -2,6 +2,7 @@ package com.lowdragmc.kilagraph.graph.util;
 
 import org.jetbrains.annotations.Nullable;
 
+import net.minecraft.network.chat.Component;
 import java.util.List;
 
 /**
@@ -37,6 +38,11 @@ public interface INodeDescription {
      */
     default List<String> optionChoices(String optionId) {
         return List.of();
+    }
+
+    /** What the option's dropdown shows for one of its {@link #optionChoices}. */
+    default Component optionChoiceLabel(String optionId, String choice) {
+        return Component.literal(choice);
     }
 
     /** Appends custom UI after the generated sections — a diagram, a swatch, anything the panel needs. */

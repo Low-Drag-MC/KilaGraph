@@ -6,7 +6,6 @@ import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderCompileContext;
-import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
@@ -27,7 +26,7 @@ public class LightUboNode extends ShaderNode {
     @Override
     public void compile(ShaderCompileContext ctx) {
         ctx.lightsItself();
-        ctx.output("Light0_Direction", new ShaderExpr(ctx.useBuiltinUniform("Light0_Direction", GlslType.VEC3), GlslType.VEC3));
-        ctx.output("Light1_Direction", new ShaderExpr(ctx.useBuiltinUniform("Light1_Direction", GlslType.VEC3), GlslType.VEC3));
+        ctx.outputBuiltin("Light0_Direction", "Light0_Direction", GlslType.VEC3);
+        ctx.outputBuiltin("Light1_Direction", "Light1_Direction", GlslType.VEC3);
     }
 }

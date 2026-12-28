@@ -1,13 +1,16 @@
 package com.lowdragmc.kilagraph.rendertype.runtime;
 
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.Std140Layout;
 import com.lowdragmc.kilagraph.rendertype.compiler.WorldValue;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
+import java.nio.ByteBuffer;
 import java.util.Map;
 
 /**
@@ -71,6 +74,49 @@ public final class KGBuiltinUniforms {
                 }
             }
         }
+    }
+
+    /**
+     * {@link #bind} for a program that reads its built-ins from a uniform block, a compute kernel: writes every member
+     * of {@code block} into {@code target} from {@code base} on. Here vanilla's own are not set by anyone else, so
+     * those that mean something without a draw are included ({@code ComputeGraphCompiler} refuses the
+     * others). A host then overwrites what it knows better.
+     */
+    public static void fill(Std140Layout block, ByteBuffer target, int base) {
+        for (var member : block.members()) {
+            String name = member.name();
+            switch (name) {
+                case "kg_Time" -> block.put(target, base, name, timeSeconds());
+                case "GameTime" -> block.put(target, base, name, RenderSystem.getShaderGameTime());
+                case "ScreenSize" -> {
+                    var window = Minecraft.getInstance().getWindow();
+                    block.put(target, base, name, window.getWidth(), window.getHeight());
+                }
+                case "ProjMat" -> put(block, target, base, name, RenderSystem.getProjectionMatrix());
+                case "kg_IProjMat" -> put(block, target, base, name, new Matrix4f(RenderSystem.getProjectionMatrix()).invert());
+                case "ModelViewMat", "kg_ViewMat" -> put(block, target, base, name, RenderSystem.getModelViewMatrix());
+                case "kg_IModelViewMat", "kg_IViewMat" ->
+                        put(block, target, base, name, new Matrix4f(RenderSystem.getModelViewMatrix()).invert());
+                case "kg_CameraBlockPos", "kg_CameraBlockPosInt", "kg_CameraOffset" ->
+                        fillCamera(block, target, base, Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
+                default -> {
+                    WorldValue world = WorldValue.byUniform(name);
+                    if (world != null) block.put(target, base, name, KGWorldValues.get(world));
+                }
+            }
+        }
+    }
+
+    /** The members of {@code block} that say where the camera is, for one at {@code position}. */
+    public static void fillCamera(Std140Layout block, ByteBuffer target, int base, Vec3 position) {
+        double x = Math.floor(position.x), y = Math.floor(position.y), z = Math.floor(position.z);
+        block.put(target, base, "kg_CameraBlockPos", (float) x, (float) y, (float) z);
+        block.putInts(target, base, "kg_CameraBlockPosInt", (int) x, (int) y, (int) z);
+        block.put(target, base, "kg_CameraOffset", (float) (x - position.x), (float) (y - position.y), (float) (z - position.z));
+    }
+
+    private static void put(Std140Layout block, ByteBuffer target, int base, String name, Matrix4f matrix) {
+        block.put(target, base, name, matrix.get(new float[16]));
     }
 
     private static void bind(Uniform u, WorldValue value) {

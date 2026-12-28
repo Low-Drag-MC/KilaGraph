@@ -8,6 +8,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
+import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -19,11 +20,11 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class ShaderCompileContext {
 
-    private final ShaderGraphCompiler compiler;
+    private final GlslGraphCompiler compiler;
     private final NodeModel node;
     final Map<String, ShaderExpr> outputs = new HashMap<>();
 
-    ShaderCompileContext(ShaderGraphCompiler compiler, NodeModel node) {
+    ShaderCompileContext(GlslGraphCompiler compiler, NodeModel node) {
         this.compiler = compiler;
         this.node = node;
     }
@@ -104,6 +105,30 @@ public final class ShaderCompileContext {
         return compiler.frontFacing();
     }
 
+    /** The stage this node is being compiled into. */
+    public ShaderStage stage() {
+        return compiler.current.stage;
+    }
+
+    /**
+     * What the host of this compile offers its own nodes beyond the methods here, or null when it is not a {@code
+     * type}: a node for one kind of graph asks for that graph's compiler, and answers {@link #unavailable} without it.
+     */
+    @Nullable
+    public <T> T host(Class<T> type) {
+        return type.isInstance(compiler) ? type.cast(compiler) : null;
+    }
+
+    /** A zero in place of what this program does not have, and a {@link StageError} on this node. */
+    public ShaderExpr unavailable(GlslType type) {
+        return compiler.unavailable(type);
+    }
+
+    /** Reports what is wrong with this node; the graph does not run until it is fixed. */
+    public void error(Component reason) {
+        compiler.reportError(node, reason);
+    }
+
     // ---- vertex attributes -------------------------------------------------------------------
 
     /**
@@ -140,6 +165,16 @@ public final class ShaderCompileContext {
     /** Publish an output port's GLSL expression (converted/hoisted by the compiler after compile). */
     public void output(String portId, ShaderExpr expr) {
         outputs.put(portId, expr);
+    }
+
+    /**
+     * Publishes the built-in uniform {@code name} as an output. For a node with several of them: one the program has no
+     * value for (see {@link GlslGraphCompiler#suppliesBuiltin}) is only an error once something reads that output.
+     */
+    public void outputBuiltin(String portId, String name, GlslType type) {
+        PortModel port = node.getOutputsById().get(portId);
+        if (!compiler.suppliesBuiltin(name) && (port == null || !port.isConnected())) return;
+        output(portId, new ShaderExpr(useBuiltinUniform(name, type), type));
     }
 
     // ---- option reads ------------------------------------------------------------------------

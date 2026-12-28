@@ -174,6 +174,8 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
             "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "bvec2", "bvec3", "bvec4", "uvec2", "uvec3", "uvec4",
             "mat2", "mat3", "mat4", "sampler2D", "sampler3D", "samplerCube",
             "if", "else", "for", "while", "do", "return", "break", "continue", "discard", "switch", "case", "default",
+            "sample", "buffer", "shared", "patch", "precise", "coherent", "readonly", "writeonly", "restrict", "volatile",
+            "subroutine", "centroid", "noperspective", "invariant", "resource",
             "true", "false", "struct", "precision", "highp", "mediump", "lowp", "main", "gl_Position", "gl_FragCoord");
 
     // ---- spec helpers ------------------------------------------------------------------------

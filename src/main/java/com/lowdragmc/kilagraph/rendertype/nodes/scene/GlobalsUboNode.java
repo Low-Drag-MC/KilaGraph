@@ -36,11 +36,11 @@ public class GlobalsUboNode extends ShaderNode {
         // (setDefaultUniforms); the camera world position is our KG-managed precision-split pair
         // (kg_CameraBlockPos + kg_CameraOffset), bound from the double camera position by KGBuiltinUniforms —
         // matching the modern Globals UBO's split. MenuBlurRadius/UseRgss: no 1.21.1 source.
-        ctx.output("CameraBlockPos", new ShaderExpr(ctx.useBuiltinUniform("kg_CameraBlockPos", GlslType.VEC3), GlslType.VEC3));
-        ctx.output("CameraOffset", new ShaderExpr(ctx.useBuiltinUniform("kg_CameraOffset", GlslType.VEC3), GlslType.VEC3));
-        ctx.output("ScreenSize", new ShaderExpr(ctx.useBuiltinUniform("ScreenSize", GlslType.VEC2), GlslType.VEC2));
-        ctx.output("GlintAlpha", new ShaderExpr(ctx.useBuiltinUniform("GlintAlpha", GlslType.FLOAT), GlslType.FLOAT));
-        ctx.output("GameTime", new ShaderExpr(ctx.useBuiltinUniform("GameTime", GlslType.FLOAT), GlslType.FLOAT));
+        ctx.outputBuiltin("CameraBlockPos", "kg_CameraBlockPos", GlslType.VEC3);
+        ctx.outputBuiltin("CameraOffset", "kg_CameraOffset", GlslType.VEC3);
+        ctx.outputBuiltin("ScreenSize", "ScreenSize", GlslType.VEC2);
+        ctx.outputBuiltin("GlintAlpha", "GlintAlpha", GlslType.FLOAT);
+        ctx.outputBuiltin("GameTime", "GameTime", GlslType.FLOAT);
         ctx.output("MenuBlurRadius", new ShaderExpr("0", GlslType.INT));
         ctx.output("UseRgss", new ShaderExpr("0", GlslType.INT));
     }

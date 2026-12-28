@@ -124,7 +124,7 @@ public final class NodeDescriptions {
             for (String choice : choicesOf(node, option.getId())) {
                 String choiceKey = key + "." + choice;
                 if (LocalizationUtils.exist(choiceKey)) {
-                    ui.subEntry(Component.literal(choice), Component.translatable(choiceKey));
+                    ui.subEntry(labelOf(node, option.getId(), choice), Component.translatable(choiceKey));
                 }
             }
         }
@@ -132,6 +132,10 @@ public final class NodeDescriptions {
 
     private static List<String> choicesOf(Node node, String optionId) {
         return node instanceof INodeDescription described ? described.optionChoices(optionId) : List.of();
+    }
+
+    private static Component labelOf(Node node, String optionId, String choice) {
+        return node instanceof INodeDescription described ? described.optionChoiceLabel(optionId, choice) : Component.literal(choice);
     }
 
     private static void appendNotes(NodeDescriptionUI ui, String base) {
