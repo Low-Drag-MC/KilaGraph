@@ -18,4 +18,9 @@ public final class NodeDisplayNames {
                 ? Component.translatable(attribute.name())
                 : Component.literal(node.getClass().getSimpleName());
     }
+
+    /** A port or an option; what has no name of its own is called by its id, as in the shader. */
+    public static Component field(String id) {
+        return Component.translatableWithFallback("kg.field." + id, id);
+    }
 }

@@ -60,6 +60,11 @@ public abstract class ShaderNode extends Node implements IShaderNodeDescription 
         return NodeDisplayNames.fromAttribute(this);
     }
 
+    @Override
+    public Component getFieldDisplayName(String id) {
+        return NodeDisplayNames.field(id);
+    }
+
     /**
      * Which stage(s) this node may be compiled into. Default {@link StageAffinity#ANY}. Override to
      * {@code VERTEX_ONLY}/{@code FRAGMENT_ONLY} for nodes that read stage-specific data (e.g. a vertex
