@@ -4,10 +4,12 @@ import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes.CurveValue;
 import com.lowdragmc.lowdraglib2.configurator.ui.ValueConfigurator;
 import com.lowdragmc.lowdraglib2.gui.texture.IGuiTexture;
 import com.lowdragmc.lowdraglib2.gui.ui.UIElement;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.PopupFrame;
 import com.lowdragmc.lowdraglib2.gui.ui.event.UIEvent;
 import com.lowdragmc.lowdraglib2.gui.ui.event.UIEvents;
 import com.lowdragmc.lowdraglib2.gui.ui.style.StyleOrigin;
 import com.lowdragmc.lowdraglib2.gui.ui.styletemplate.Sprites;
+import lombok.Getter;
 import net.minecraft.client.gui.GuiGraphics;
 import dev.vfyjxf.taffy.style.TaffyPosition;
 
@@ -24,9 +26,11 @@ import java.util.function.Supplier;
  * <p>Constructed with {@code forceUpdate = false} on purpose: the selector edits one working state and
  * we never re-read the supplier mid-edit, so dragging a key is never clobbered by a passive refresh.</p>
  */
-public class CurveValueConfigurator extends ValueConfigurator<CurveValue> {
+public class CurveValueConfigurator extends ValueConfigurator<CurveValue> implements PopupFrame.Owner {
     public final CurveSelector curveSelector;
     public final UIElement preview;
+    @Getter
+    private final PopupFrame popupFrame;
 
     public CurveValueConfigurator(String name, Supplier<CurveValue> supplier, Consumer<CurveValue> onUpdate,
                                   @Nonnull CurveValue defaultValue, boolean forceUpdate) {
@@ -40,21 +44,18 @@ public class CurveValueConfigurator extends ValueConfigurator<CurveValue> {
         this.curveSelector = new CurveSelector();
         this.curveSelector.style(style -> {
             style.setPipelineState(StyleOrigin.DEFAULT);
+            style.zIndex(1);
             style.backgroundTexture(Sprites.RECT_SOLID);
             style.setPipelineState(StyleOrigin.INLINE);
         });
         this.curveSelector.addClass("panel_bg");
         this.curveSelector.layout(layout -> {
+            layout.heightAuto();
             layout.positionType(TaffyPosition.ABSOLUTE);
-            layout.widthPercent(100);
-            layout.maxWidth(240);
-            layout.minWidth(160);
             layout.paddingAll(4);
         });
         this.curveSelector.setOnCurveChangeListener(this::updateValueActively);
-        this.curveSelector.setFocusable(true);
-        this.curveSelector.setEnforceFocus(e -> hide());
-        this.curveSelector.addEventListener(UIEvents.LAYOUT_CHANGED, e -> curveSelector.adaptPositionToScreen());
+        this.popupFrame = new PopupFrame(curveSelector, "kilagraph.curve_popup", "kg.popup.curve", 250, 130, false).closeOnBlur(() -> false, this::hide);
 
         preview = new UIElement();
         inlineContainer.addChildren(preview.layout(layout -> {
@@ -93,14 +94,7 @@ public class CurveValueConfigurator extends ValueConfigurator<CurveValue> {
         }
         var mui = getModularUI();
         if (mui != null) {
-            var root = mui.ui.rootElement;
-            root.addChild(curveSelector.layout(layout -> {
-                var worldMouse = preview.getWorldMouse(preview.getPositionX(), preview.getPositionY());
-                var layoutOffset = root.worldToLocalLayoutOffset(worldMouse);
-                layout.left(layoutOffset.x);
-                layout.top(layoutOffset.y);
-                layout.width(Math.max(preview.getSizeWidth(), 200));
-            }));
+            popupFrame.open(mui.ui.rootElement, preview, Math.max(preview.getSizeWidth(), 340), 190);
             this.curveSelector.focus();
         }
     }
@@ -108,7 +102,6 @@ public class CurveValueConfigurator extends ValueConfigurator<CurveValue> {
     public void hide() {
         var parent = this.curveSelector.getParent();
         if (parent != null) {
-            this.curveSelector.blur();
             parent.removeChild(this.curveSelector);
         }
     }

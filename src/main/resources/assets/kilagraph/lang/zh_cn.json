@@ -708,7 +708,6 @@
 
   "kg.gradient.bar": "渐变",
   "kg.gradient.mode": "模式",
-  "kg.curve.lock_control_points": "锁定控制点",
 
   "rendertypegraph.settings.title": "RenderType",
   "rendertypegraph.settings.shading_model": "着色模型",
@@ -5661,5 +5660,9 @@
   "kg.pin.text": "文本",
   "kg.pin.ui": "UI",
   "kg.pin.under_pack": "开光影包时",
-  "kg.pin.vector": "向量"
+  "kg.pin.vector": "向量",
+  "kg.popup.curve": "曲线",
+  "kg.popup.gradient": "渐变",
+  "kg.curve.upper": "曲线顶端对应的数值。修改它会缩放曲线。",
+  "kg.curve.lower": "曲线底端对应的数值。修改它会缩放曲线。"
 }
