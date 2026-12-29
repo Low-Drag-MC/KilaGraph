@@ -21,10 +21,8 @@ import java.util.function.Supplier;
  * A {@link CurveValue} editor configurator. Modeled on {@link GradientColorConfigurator}: a live curve
  * preview strip in the config row that, on click, pops up the interactive {@link CurveSelector}
  * (draggable keys/tangents, bounds fields). The selector notifies a fresh deep-copied value on every
- * edit.
- *
- * <p>Constructed with {@code forceUpdate = false} on purpose: the selector edits one working state and
- * we never re-read the supplier mid-edit, so dragging a key is never clobbered by a passive refresh.</p>
+ * edit. With {@code forceUpdate} it follows edits made elsewhere; a value equal to the one being edited
+ * leaves the selector alone.
  */
 public class CurveValueConfigurator extends ValueConfigurator<CurveValue> implements PopupFrame.Owner {
     public final CurveSelector curveSelector;
