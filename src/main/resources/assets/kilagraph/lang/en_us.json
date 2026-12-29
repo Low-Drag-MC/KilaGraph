@@ -707,7 +707,6 @@
 
   "kg.gradient.bar": "Gradient",
   "kg.gradient.mode": "Mode",
-  "kg.curve.lock_control_points": "Lock Control Points",
   "kg.sampler.preview": "Preview",
 
   "rendertypegraph.settings.title": "RenderType",
@@ -5663,5 +5662,9 @@
   "kg.pin.text": "Text",
   "kg.pin.ui": "UI",
   "kg.pin.under_pack": "Under a Shader Pack",
-  "kg.pin.vector": "Vector"
+  "kg.pin.vector": "Vector",
+  "kg.popup.curve": "Curve",
+  "kg.popup.gradient": "Gradient",
+  "kg.curve.upper": "The value at the top of the curve. Changing it scales the curve.",
+  "kg.curve.lower": "The value at the bottom of the curve. Changing it scales the curve."
 }
