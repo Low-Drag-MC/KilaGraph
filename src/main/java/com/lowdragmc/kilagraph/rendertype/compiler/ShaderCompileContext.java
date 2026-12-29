@@ -251,6 +251,14 @@ public final class ShaderCompileContext {
     }
 
     /**
+     * A value of the node someone chose, one of its options say: written into the code unless the host has it changed
+     * while the program runs.
+     */
+    public ShaderExpr constant(String id, GlslType type, Object value) {
+        return compiler.constant(node, id, type, value);
+    }
+
+    /**
      * Build a constant {@code KG_Gradient} value (a Unity-style gradient) for {@code value}, registering the
      * shared sample helper + a per-gradient builder, and return a GRADIENT-typed expression. Used by the
      * Gradient node. A {@code SampleGradient} node turns the result + a float position into a {@code vec4}.

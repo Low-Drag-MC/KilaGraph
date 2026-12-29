@@ -457,6 +457,34 @@ public abstract class GlslGraphCompiler {
         addFunction(GradientGlsl.HELPER_KEY, GradientGlsl.HELPER);
     }
 
+    /**
+     * How the generated code reads a value someone chose, for a host that wants to change it without building the
+     * program again. Null, the default, writes it into the code.
+     *
+     * @param id   what of {@code node} it is: one of its ports, or an option
+     * @param type never SAMPLER2D
+     */
+    @Nullable
+    protected ShaderExpr chosen(AbstractNodeModel node, String id, GlslType type, @Nullable Object value) {
+        return null;
+    }
+
+    final ShaderExpr constant(@Nullable AbstractNodeModel node, String id, GlslType type, @Nullable Object value) {
+        ShaderExpr hosted = node == null ? null : chosen(node, id, type, value);
+        if (hosted == null) {
+            if (type == GlslType.GRADIENT) {
+                return value instanceof RenderTypeGraphTypes.GradientValue gradient ? bakedGradient(gradient) : defaultGradient();
+            }
+            if (type == GlslType.CURVE) {
+                return value instanceof RenderTypeGraphTypes.CurveValue curve ? bakedCurve(curve) : defaultCurve();
+            }
+            return new ShaderExpr(GlslFormat.literal(value, type), type);
+        }
+        if (type == GlslType.GRADIENT) useGradient();
+        if (type == GlslType.CURVE) useCurve();
+        return hosted;
+    }
+
     /** The fallback gradient for an unconnected GRADIENT input — registers the helper, a black->white ramp. */
     ShaderExpr defaultGradient() {
         useGradient();
@@ -471,6 +499,10 @@ public abstract class GlslGraphCompiler {
      * Gradient node and by an unconnected GRADIENT port carrying an inline gradient editor.
      */
     ShaderExpr constantGradient(RenderTypeGraphTypes.GradientValue value) {
+        return constant(compiling, "gradient", GlslType.GRADIENT, value);
+    }
+
+    private ShaderExpr bakedGradient(RenderTypeGraphTypes.GradientValue value) {
         useGradient();
         String fn = "kg_grad_" + (gradientCounter++);
         addFunction(fn, GradientGlsl.builderFunction(fn, value));
@@ -498,6 +530,10 @@ public abstract class GlslGraphCompiler {
      * Curve node and by an unconnected CURVE port carrying an inline curve editor.
      */
     ShaderExpr constantCurve(RenderTypeGraphTypes.CurveValue value) {
+        return constant(compiling, "curve", GlslType.CURVE, value);
+    }
+
+    private ShaderExpr bakedCurve(RenderTypeGraphTypes.CurveValue value) {
         useCurve();
         String fn = "kg_curve_" + (curveCounter++);
         addFunction(fn, CurveGlsl.builderFunction(fn, value));
@@ -557,22 +593,9 @@ public abstract class GlslGraphCompiler {
             GlslType declared = GlslType.of(inputPort.getDataTypeHandle());
             // An unconnected sampler can't be a literal — fall back to the missing-texture sampler.
             if (declared == GlslType.SAMPLER2D) return missingSampler();
-            // An unconnected gradient: a constant gradient editor sits on the port — build it (else default).
-            if (declared == GlslType.GRADIENT) {
-                Object c = readConstant(inputPort);
-                return c instanceof RenderTypeGraphTypes.GradientValue gv ? constantGradient(gv) : defaultGradient();
-            }
-            // An unconnected curve: a constant curve editor sits on the port — build it (else default).
-            if (declared == GlslType.CURVE) {
-                Object c = readConstant(inputPort);
-                return c instanceof RenderTypeGraphTypes.CurveValue cv ? constantCurve(cv) : defaultCurve();
-            }
-            Object constant = readConstant(inputPort);
-            String code = declared != null
-                    ? GlslFormat.literal(constant, declared)
-                    : "0.0";
-            ShaderExpr lit = new ShaderExpr(code, declared != null ? declared : GlslType.FLOAT);
-            return convert(lit, target);
+            if (declared == null) return convert(new ShaderExpr("0.0", GlslType.FLOAT), target);
+            ShaderExpr constant = constant(ownerOf(inputPort), inputPort.getPortId(), declared, readConstant(inputPort));
+            return declared == GlslType.GRADIENT || declared == GlslType.CURVE ? constant : convert(constant, target);
         }
         // Resolve the real upstream output, FOLLOWING wire portals (an input wired through a portal is
         // physically connected to the portal's exit, not the source). getFirstConnectedPort() walks the
@@ -598,8 +621,7 @@ public abstract class GlslGraphCompiler {
     ShaderExpr pullInputNatural(PortModel inputPort) {
         if (!inputPort.isConnected()) {
             Object constant = readConstant(inputPort);
-            float f = constant instanceof Number n ? n.floatValue() : 0f;
-            return new ShaderExpr(GlslFormat.f(f), GlslType.FLOAT);
+            return constant(ownerOf(inputPort), inputPort.getPortId(), GlslType.FLOAT, constant instanceof Number n ? n.floatValue() : 0f);
         }
         PortModel outputPort = inputPort.getFirstConnectedPort() instanceof PortModel pm ? pm : null;
         if (outputPort == null) return new ShaderExpr("0.0", GlslType.FLOAT);
@@ -619,7 +641,7 @@ public abstract class GlslGraphCompiler {
     ShaderExpr evaluateOutput(PortModel outputPort) {
         ShaderExpr cached = current.cache.get(outputPort);
         if (cached != null) return cached;
-        AbstractNodeModel owner = outputPort.getNodeModel() instanceof AbstractNodeModel a ? a : null;
+        AbstractNodeModel owner = ownerOf(outputPort);
         if (owner == null) return null;
         if (!current.visiting.add(owner)) {
             onCycle(owner);
@@ -642,13 +664,7 @@ public abstract class GlslGraphCompiler {
             for (PortModel outp : nm.getOutputsByDisplayOrder()) {
                 GlslType decl = GlslType.of(outp.getDataTypeHandle());
                 if (decl == null) continue;
-                // SAMPLER2D/GRADIENT/CURVE are opaque (not a constant scalar) — guard defensively.
-                current.cache.put(outp, decl == GlslType.SAMPLER2D ? missingSampler()
-                        : decl == GlslType.GRADIENT
-                        ? (value instanceof RenderTypeGraphTypes.GradientValue gv ? constantGradient(gv) : defaultGradient())
-                        : decl == GlslType.CURVE
-                        ? (value instanceof RenderTypeGraphTypes.CurveValue cv ? constantCurve(cv) : defaultCurve())
-                        : hoist(decl, GlslFormat.literal(value, decl)));
+                current.cache.put(outp, decl == GlslType.SAMPLER2D ? missingSampler() : keep(constant(owner, outp.getPortId(), decl, value)));
             }
             return;
         }
@@ -761,17 +777,9 @@ public abstract class GlslGraphCompiler {
                 uniformDefaults.putIfAbsent(name, GlslFormat.components(defaultValue, decl));
                 variableUniformFields.putIfAbsent(variable.getName(), new MaterialUniformLayout.Field(name, decl));
                 current.cache.put(outp, new ShaderExpr(accessor, decl));
-            } else if (decl == GlslType.GRADIENT) {
-                // LOCAL gradient: bake the actual keys as a builder (opaque — don't hoist into a temp).
-                current.cache.put(outp, defaultValue instanceof RenderTypeGraphTypes.GradientValue gv
-                        ? constantGradient(gv) : defaultGradient());
-            } else if (decl == GlslType.CURVE) {
-                // LOCAL curve: bake the actual segments as a builder (opaque — don't hoist into a temp).
-                current.cache.put(outp, defaultValue instanceof RenderTypeGraphTypes.CurveValue cv
-                        ? constantCurve(cv) : defaultCurve());
             } else {
-                // LOCAL / UNKNOWN: bake the declared value inline (mirrors the IConstantNode branch).
-                current.cache.put(outp, hoist(decl, GlslFormat.literal(defaultValue, decl)));
+                // LOCAL / UNKNOWN: the declared value, like a constant node's
+                current.cache.put(outp, keep(constant(nm, outp.getPortId(), decl, defaultValue)));
             }
         }
     }
@@ -921,6 +929,11 @@ public abstract class GlslGraphCompiler {
 
     // ---- emission helpers (called via ShaderCompileContext) ----------------------------------
 
+    /** In a temp, unless it is of a kind that cannot be copied into one. */
+    private ShaderExpr keep(ShaderExpr value) {
+        return value.type() == GlslType.GRADIENT || value.type() == GlslType.CURVE ? value : hoist(value.type(), value.code());
+    }
+
     protected ShaderExpr hoist(GlslType type, String code) {
         String name = current.tempPrefix + "_" + (current.tempCounter++);
         current.body.append("    ").append(type.glsl()).append(' ').append(name)
@@ -1064,6 +1077,11 @@ public abstract class GlslGraphCompiler {
     @Nullable
     protected static Node nodeOf(PortModel port) {
         return port.getNodeModel() instanceof AbstractNodeModel a ? nodeOf(a) : null;
+    }
+
+    @Nullable
+    private static AbstractNodeModel ownerOf(PortModel port) {
+        return port.getNodeModel() instanceof AbstractNodeModel owner ? owner : null;
     }
 
     @Nullable
