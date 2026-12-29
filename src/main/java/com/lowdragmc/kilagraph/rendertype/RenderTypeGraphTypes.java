@@ -322,6 +322,23 @@ public final class RenderTypeGraphTypes {
             return new CurveValue(copied, lower, upper);
         }
 
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof CurveValue other) || lower != other.lower || upper != other.upper || segments.size() != other.segments.size()) return false;
+            for (int i = 0; i < segments.size(); i++) {
+                ExplicitCubicBezierCurve2 a = segments.get(i), b = other.segments.get(i);
+                if (!a.p0.equals(b.p0) || !a.c0.equals(b.c0) || !a.c1.equals(b.c1) || !a.p1.equals(b.p1)) return false;
+            }
+            return true;
+        }
+
+        @Override
+        public int hashCode() {
+            int hash = Float.hashCode(lower) * 31 + Float.hashCode(upper);
+            for (var segment : segments) hash = hash * 31 + segment.p0.hashCode();
+            return hash;
+        }
+
         /**
          * The normalized (0..1) curve y at {@code x}: before the first key holds the first y, after the
          * last key holds the last y, and a zero-width

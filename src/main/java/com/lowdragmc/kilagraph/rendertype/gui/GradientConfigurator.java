@@ -29,7 +29,7 @@ public final class GradientConfigurator {
         var gradient = new GradientColorConfigurator("",
                 () -> get.get().gradient().copy(),
                 g -> vc.setValue(new GradientValue(g.copy(), get.get().mode())),
-                new GradientColor(0xFF000000, 0xFFFFFFFF), false);
+                new GradientColor(0xFF000000, 0xFFFFFFFF), true);
 
         var mode = EnumAccessor.create(
                 "kg.gradient.mode", List.of(BlendMode.values()),

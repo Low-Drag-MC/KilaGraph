@@ -24,7 +24,7 @@ public final class CurveConfigurator {
         var curve = new CurveValueConfigurator("",
                 () -> get.get().copy(),
                 c -> vc.setValue(c.copy()),
-                CurveValue.defaultValue(), false);
+                CurveValue.defaultValue(), true);
 
         return IConfigurable.create(group -> group.addConfigurators(curve));
     }
