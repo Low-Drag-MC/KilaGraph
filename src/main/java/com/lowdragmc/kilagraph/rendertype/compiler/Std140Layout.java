@@ -14,8 +14,11 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class Std140Layout {
 
-    /** @param offset in bytes from the start of the block */
-    public record Member(String name, GlslType type, int offset) {
+    /**
+     * @param offset in bytes from the start of the block
+     * @param count  how many there are of it as an array, 0 when it is none
+     */
+    public record Member(String name, GlslType type, int offset, int count) {
     }
 
     private final Map<String, Member> members = new LinkedHashMap<>();
@@ -25,8 +28,17 @@ public final class Std140Layout {
     public Std140Layout add(String name, GlslType type) {
         if (members.containsKey(name)) return this;
         int offset = align(end, alignment(type));
-        members.put(name, new Member(name, type, offset));
+        members.put(name, new Member(name, type, offset, 0));
         end = offset + size(type);
+        return this;
+    }
+
+    /** Adds an array of {@code count}; see {@link #putAt}. */
+    public Std140Layout addArray(String name, GlslType type, int count) {
+        if (members.containsKey(name)) return this;
+        int offset = align(end, 16);
+        members.put(name, new Member(name, type, offset, count));
+        end = offset + align(size(type), 16) * count;
         return this;
     }
 
@@ -54,7 +66,9 @@ public final class Std140Layout {
         var sb = new StringBuilder("layout(std140, binding = ").append(binding).append(") uniform ")
                 .append(blockName).append(" {\n");
         for (var member : members.values()) {
-            sb.append("    ").append(member.type.glsl()).append(' ').append(member.name).append(";\n");
+            sb.append("    ").append(member.type.glsl()).append(' ').append(member.name);
+            if (member.count > 0) sb.append('[').append(member.count).append(']');
+            sb.append(";\n");
         }
         return sb.append("};\n").toString();
     }
@@ -64,9 +78,14 @@ public final class Std140Layout {
      * {@code base}. A name the block does not have is ignored: nothing reads it.
      */
     public void put(ByteBuffer block, int base, String name, float... components) {
+        putAt(block, base, name, 0, components);
+    }
+
+    /** {@link #put} for one of an array. */
+    public void putAt(ByteBuffer block, int base, String name, int index, float... components) {
         var member = members.get(name);
-        if (member == null) return;
-        int at = base + member.offset;
+        if (member == null || index > 0 && index >= member.count) return;
+        int at = base + member.offset + index * align(size(member.type), 16);
         int count = Math.min(components.length, size(member.type) / 4);
         boolean integer = member.type == GlslType.INT || member.type == GlslType.BOOL || member.type == GlslType.IVEC3;
         for (int i = 0; i < count; i++, at += 4) {

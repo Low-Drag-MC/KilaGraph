@@ -72,23 +72,9 @@ public class ColorNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
-        float r, g, b, a;
-        if (MODE_HDR.equals(mode())) {
-            var color = ctx.option("hdr_color", HDRColor.class, HDRColor.white()).toVector4f();
-            r = color.x;
-            g = color.y;
-            b = color.z;
-            a = color.w;
-        } else {
-            int argb = ctx.option("color", Integer.class, -1);
-            a = ((argb >> 24) & 0xFF) / 255f;
-            r = ((argb >> 16) & 0xFF) / 255f;
-            g = ((argb >> 8) & 0xFF) / 255f;
-            b = (argb & 0xFF) / 255f;
-        }
-        String code = "vec4(" + GlslFormat.f(r) + ", " + GlslFormat.f(g) + ", "
-                + GlslFormat.f(b) + ", " + GlslFormat.f(a) + ")";
-        ctx.output("color", new ShaderExpr(code, GlslType.VEC4));
+        Object color = MODE_HDR.equals(mode()) ? ctx.option("hdr_color", HDRColor.class, HDRColor.white())
+                : ctx.option("color", Integer.class, -1);
+        ctx.output("color", ctx.constant("color", GlslType.VEC4, color));
     }
 
     @Override
