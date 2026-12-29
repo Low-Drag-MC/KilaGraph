@@ -10,7 +10,7 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.NodeAttribute;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.definition.IPortDefinitionContext;
 
-/** {@code normalize(v)}: a vec3 scaled to unit length. */
+/** {@code normalize(v)}: a vec3 scaled to unit length. A zero one stays that, where GLSL would give NaN. */
 @NodeAttribute(name = "rt_normalize", group = "rendertype_math/advanced", graphTypes = {RenderTypeGraph.class, ShaderFunctionGraph.class})
 public class NormalizeNode extends ShaderNode {
     @Override
@@ -21,7 +21,12 @@ public class NormalizeNode extends ShaderNode {
 
     @Override
     public void compile(ShaderCompileContext ctx) {
-        ctx.output("out", new ShaderExpr("normalize(" + ctx.input("v").code() + ")", GlslType.VEC3));
+        ctx.function("kg_unit", """
+                vec3 kg_unit(vec3 v) {
+                    float squared = dot(v, v);
+                    return squared > 0.0 ? v * inversesqrt(squared) : vec3(0.0);
+                }""");
+        ctx.output("out", new ShaderExpr("kg_unit(" + ctx.input("v").code() + ")", GlslType.VEC3));
     }
 
     @Override

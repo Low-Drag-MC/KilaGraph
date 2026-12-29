@@ -1775,7 +1775,7 @@
   "kg.node.rt_length.desc.1": "向量的直线长度。对 View Direction 取 Length 即得到到相机的距离。",
   "kg.node.rt_normalize.tooltip": "normalize(v)：把向量缩放为单位长度。",
   "kg.node.rt_normalize.desc.1": "保持方向、把长度置为 1。插值后的法线和方向都不是单位长度，做点积前请先归一化。",
-  "kg.node.rt_normalize.note.1": "对零长度向量未定义。",
+  "kg.node.rt_normalize.note.1": "零长度的向量没有方向，结果仍是零向量。",
   "kg.node.rt_posterize.tooltip": "把输入量化为固定数量的色阶。",
   "kg.node.rt_posterize.desc.1": "把每个通道向下吸附到 steps 个等距档位中最近的一个 —— 也就是海报／卡通渲染的效果。",
   "kg.node.rt_posterize.in.in": "待量化的值，通常在 0..1。",
