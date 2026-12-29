@@ -42,23 +42,46 @@ public final class CurveGlsl {
      * {@code kg_sampleCurve} + {@code kg_curveDefault}, registered once by {@link #HELPER_KEY}.
      * Assumes {@link #STRUCT} is already declared (the compiler emits it in the stage prelude).
      *
-     * <p>Evaluation mirrors {@code CurveValue.getCurveY} (an explicit cubic bezier: x is linear in t, y is
-     * the cubic bezier of the four control-point ys): branchless per-segment masking like
-     * {@code kg_sampleGradient} — for each segment with {@code x >= p0.x} the clamped-t bezier value wins
-     * (t clamps to 1 past the segment, so "after last key" holds the last y; before the first key the
-     * initial {@code segments[0].y} fallback holds).</p>
+     * <p>Evaluation is that of {@code CurveValue.getCurveY}: x is a cubic bezier of its own wherever the handles are not
+     * at the thirds, so its parameter has to be searched for; a handle right above or below its key makes a step.</p>
      */
     public static final String HELPER = """
             float kg_sampleCurve(KG_Curve c, float x) {
-                float y = c.segments[0].y;
-                for (int i = 0; i < 8; i++) {
-                    vec4 a = c.segments[2 * i];
-                    vec4 b = c.segments[2 * i + 1];
-                    float use = step(a.x, x) * step(float(i), c.header.x - 1.0);
-                    float t = clamp((x - a.x) / max(b.z - a.x, 1e-6), 0.0, 1.0);
-                    float it = 1.0 - t;
-                    float by = it * it * it * a.y + 3.0 * it * it * t * a.w + 3.0 * it * t * t * b.y + t * t * t * b.w;
-                    y = mix(y, by, use);
+                int last = int(c.header.x) - 1;
+                int i = 0;
+                while (i < last && x > c.segments[2 * i + 1].z) i++;
+                vec4 a = c.segments[2 * i];
+                vec4 b = c.segments[2 * i + 1];
+                float span = b.z - a.x;
+                float y;
+                if (x < a.x) {
+                    y = a.y;
+                } else if (x > b.z || span <= 0.0) {
+                    y = b.w;
+                } else if (a.z == a.x && a.w != a.y) {
+                    y = a.w > a.y ? a.y : b.w;
+                } else if (b.x == b.z && b.y != b.w) {
+                    y = b.y > b.w ? b.w : a.y;
+                } else {
+                    float t = (x - a.x) / span;
+                    float l = clamp((a.z - a.x) / span, 0.0, 1.0);
+                    float r = clamp((b.x - a.x) / span, 0.0, 1.0);
+                    float u = t;
+                    if (abs(l - 1.0 / 3.0) > 1e-5 || abs(r - 2.0 / 3.0) > 1e-5) {
+                        float lo = 0.0;
+                        float hi = 1.0;
+                        for (int n = 0; n < 12; n++) {
+                            float v = 1.0 - u;
+                            float error = 3.0 * v * v * u * l + 3.0 * v * u * u * r + u * u * u - t;
+                            if (abs(error) < 1e-6) break;
+                            if (error < 0.0) lo = u; else hi = u;
+                            float slope = 3.0 * (v * v * l + 2.0 * v * u * (r - l) + u * u * (1.0 - r));
+                            float next = slope > 1e-6 ? u - error / slope : -1.0;
+                            u = next > lo && next < hi ? next : 0.5 * (lo + hi);
+                        }
+                    }
+                    float v = 1.0 - u;
+                    y = v * v * v * a.y + 3.0 * v * v * u * a.w + 3.0 * v * u * u * b.y + u * u * u * b.w;
                 }
                 return mix(c.header.y, c.header.z, y);
             }
