@@ -1776,7 +1776,7 @@
   "kg.node.rt_length.desc.1": "The straight-line length of the vector. Length of a View Direction gives the distance to the camera.",
   "kg.node.rt_normalize.tooltip": "normalize(v): scales a vector to unit length.",
   "kg.node.rt_normalize.desc.1": "Keeps the direction, sets the length to 1. Interpolated normals and directions are not unit length, so normalize them before a dot product.",
-  "kg.node.rt_normalize.note.1": "Undefined for a zero-length vector.",
+  "kg.node.rt_normalize.note.1": "A zero-length vector has no direction: it stays zero.",
   "kg.node.rt_posterize.tooltip": "Quantises the input into a fixed number of bands.",
   "kg.node.rt_posterize.desc.1": "Snaps each channel down to the nearest of steps evenly spaced levels — the poster/cel-shading look.",
   "kg.node.rt_posterize.in.in": "The value to quantise, usually in 0..1.",
