@@ -4,6 +4,7 @@ import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
+import com.lowdragmc.kilagraph.rendertype.compiler.NodeDisplayNames;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderCompileContext;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderNode;
@@ -36,8 +37,8 @@ public class BranchNode extends ShaderNode {
     @Override
     public void onDefinePorts(IPortDefinitionContext context) {
         context.addInputPort("predicate", TypeHandles.BOOL);
-        context.addInputPort("t", RenderTypeGraphTypes.DYNAMIC);
-        context.addInputPort("f", RenderTypeGraphTypes.DYNAMIC);
+        context.addInputPort("t", RenderTypeGraphTypes.DYNAMIC).withDisplayName(NodeDisplayNames.field("true"));
+        context.addInputPort("f", RenderTypeGraphTypes.DYNAMIC).withDisplayName(NodeDisplayNames.field("false"));
         context.addOutputPort("out", RenderTypeGraphTypes.DYNAMIC);
     }
 

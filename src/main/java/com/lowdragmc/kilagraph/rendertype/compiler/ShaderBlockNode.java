@@ -60,6 +60,11 @@ public abstract class ShaderBlockNode extends BlockNode implements IShaderNodeDe
         return NodeDisplayNames.fromAttribute(this);
     }
 
+    @Override
+    public Component getFieldDisplayName(String id) {
+        return NodeDisplayNames.field(id);
+    }
+
     /** The output port id to render a live preview for, or {@code null} (default) for no preview. */
     @Nullable
     protected String previewOutputPortId() {

@@ -5666,5 +5666,16 @@
   "kg.popup.curve": "Curve",
   "kg.popup.gradient": "Gradient",
   "kg.curve.upper": "The value at the top of the curve. Changing it scales the curve.",
-  "kg.curve.lower": "The value at the bottom of the curve. Changing it scales the curve."
+  "kg.curve.lower": "The value at the bottom of the curve. Changing it scales the curve.",
+  "kg.field.op": "operator",
+  "kg.field.minMax": "min max",
+  "kg.field.inMin": "in min",
+  "kg.field.inMax": "in max",
+  "kg.field.outMin": "out min",
+  "kg.field.outMax": "out max",
+  "kg.field.predicate": "if",
+  "kg.field.true": "then",
+  "kg.field.false": "else",
+  "kg.field.invertX": "invert x",
+  "kg.field.invertY": "invert y"
 }
