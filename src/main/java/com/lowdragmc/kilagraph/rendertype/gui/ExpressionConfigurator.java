@@ -47,8 +47,7 @@ public final class ExpressionConfigurator {
                 false);
         inputs.setAddDefault(() -> new PortSpec(uniqueName("in", get.get().inputs()), "FLOAT"));
         inputs.setOnUpdate(list -> {
-            var spec = get.get();
-            vc.setValue(ExpressionNode.toJson(new ExpressionSpec(new ArrayList<>(list), spec.outputs(), spec.body())));
+            vc.setValue(ExpressionNode.toJson(get.get().withInputs(new ArrayList<>(list))));
         });
 
         var outputs = new ArrayConfiguratorGroup<PortSpec>("kg.logic.expression.outputs", false,
@@ -57,8 +56,7 @@ public final class ExpressionConfigurator {
                 false);
         outputs.setAddDefault(() -> new PortSpec(uniqueName("out", get.get().outputs()), "FLOAT"));
         outputs.setOnUpdate(list -> {
-            var spec = get.get();
-            vc.setValue(ExpressionNode.toJson(new ExpressionSpec(spec.inputs(), new ArrayList<>(list), spec.body())));
+            vc.setValue(ExpressionNode.toJson(get.get().withOutputs(new ArrayList<>(list))));
         });
 
         // Inputs and Outputs sit side by side, each taking half the width.
@@ -71,15 +69,19 @@ public final class ExpressionConfigurator {
         // The GLSL body is a collapsible group titled "GLSL Body" above a (label-less) text area.
         var bodyArea = new TextAreaConfigurator("",
                 () -> get.get().body().split("\n", -1),
-                lines -> {
-                    var spec = get.get();
-                    vc.setValue(ExpressionNode.toJson(new ExpressionSpec(spec.inputs(), spec.outputs(), String.join("\n", lines))));
-                },
+                lines -> vc.setValue(ExpressionNode.toJson(get.get().withBody(String.join("\n", lines)))),
                 ExpressionNode.DEFAULT_SPEC.body().split("\n", -1), false);
         var bodyGroup = new ConfiguratorGroup("kg.logic.expression.body", true);
         bodyGroup.addConfigurator(bodyArea);
 
-        return IConfigurable.create(group -> group.addConfigurators(ioRow, bodyGroup));
+        var functionsGroup = new ConfiguratorGroup("kg.logic.expression.functions", true);
+        functionsGroup.setTips("kg.logic.expression.functions.tooltip");
+        functionsGroup.addConfigurator(new TextAreaConfigurator("",
+                () -> get.get().functions().split("\n", -1),
+                lines -> vc.setValue(ExpressionNode.toJson(get.get().withFunctions(String.join("\n", lines)))),
+                new String[0], false));
+
+        return IConfigurable.create(group -> group.addConfigurators(ioRow, bodyGroup, functionsGroup));
     }
 
     /** One port row: a name text field + a type dropdown, both committing back via {@code set}. */

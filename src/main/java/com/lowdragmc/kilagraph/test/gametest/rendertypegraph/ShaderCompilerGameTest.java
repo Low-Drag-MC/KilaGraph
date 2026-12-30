@@ -266,6 +266,27 @@ public final class ShaderCompilerGameTest {
         helper.succeed();
     }
 
+    /** Two code nodes with the same functions declare them once, before the code that calls them. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void expressionNodesShareFunctions(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        var spec = new ExpressionNode.ExpressionSpec(List.of(new ExpressionNode.PortSpec("a", "VEC3")),
+                List.of(new ExpressionNode.PortSpec("result", "VEC3")), "result = twice(a);", "vec3 twice(vec3 v) { return v * 2.0; }");
+        assertEq(helper, "the functions survive saving", spec, ExpressionNode.fromJson(ExpressionNode.toJson(spec)));
+        NodeModel first = addNode(graph, ExpressionNode.class);
+        NodeModel second = addNode(graph, ExpressionNode.class);
+        setOption(first, "spec", ExpressionNode.toJson(spec));
+        setOption(second, "spec", ExpressionNode.toJson(spec));
+        wire(graph, second.getInputsById().get("a"), first.getOutputsById().get("result"));
+        NodeModel emission = addBlock(graph, graph.getFragmentStageModel(), FragmentEmissionBlock.class);
+        wire(graph, emission.getInputsById().get("color"), second.getOutputsById().get("result"));
+        String fsh = compile(graph).fragmentSource();
+        assertEq(helper, "declared once", 1, count(fsh, "vec3 twice(vec3 v)"));
+        assertTrue(helper, "declared before use", fsh.indexOf("vec3 twice(vec3 v)") < fsh.indexOf("twice(a)"));
+        helper.succeed();
+    }
+
     /** {@link ExportShaderFunction#build} turns a selection into a standalone ShaderFunctionGraph with one
      *  READ (incoming) + one WRITE (outgoing) boundary variable and the copied nodes — without modifying the
      *  source graph. (The editor menu + resource persistence is client-verified.) */

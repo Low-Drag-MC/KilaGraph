@@ -60,8 +60,36 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
     /** One declared port: a GLSL identifier {@code name} and a {@link GlslType} name {@code type}. */
     public record PortSpec(String name, String type) {}
 
-    /** The full node spec: ordered inputs + outputs + the GLSL body. */
-    public record ExpressionSpec(List<PortSpec> inputs, List<PortSpec> outputs, String body) {}
+    /**
+     * The full node spec: ordered inputs + outputs + the GLSL body.
+     *
+     * @param functions GLSL functions the body calls, before it in the shader. Nodes with the very same text share it.
+     */
+    public record ExpressionSpec(List<PortSpec> inputs, List<PortSpec> outputs, String body, String functions) {
+        public ExpressionSpec(List<PortSpec> inputs, List<PortSpec> outputs, String body) {
+            this(inputs, outputs, body, "");
+        }
+
+        public ExpressionSpec withInputs(List<PortSpec> inputs) {
+            return new ExpressionSpec(inputs, outputs, body, functions);
+        }
+
+        public ExpressionSpec withOutputs(List<PortSpec> outputs) {
+            return new ExpressionSpec(inputs, outputs, body, functions);
+        }
+
+        public ExpressionSpec withBody(String body) {
+            return new ExpressionSpec(inputs, outputs, body, functions);
+        }
+
+        public ExpressionSpec withFunctions(String functions) {
+            return new ExpressionSpec(inputs, outputs, body, functions);
+        }
+
+        public void declareFunctions(ShaderCompileContext ctx) {
+            if (!functions.isBlank()) ctx.function("functions:" + functions, functions);
+        }
+    }
 
     // NB: an output named "out" (or any GLSL reserved word) would emit `out float out` — illegal. The
     // default uses a safe name; user-typed reserved names produce a compile error surfaced in the preview.
@@ -104,6 +132,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
             if (!params.isEmpty()) params.append(", ");
             params.append("out ").append(glslType(p.type()).glsl()).append(' ').append(p.name());
         }
+        currentSpec().declareFunctions(ctx);
         ctx.function(fn, "void " + fn + "(" + params + ") {\n" + currentSpec().body() + "\n}");
 
         // Gather call args: input expressions (converted to the param type) + declared out temps.
@@ -259,6 +288,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
         root.add("inputs", portsToJson(spec.inputs()));
         root.add("outputs", portsToJson(spec.outputs()));
         root.addProperty("body", spec.body());
+        if (!spec.functions().isBlank()) root.addProperty("functions", spec.functions());
         return root.toString();
     }
 
@@ -279,7 +309,7 @@ public class ExpressionNode extends ShaderNode implements INodeValidator {
             List<PortSpec> inputs = portsFromJson(root.getAsJsonArray("inputs"));
             List<PortSpec> outputs = portsFromJson(root.getAsJsonArray("outputs"));
             String body = root.has("body") ? root.get("body").getAsString() : "";
-            return new ExpressionSpec(inputs, outputs, body);
+            return new ExpressionSpec(inputs, outputs, body, root.has("functions") ? root.get("functions").getAsString() : "");
         } catch (RuntimeException e) {
             return DEFAULT_SPEC;
         }
