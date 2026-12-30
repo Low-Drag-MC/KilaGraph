@@ -796,6 +796,8 @@
   "kg.logic.expression.inputs": "输入",
   "kg.logic.expression.outputs": "输出",
   "kg.logic.expression.body": "GLSL 内容",
+  "kg.logic.expression.functions": "辅助函数",
+  "kg.logic.expression.functions.tooltip": "供上面的内容调用的 GLSL 函数，例如噪声。几个代码节点这里的文字完全相同时共用一份，否则函数不能重名。",
   "kg.logic.expression.name": "名称",
   "kg.logic.expression.type": "类型",
   "rendertypegraph.export_shader_function": "导出为着色器函数",

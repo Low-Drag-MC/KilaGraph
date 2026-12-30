@@ -796,6 +796,8 @@
   "kg.logic.expression.inputs": "Inputs",
   "kg.logic.expression.outputs": "Outputs",
   "kg.logic.expression.body": "GLSL Body",
+  "kg.logic.expression.functions": "Functions",
+  "kg.logic.expression.functions.tooltip": "GLSL functions for the body to call, such as a noise. Code nodes with exactly the same text here share it; otherwise give functions different names.",
   "kg.logic.expression.name": "Name",
   "kg.logic.expression.type": "Type",
   "rendertypegraph.export_shader_function": "Export as Shader Function",
