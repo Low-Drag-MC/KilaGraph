@@ -2185,7 +2185,7 @@ public final class ShaderCompilerGameTest {
         wire(graph, alpha.getInputsById().get("alpha"), dot.getOutputsById().get("out"));
 
         String fsh = compile(graph).fragmentSource();
-        for (String fn : new String[]{"cross(", "normalize(", "vec2(", "vec4(", "dot("}) {
+        for (String fn : new String[]{"cross(", "kg_unit(", "vec2(", "vec4(", "dot("}) {
             assertTrue(helper, "fsh emits " + fn, fsh.contains(fn));
         }
         helper.succeed();

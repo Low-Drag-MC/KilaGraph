@@ -7,6 +7,8 @@ import com.lowdragmc.kilagraph.rendertype.compiler.CompiledShaderGraph;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.compiler.StageError;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentEmissionBlock;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.advanced.NormalizeNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.artistic.curve.SampleCurveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.vertex.VertexModelPositionBlock;
 import com.lowdragmc.kilagraph.rendertype.runtime.KGShaderManifest;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.BlockNode;
@@ -82,6 +84,19 @@ public final class ShaderGoldenGameTest {
     private ShaderGoldenGameTest() {
     }
 
+    /**
+     * Two helpers were wrong and are others since: a zero vector normalizes to zero rather than NaN, and curves follow
+     * their handles as they do on the CPU. The calls to them still have to be the same.
+     */
+    private static CompoundTag withoutFixedHelpers(CompoundTag result) {
+        CompoundTag plain = result.copy();
+        for (String stage : List.of(FRAGMENT, VERTEX)) {
+            plain.putString(stage, plain.getString(stage).replaceFirst("(?s)vec3 kg_unit\\(vec3 v\\) \\{.*?\\n}\\n+", "").replace("kg_unit(", "normalize(")
+                    .replaceFirst("(?s)float kg_sampleCurve\\(KG_Curve c, float x\\) \\{.*?\\n}\\n", ""));
+        }
+        return plain;
+    }
+
     @GameTest(templateNamespace = Kilagraph.MODID, template = "empty", timeoutTicks = 2400)
     @PrefixGameTestTemplate(false)
     public static void shaderNodesCompileAsInV21_1_0_19(GameTestHelper helper) {
@@ -118,6 +133,10 @@ public final class ShaderGoldenGameTest {
             }
             CompoundTag actual = compileCase(cls, c.getCompound("options"), c.getString("port"), c.getString("target"));
             CompoundTag expected = c.getCompound("result");
+            if (cls == NormalizeNode.class || cls == SampleCurveNode.class) {
+                actual = withoutFixedHelpers(actual);
+                expected = withoutFixedHelpers(expected);
+            }
             if (callsMissingFogFunction(expected)) {
                 fixedFog.add(c.getString("node"));
                 if (callsMissingFogFunction(actual)) failures.add(caseName(c) + ": calls a fog function 1.21.1 lacks");
