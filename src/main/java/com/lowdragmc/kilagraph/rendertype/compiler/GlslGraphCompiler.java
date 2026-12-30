@@ -17,6 +17,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.ModifierFlags;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableScope;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -24,6 +25,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -144,6 +146,7 @@ public abstract class GlslGraphCompiler {
      * argument instead of the top-level const/uniform path.
      */
     final Deque<Map<UUID, ShaderExpr>> bindingStack = new ArrayDeque<>();
+    private final List<SubgraphNodeModel> calls = new ArrayList<>();
     /** The node whose code is being emitted, for an error about what it reads. */
     @Nullable NodeModel compiling;
 
@@ -199,6 +202,15 @@ public abstract class GlslGraphCompiler {
     @Nullable
     protected NodeModel compilingNode() {
         return compiling;
+    }
+
+    /** The subgraph nodes that what is being compiled is within, the outermost first. */
+    protected List<SubgraphNodeModel> calls() {
+        return Collections.unmodifiableList(calls);
+    }
+
+    /** {@code call} is to a graph that is not there, or that it is in itself. What it gives stays zero. */
+    protected void onUnresolved(SubgraphNodeModel call) {
     }
 
     /** Records what is wrong with {@code node}, unless something already is. */
@@ -791,8 +803,13 @@ public abstract class GlslGraphCompiler {
      * {@link com.lowdragmc.kilagraph.graph.exec.GraphExecutor}'s {@code evaluateSubgraph}.
      */
     private void compileSubgraphNode(SubgraphNodeModel sub, NodeModel nm) {
-        if (!(sub.getSubgraphModel() instanceof CustomGraphModelImpl inner)) return; // unresolved → outputs null
-        if (inner == source.graphModel) return; // trivial self-reference guard
+        // one saved elsewhere is another object each time it is called
+        boolean within = !sub.isReferencingLocalSubgraph()
+                && calls.stream().anyMatch(call -> !call.isReferencingLocalSubgraph() && Objects.equals(call.getExternalPath(), sub.getExternalPath()));
+        if (within || !(sub.getSubgraphModel() instanceof CustomGraphModelImpl inner) || inner == source.graphModel) {
+            onUnresolved(sub); // outputs null
+            return;
+        }
 
         Map<UUID, ShaderExpr> frame = new HashMap<>();
         for (var v : inner.getGraphVariableModels()) {
@@ -804,6 +821,7 @@ public abstract class GlslGraphCompiler {
             frame.put(v.getUid(), pullInput(outerInput, GlslType.of(outerInput.getDataTypeHandle())));
         }
         bindingStack.push(frame);
+        calls.add(sub);
         try {
             for (var v : inner.getGraphVariableModels()) {
                 if (v == null) continue;
@@ -815,13 +833,23 @@ public abstract class GlslGraphCompiler {
                 current.cache.put(outerOutput, compileInnerWriteVar(v, inner, decl));
             }
         } finally {
+            calls.removeLast();
             bindingStack.pop();
         }
     }
 
     /** Compile the value assigned to an inner WRITE variable (its "set" writer node's input source). */
     private ShaderExpr compileInnerWriteVar(VariableDeclarationModelBase v, CustomGraphModelImpl inner, @Nullable GlslType decl) {
-        GlslType target = decl != null ? decl : GlslType.FLOAT;
+        PortModel written = writtenBy(v, inner);
+        if (written != null) return pullInput(written, decl != null ? decl : GlslType.FLOAT);
+        // No writer node — fall back to the variable's declared default (baked literal), else zero.
+        Object def = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(v);
+        return decl != null ? hoist(decl, GlslFormat.literal(def, decl)) : new ShaderExpr("0.0", GlslType.FLOAT);
+    }
+
+    /** Where what {@code variable} becomes goes in. Null when nothing sets it. */
+    @Nullable
+    private static PortModel writtenBy(VariableDeclarationModelBase variable, CustomGraphModelImpl inner) {
         for (var innerNm : inner.getNodeModels()) {
             if (!(innerNm instanceof NodeModel n)) continue;
             IVariableNode vn = null;
@@ -832,19 +860,34 @@ public abstract class GlslGraphCompiler {
             }
             if (vn == null) continue;
             IVariable ref = vn.getVariable();
-            if (ref == null || !Objects.equals(ref.getName(), v.getName())) continue;
+            if (ref == null || !Objects.equals(ref.getName(), variable.getName())) continue;
             var inputs = n.getInputsById();
-            if (inputs.isEmpty()) continue; // not the "set" form
-            return pullInput(inputs.values().iterator().next(), target);
+            if (!inputs.isEmpty()) return inputs.values().iterator().next(); // the "set" form
         }
-        // No writer node — fall back to the variable's declared default (baked literal), else zero.
-        Object def = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(v);
-        return decl != null ? hoist(decl, GlslFormat.literal(def, decl)) : new ShaderExpr("0.0", GlslType.FLOAT);
+        return null;
+    }
+
+    /** What gives {@code output} of {@code call} its value in the graph it calls. Null when nothing does. */
+    @Nullable
+    protected static PortModel sourceOf(SubgraphNodeModel call, PortModel output) {
+        if (!(call.getSubgraphModel() instanceof CustomGraphModelImpl inner)) return null;
+        for (var variable : inner.getGraphVariableModels()) {
+            var mods = variable == null ? null : variable.getModifiers();
+            if (mods != null && mods.hasFlag(ModifierFlags.WRITE) && lookupSubgraphPort(call, variable, false, mods) == output) return writtenBy(variable, inner);
+        }
+        return null;
+    }
+
+    /** The port of {@code call} that gives {@code variable} of the graph it calls its value. Null for one that takes none. */
+    @Nullable
+    protected static PortModel inputOf(SubgraphNodeModel call, VariableDeclarationModelBase variable) {
+        var mods = variable.getModifiers();
+        return mods == null || !mods.hasFlag(ModifierFlags.READ) ? null : lookupSubgraphPort(call, variable, true, mods);
     }
 
     /** The outer subgraph-node port mirroring an inner variable (port id = uid, or uid+"-in"/"-out"). */
     @Nullable
-    private PortModel lookupSubgraphPort(SubgraphNodeModel sub, VariableDeclarationModelBase v,
+    private static PortModel lookupSubgraphPort(SubgraphNodeModel sub, VariableDeclarationModelBase v,
                                          boolean wantInput, ModifierFlags mods) {
         String suffix = (mods == ModifierFlags.READ_WRITE) ? (wantInput ? "-in" : "-out") : "";
         String portId = v.getUid().toString() + suffix;
