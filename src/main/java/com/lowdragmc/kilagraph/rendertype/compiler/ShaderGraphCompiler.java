@@ -12,6 +12,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentRefractionBlock
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IConstantNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.AbstractNodeModel;
@@ -1716,7 +1717,7 @@ public class ShaderGraphCompiler {
                         ? u : RenderTypeGraphTypes.UvChannel.UV0;
                 return convert(meshUv(ch), target);
             }
-            GlslType declared = GlslType.of(inputPort.getDataTypeHandle());
+            GlslType declared = literalType(inputPort.getDataTypeHandle());
             // An unconnected sampler can't be a literal — fall back to the missing-texture sampler.
             if (declared == GlslType.SAMPLER2D) return missingSampler();
             // An unconnected gradient: a constant gradient editor sits on the port — build it (else default).
@@ -1764,10 +1765,20 @@ public class ShaderGraphCompiler {
     }
 
     /**
+     * The GLSL type of a value typed into an unconnected port or set as a variable's default. A Dynamic one has none
+     * of its own, it is as wide as what is wired to it, but what is typed into it is a float.
+     */
+    @Nullable
+    private static GlslType literalType(TypeHandle type) {
+        return RenderTypeGraphTypes.DYNAMIC.equals(type) ? GlslType.FLOAT : GlslType.of(type);
+    }
+
+    /**
      * Pull an input port's value at its <em>natural</em> GLSL type, with no resize to the port's declared
-     * type — used by Dynamic math/vector nodes that infer their result width from the operands. Int/bool
-     * are normalised to float (so arithmetic builtins apply); float-vectors pass through untouched. An
-     * unconnected port yields its embedded {@code float} default (the DYNAMIC port editor) as a literal.
+     * type — used by Dynamic math/vector nodes that infer their result width from the operands, and for what a
+     * subgraph gives through a Dynamic output. Int/bool are normalised to float (so arithmetic builtins apply);
+     * float-vectors pass through untouched. An unconnected port yields its embedded {@code float} default (the DYNAMIC
+     * port editor) as a literal.
      */
     ShaderExpr pullInputNatural(PortModel inputPort) {
         if (!inputPort.isConnected()) {
@@ -1915,7 +1926,7 @@ public class ShaderGraphCompiler {
                 ? vd.getScope() : VariableScope.LOCAL;
         Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
         for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-            GlslType decl = GlslType.of(outp.getDataTypeHandle());
+            GlslType decl = literalType(outp.getDataTypeHandle());
             if (decl == null) continue;
             if (decl == GlslType.SAMPLER2D) {
                 String name = variableUniformName(variable);
@@ -1987,7 +1998,6 @@ public class ShaderGraphCompiler {
 
     /** Compile the value assigned to an inner WRITE variable (its "set" writer node's input source). */
     private ShaderExpr compileInnerWriteVar(VariableDeclarationModelBase v, CustomGraphModelImpl inner, @Nullable GlslType decl) {
-        GlslType target = decl != null ? decl : GlslType.FLOAT;
         for (var innerNm : inner.getNodeModels()) {
             if (!(innerNm instanceof NodeModel n)) continue;
             IVariableNode vn = null;
@@ -2001,11 +2011,13 @@ public class ShaderGraphCompiler {
             if (ref == null || !Objects.equals(ref.getName(), v.getName())) continue;
             var inputs = n.getInputsById();
             if (inputs.isEmpty()) continue; // not the "set" form
-            return pullInput(inputs.values().iterator().next(), target);
+            PortModel written = inputs.values().iterator().next();
+            return decl != null ? pullInput(written, decl) : pullInputNatural(written);
         }
         // No writer node — fall back to the variable's declared default (baked literal), else zero.
         Object def = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(v);
-        return decl != null ? hoist(decl, GlslFormat.literal(def, decl)) : new ShaderExpr("0.0", GlslType.FLOAT);
+        GlslType type = literalType(v.getDataTypeHandle());
+        return type != null ? hoist(type, GlslFormat.literal(def, type)) : new ShaderExpr("0.0", GlslType.FLOAT);
     }
 
     /** The outer subgraph-node port mirroring an inner variable (port id = uid, or uid+"-in"/"-out"). */

@@ -11,6 +11,7 @@ import com.lowdragmc.kilagraph.rendertype.compiler.ShaderGraphCompiler;
 import com.lowdragmc.kilagraph.rendertype.nodes.fragment.FragmentBaseColorBlock;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.basic.Vec3Node;
 import com.lowdragmc.kilagraph.rendertype.nodes.input.vertex.VertexAttributeInputNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.basic.MultiplyNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.CrossNode;
 import com.lowdragmc.lowdraglib2.Platform;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
@@ -21,9 +22,12 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImp
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.AbstractNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.ICustomNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.NodeModel;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.PortModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.SubgraphNodeModel;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.variable.VariableDeclarationModelBase;
+import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -33,8 +37,10 @@ import org.joml.Vector3f;
 
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addBlock;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addNode;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.addRegisteredNode;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertEq;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.assertTrue;
+import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.setInputConstant;
 import static com.lowdragmc.kilagraph.test.gametest.KGGameTestHelpers.wire;
 
 /**
@@ -184,6 +190,81 @@ public final class ShaderSubgraphGameTest {
         assertTrue(helper, "restored function graph inlines cross() into fragment",
                 compiled.fragmentSource().contains("cross("));
         assertTrue(helper, "no stage errors after round-trip", !compiled.hasStageErrors());
+        helper.succeed();
+    }
+
+    /**
+     * A tint times a number drives the base color, and the multiply is made a function of its own, as "create subgraph
+     * from selection" does. The function takes and gives what the multiply does: a Dynamic value, as wide as what is
+     * wired to it.
+     */
+    private record MultiplyFunction(RenderTypeGraph graph, SubgraphNodeModel call, PortModel input) {
+        static MultiplyFunction create() {
+            RenderTypeGraph graph = new RenderTypeGraph();
+            NodeModel tint = addRegisteredNode(graph, Vec3Node.class);
+            setInputConstant(tint, "x", 0.125f);
+            NodeModel multiply = addRegisteredNode(graph, MultiplyNode.class);
+            setInputConstant(multiply, "b", 0.625f);
+            NodeModel baseColor = addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class);
+            wire(graph, multiply.getInputsById().get("a"), tint.getOutputsById().get("out"));
+            wire(graph, baseColor.getInputsById().get("color"), multiply.getOutputsById().get("out"));
+            var call = graph.graphModel.extractSelectionToLocalSubgraph(List.of(multiply), Platform.getFrozenRegistry());
+            return new MultiplyFunction(graph, call, call.getInputsById().values().iterator().next());
+        }
+
+        CustomGraphModelImpl inner() {
+            return (CustomGraphModelImpl) call.getSubgraphModel();
+        }
+
+        void setInputDefault(Object value) {
+            inner().getGraphVariableModels().stream()
+                    .filter(v -> v.getUid().toString().equals(input.getPortId()))
+                    .findFirst().orElseThrow()
+                    .getInitializationModel().setValue(value);
+        }
+
+        void disconnect() {
+            graph.graphModel.deleteElements(List.copyOf(input.getConnectedWires()));
+        }
+
+        String fragment() {
+            return new ShaderGraphCompiler(graph).compile().fragmentSource();
+        }
+    }
+
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void dynamicOutputOfASubgraphKeepsItsWidth(GameTestHelper helper) {
+        String fsh = MultiplyFunction.create().fragment();
+        assertTrue(helper, "the tint is multiplied as a color", fsh.contains("* vec3(0.625))"));
+        var color = Pattern.compile("vec3 kg_baseColor = (.*);").matcher(fsh);
+        assertTrue(helper, "a base color is written", color.find());
+        assertTrue(helper, "the whole color is, not its x: " + color.group(1), !color.group(1).contains(".x"));
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void unconnectedDynamicInputOfASubgraphIsTheValueTypedIn(GameTestHelper helper) {
+        var function = MultiplyFunction.create();
+        function.disconnect();
+        setInputConstant(function.call(), function.input().getUniqueName(), 0.4375f);
+        assertTrue(helper, "the value is read", function.fragment().contains("(0.4375 * 0.625)"));
+        helper.succeed();
+    }
+
+    /** Inside the function nothing is wired to its input, so a node's preview shows it at its default. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void previewInASubgraphReadsTheDefaultOfADynamicInput(GameTestHelper helper) {
+        var function = MultiplyFunction.create();
+        function.setInputDefault(0.4375f);
+        var multiply = (NodeModel) function.inner().getNodeModels().stream()
+                .filter(n -> n instanceof ICustomNodeModel c && c.getNode() instanceof MultiplyNode)
+                .findFirst().orElseThrow();
+        String fsh = new ShaderGraphCompiler(function.graph())
+                .compilePreview(multiply.getOutputsById().get("out")).fragmentSource();
+        assertTrue(helper, "the default is read", fsh.contains("float f_0 = 0.4375;"));
         helper.succeed();
     }
 
