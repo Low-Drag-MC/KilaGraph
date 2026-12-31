@@ -3,6 +3,7 @@ package com.lowdragmc.kilagraph.rendertype.nodes.math.wave;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraph;
 import com.lowdragmc.kilagraph.rendertype.RenderTypeGraphTypes;
 import com.lowdragmc.kilagraph.rendertype.ShaderFunctionGraph;
+import com.lowdragmc.kilagraph.rendertype.compiler.GlslType;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderCompileContext;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderExpr;
 import com.lowdragmc.kilagraph.rendertype.compiler.ShaderNode;
@@ -28,7 +29,9 @@ public class NoiseSineWaveNode extends ShaderNode {
         String mm = ctx.input("minMax").code();
         ShaderExpr sinIn = ctx.temp(in.type(), "sin(" + in.code() + ")");
         String rnd = "fract(sin(" + sinIn.code() + " * 12.9898) * 43758.5453)";
-        String noise = "mix((" + mm + ").x, (" + mm + ").y, " + rnd + ")";
+        String min = ctx.convert(new ShaderExpr("(" + mm + ").x", GlslType.FLOAT), in.type()).code();
+        String max = ctx.convert(new ShaderExpr("(" + mm + ").y", GlslType.FLOAT), in.type()).code();
+        String noise = "mix(" + min + ", " + max + ", " + rnd + ")";
         ctx.output("out", new ShaderExpr("(" + sinIn.code() + " + " + noise + ")", in.type()));
     }
 

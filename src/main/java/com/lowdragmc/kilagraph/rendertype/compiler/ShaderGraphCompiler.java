@@ -2232,11 +2232,11 @@ public class ShaderGraphCompiler {
             from = GlslType.FLOAT;
             code = "float(" + code + ")";
         }
-        if (from == GlslType.FLOAT && target == GlslType.INT) {
-            return new ShaderExpr("int(" + code + ")", GlslType.INT);
-        }
-        if (from == GlslType.INT && target == GlslType.FLOAT) {
-            return new ShaderExpr("float(" + code + ")", GlslType.FLOAT);
+        if (target == GlslType.INT || target == GlslType.BOOL) {
+            boolean number = from.isFloatVector() || from == GlslType.INT || from == GlslType.BOOL;
+            if (!number) return new ShaderExpr(code, target);
+            if (from.components() > 1) code = "(" + code + ").x";
+            return new ShaderExpr(target.glsl() + "(" + code + ")", target);
         }
         if (!from.isFloatVector() || !target.isFloatVector()) {
             return new ShaderExpr(code, target);
