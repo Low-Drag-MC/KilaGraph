@@ -465,6 +465,12 @@ public final class SurfaceCompilerGameTest {
             assertEq(helper, "the uniform of '" + name + "'", "kg_var_" + name.replace(' ', '_'),
                     surface(graph).uniformFields().get(name).name());
         }
+        // names of no letter GLSL knows all come down to the same, and a doubled underscore is GLSL's own
+        RenderTypeGraph graph = lit(new RenderTypeGraph());
+        for (String name : List.of("\u65cb\u81c2", "\u914d\u8272")) exposedFloat(graph, name, 0.5f);
+        var fields = surface(graph).uniformFields();
+        assertEq(helper, "each has a uniform", 2L, fields.values().stream().map(field -> field.name()).distinct().count());
+        for (var field : fields.values()) assertFalse(helper, "'" + field.name() + "' is a name GLSL takes", field.name().contains("__"));
         helper.succeed();
     }
 

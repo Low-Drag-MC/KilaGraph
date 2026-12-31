@@ -934,7 +934,7 @@ public abstract class GlslGraphCompiler {
         }
         String name = base;
         for (int i = 1; usedVariableNames.contains(name) || OWN_NAMES.contains(name); i++) {
-            name = base + "_" + i;
+            name = base.endsWith("_") ? base + i : base + "_" + i;
         }
         usedVariableNames.add(name);
         if (uid != null) variableNames.put(uid, name);
