@@ -77,6 +77,7 @@ import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.DotNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.FresnelNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.SphereMaskNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.vector.TransformNode;
+import com.lowdragmc.kilagraph.rendertype.nodes.math.wave.NoiseSineWaveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.math.wave.SawtoothWaveNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.procedural.CheckerboardNode;
 import com.lowdragmc.kilagraph.rendertype.nodes.procedural.noise.GradientNoiseNode;
@@ -1700,6 +1701,19 @@ public final class ShaderCompilerGameTest {
         assertTrue(helper, "posterize emits floor(.../steps", fsh.contains("floor("));
         assertTrue(helper, "sawtooth emits its ramp", fsh.contains(" - floor(0.5 + "));
         assertTrue(helper, "sphere mask emits distance()", fsh.contains("distance("));
+        helper.succeed();
+    }
+
+    /** GLSL's {@code mix} takes a vec3 to mix by only with vec3 ends. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void noiseSineWaveIsAsWideAsItsInput(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        NodeModel wave = addNode(graph, NoiseSineWaveNode.class);
+        wire(graph, wave.getInputsById().get("in"), addNode(graph, Vec3Node.class).getOutputsById().get("out"));
+        NodeModel color = addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        wire(graph, color.getInputsById().get("color"), wave.getOutputsById().get("out"));
+        assertTrue(helper, "the ends are vec3", compile(graph).fragmentSource().contains("mix(vec3(("));
         helper.succeed();
     }
 

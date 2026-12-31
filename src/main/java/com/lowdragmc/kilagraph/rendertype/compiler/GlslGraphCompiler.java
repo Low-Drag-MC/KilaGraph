@@ -6,6 +6,7 @@ import com.lowdragmc.lowdraglib2.nodegraphtookit.api.graph.Graph;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IConstantNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.IVariableNode;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.node.Node;
+import com.lowdragmc.lowdraglib2.nodegraphtookit.api.type.TypeHandle;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.api.variable.IVariable;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.graph.CustomGraphModelImpl;
 import com.lowdragmc.lowdraglib2.nodegraphtookit.model.node.AbstractNodeModel;
@@ -602,7 +603,7 @@ public abstract class GlslGraphCompiler {
                         ? u : RenderTypeGraphTypes.UvChannel.UV0;
                 return convert(meshUv(ch), target);
             }
-            GlslType declared = GlslType.of(inputPort.getDataTypeHandle());
+            GlslType declared = literalType(inputPort.getDataTypeHandle());
             // An unconnected sampler can't be a literal — fall back to the missing-texture sampler.
             if (declared == GlslType.SAMPLER2D) return missingSampler();
             if (declared == null) return convert(new ShaderExpr("0.0", GlslType.FLOAT), target);
@@ -625,10 +626,20 @@ public abstract class GlslGraphCompiler {
     }
 
     /**
+     * The GLSL type of a value typed into an unconnected port or set as a variable's default. A Dynamic one has none
+     * of its own, it is as wide as what is wired to it, but what is typed into it is a float.
+     */
+    @Nullable
+    private static GlslType literalType(TypeHandle type) {
+        return RenderTypeGraphTypes.DYNAMIC.equals(type) ? GlslType.FLOAT : GlslType.of(type);
+    }
+
+    /**
      * Pull an input port's value at its <em>natural</em> GLSL type, with no resize to the port's declared
-     * type — used by Dynamic math/vector nodes that infer their result width from the operands. Int/bool
-     * are normalised to float (so arithmetic builtins apply); float-vectors pass through untouched. An
-     * unconnected port yields its embedded {@code float} default (the DYNAMIC port editor) as a literal.
+     * type — used by Dynamic math/vector nodes that infer their result width from the operands, and for what a
+     * subgraph gives through a Dynamic output. Int/bool are normalised to float (so arithmetic builtins apply);
+     * float-vectors pass through untouched. An unconnected port yields its embedded {@code float} default (the DYNAMIC
+     * port editor) as a literal.
      */
     ShaderExpr pullInputNatural(PortModel inputPort) {
         if (!inputPort.isConnected()) {
@@ -769,7 +780,7 @@ public abstract class GlslGraphCompiler {
         boolean declaredExposed = variable instanceof VariableDeclarationModelBase vd && vd.getScope() == VariableScope.EXPOSED;
         Object defaultValue = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(variable);
         for (PortModel outp : nm.getOutputsByDisplayOrder()) {
-            GlslType decl = GlslType.of(outp.getDataTypeHandle());
+            GlslType decl = literalType(outp.getDataTypeHandle());
             if (decl == null) continue;
             if (decl == GlslType.SAMPLER2D) {
                 String name = variableUniformName(variable);
@@ -841,10 +852,11 @@ public abstract class GlslGraphCompiler {
     /** Compile the value assigned to an inner WRITE variable (its "set" writer node's input source). */
     private ShaderExpr compileInnerWriteVar(VariableDeclarationModelBase v, CustomGraphModelImpl inner, @Nullable GlslType decl) {
         PortModel written = writtenBy(v, inner);
-        if (written != null) return pullInput(written, decl != null ? decl : GlslType.FLOAT);
+        if (written != null) return decl != null ? pullInput(written, decl) : pullInputNatural(written);
         // No writer node — fall back to the variable's declared default (baked literal), else zero.
         Object def = com.lowdragmc.kilagraph.graph.exec.EvaluationEnvironment.defaultValueOf(v);
-        return decl != null ? hoist(decl, GlslFormat.literal(def, decl)) : new ShaderExpr("0.0", GlslType.FLOAT);
+        GlslType type = literalType(v.getDataTypeHandle());
+        return type != null ? hoist(type, GlslFormat.literal(def, type)) : new ShaderExpr("0.0", GlslType.FLOAT);
     }
 
     /** Where what {@code variable} becomes goes in. Null when nothing sets it. */
