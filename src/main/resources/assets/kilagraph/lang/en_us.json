@@ -5008,7 +5008,7 @@
   "rendertypegraph.warn.refraction_not_drawn": "Has no effect here: this kind of graph is drawn without refraction",
   "rendertypegraph.error.stage_affinity": "%s: %s node used in the %s stage",
   "rendertypegraph.error.cycle": "Its result goes back into itself: take one of the wires of the loop away",
-  "rendertypegraph.error.draw_only_input": "It reads what only something being drawn has (a mesh uv, position, normal or light, or a place on the screen), and a simulation draws nothing. Connect that input, or use the particle's own attributes",
+  "rendertypegraph.error.draw_only_input": "It reads what only something being drawn has (a mesh uv, position, normal or light, or a place on the screen), and a compute shader draws nothing. Connect that input",
   "rendertypegraph.error.refraction_scene_color": "Scene Color cannot be read here: the bend is worked out before the picture is finished. Look at what feeds this block, and the Normal and Alpha blocks it uses. Scene Depth can be read",
   "rendertypegraph.error.duplicate_vertex_block": "Only one %s block is allowed in the vertex stage",
   "rendertypegraph.error.position_block_conflict": "glPosition and Position blocks can't be used together — both drive the vertex position; keep only one",

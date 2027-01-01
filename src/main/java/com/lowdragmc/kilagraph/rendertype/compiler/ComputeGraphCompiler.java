@@ -93,7 +93,7 @@ public abstract class ComputeGraphCompiler extends GlslGraphCompiler {
 
     /**
      * Runs {@code emit} in a GLSL block of its own. A value computed before it is computed again inside, so statements
-     * that change what nodes read (a particle's attributes) each go into one: a node after them sees the new values.
+     * that change what nodes read each go into one: a node after them sees the new values.
      */
     protected void isolated(Runnable emit) {
         var outer = current.cache;

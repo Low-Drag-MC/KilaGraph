@@ -13,7 +13,7 @@ public enum StageAffinity {
     VERTEX_ONLY,
     /** Only valid in the fragment shader (e.g. screen-space derivatives, discard). */
     FRAGMENT_ONLY,
-    /** Only valid in a compute kernel (e.g. reads the particle being simulated). */
+    /** Only valid in a compute kernel (e.g. reads the element an invocation works on). */
     COMPUTE_ONLY;
 
     /** Whether this affinity permits use in {@code stage}. */
