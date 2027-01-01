@@ -2169,6 +2169,26 @@ public final class ShaderCompilerGameTest {
         helper.succeed();
     }
 
+    /** A variable with the name of a node's helper function is another name in the shader. */
+    @GameTest(template = "empty")
+    @PrefixGameTestTemplate(false)
+    public static void variablesDoNotClashWithHelpers(GameTestHelper helper) {
+        RenderTypeGraph graph = new RenderTypeGraph();
+        var unit = (VariableDeclarationModelBase) graph.graphModel.createVariable(
+                "unit", RenderTypeGraphTypes.VEC3, new Vector3f(1, 0, 0), VariableKind.INPUT);
+        unit.setScope(VariableScope.EXPOSED);
+        NodeModel normalize = addNode(graph, NormalizeNode.class);
+        wire(graph, normalize.getInputsById().get("v"),
+                graph.graphModel.createVariableNode(unit, new Vector2f(), null, null).getOutputPort());
+        NodeModel baseColor = addBlock(graph, graph.getFragmentStageModel(), FragmentBaseColorBlock.class);
+        wire(graph, baseColor.getInputsById().get("color"), normalize.getOutputsById().get("out"));
+
+        String fsh = compile(graph).fragmentSource();
+        assertTrue(helper, "the function keeps its name", fsh.contains("vec3 kg_unit(vec3 v)"));
+        assertTrue(helper, "the variable has another", fsh.contains("kg_unit(kg_unit_1)"));
+        helper.succeed();
+    }
+
     /** Vector construct (Vec2/Vec4) and vec3 ops (Cross/Normalize/Dot) compile to their GLSL builtins. */
     @GameTest(template = "empty")
     @PrefixGameTestTemplate(false)

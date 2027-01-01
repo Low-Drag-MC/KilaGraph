@@ -131,7 +131,7 @@ public abstract class GlslGraphCompiler {
             "kg_gsAt", "kg_gsVertex", "kg_emitVertex",
             // functions
             "kg_gradientDefault", "kg_sampleGradient", "kg_curveDefault", "kg_sampleCurve", "kg_gradientDir",
-            "kg_valueNoise", "kg_voronoi", "kg_voronoiRandom", "kg_dither", "kg_hsv2rgb", "kg_rgb2hsv",
+            "kg_unit", "kg_valueNoise", "kg_voronoi", "kg_voronoiRandom", "kg_dither", "kg_hsv2rgb", "kg_rgb2hsv",
             "kg_rgbToLms", "kg_lmsToRgb", "kg_parallaxOffset", "kg_parallaxOcclusion", "kg_sdRoundedPolygon",
             "kg_tangentFrameFromNormal", "kg_tangentFrameFromUv", "kg_camera_near", "kg_camera_far",
             "kg_eye_depth", "kg_eye_from_ndcz", "kg_linear01_depth");
