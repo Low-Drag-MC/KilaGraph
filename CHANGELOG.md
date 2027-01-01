@@ -1,18 +1,14 @@
-## v21.1.0.21.a
-* Fixed dropping a variable on the canvas of a shader graph offering Set, which only a blueprint can run; it now places the variable right away
-
-## v21.1.0.21
-* Added Iris shader pack support: a render type made from a shader graph is drawn with the pack's own programs, so the pack lights, shadows and fogs it like the rest of the world
-* Added a Shading Model setting to the shader graph: a Lit graph describes a surface and is lit and fogged by the renderer, by the shader pack with one on and vanilla-style without; saved graphs stay Unlit
-* Added surface blocks for lit graphs: Normal, Smoothness, Metallic, Ambient Occlusion, Height, Porosity, Subsurface and Emissiveness
-* Added an Under a Shader Pack option to the Emission block: Glow lets the pack draw it as a glow, As Is keeps the color exactly as given
-* Added a Refraction block, bending what is seen through a surface by an offset, an index of refraction or its normal; it is drawn by hosts that support it, not by KG's own render types
-* Added a World Environment node, giving the sun and moon direction, time of day, weather, sky color, the light and fluid at the camera and more
-* Added a Render Environment Switch node, picking one input without a shader pack and the other with one
-* Added an Auto mode to the Vertex Color node, now its default: Mix Light in an unlit graph, the raw color in a lit one
-* Added editor warnings for a graph a shader pack cannot draw, and for a lit graph that lights or fogs its color twice
-* Added ShaderGraphCompiler#compileSurface and the pack variant API, letting a host draw its own graphs and geometry with a shader pack's programs
-* Fixed the Spherical and Cylindrical Distance nodes failing to compile
-* Fixed a shader graph variable named like one of the compiler's own names (such as Time or alpha) clashing with it
-* Fixed a variable or constant of the Vector type that is not three floats wide reading as nothing
-* Fixed Equals, Not Equals and the list search nodes never matching a float vector with a double one
+## v21.1.0.22
+* Added compute shaders: `ComputeGraphCompiler` turns node graphs into compute kernels, with `Std140Layout` for what is in their uniform blocks. What a shader and a compute graph have in common is now `GlslGraphCompiler`
+* Added hooks for mods that compile graphs of their own: which variables are exposed, values that change while a program runs, errors of a stage, and the subgraph calls a node is within or that were not found
+* Added functions to the Expression node, written only once into the shader for nodes with the same text
+* Improved the editors of curves and gradients: they are those of LDLib2 now, with typed values, presets and tangent modes; the protected members of `CurveSelector` and `GradientColorSelector` are gone
+* Improved the names of ports and options of shader nodes, which can be translated now
+* Fixed curves in shaders ignoring how far their handles reach and their steps; they now look as in the editor, so saved graphs with such curves can look slightly different
+* Fixed curves and gradients in the inspector not following changes made elsewhere
+* Fixed subgraphs giving only the x of a Dynamic value
+* Fixed the Normalize node giving NaN for a zero vector; it gives zero now
+* Fixed a vector into an int or bool input, or into the Noise Sine Wave node, failing to compile
+* Fixed ports of the Expression node refusing names like `sample` and `shared`
+* Fixed two variables failing to compile when neither name has a Latin letter
+* Requires LDLib2 2.2.54 or newer
